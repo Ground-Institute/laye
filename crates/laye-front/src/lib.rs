@@ -1122,7 +1122,7 @@ async fn reach_approved(
 // "and what get's sent to sentry or anything else , is the user experience of an error,"
 // "something that makes it easy for us to see and fix, because the experience being bad is immediatly clear and why"
 /// 「[Fable 5.2] laye, as the layer that makes and receives Errors.」
-static HERE: sacred_error::Origin = sacred_error::Origin::new("laye", clock);
+pub(crate) static HERE: sacred_error::Origin = sacred_error::Origin::new("laye", clock);
 
 fn clock() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)

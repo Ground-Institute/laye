@@ -316,16 +316,36 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     ))
 }
 
-/// 「[Opus 5.5] A refused press, as A2UI v1.0's error message: its code, why, and the surface.」
+// "make it so the system cannot lie"
+/// 「[Opus 5.5] A refused press: laye's own Error, made through laye's origin (lib.rs, HERE) with A2UI's」
+/// 「[Opus 5.5] code, and written as A2UI v1.0's error message by sacred-error (as_a2ui), which the」
+/// 「[Opus 5.5] island receives as one.」
+#[track_caller]
 pub fn refused(surface: &str, code: &str, why: &str) -> serde_json::Value {
-    let mut error = serde_json::Map::new();
-    error.insert("code".into(), code.into());
-    error.insert("message".into(), why.into());
-    if !surface.is_empty() {
-        error.insert("surfaceId".into(), surface.into());
+    let surface = if surface.is_empty() {
+        "laye/waits"
+    } else {
+        surface
+    };
+    let mut what = sacred_error::What::new(
+        sacred_error::Severity::Warn,
+        surface,
+        why,
+        format!("laye refused a press on {surface}"),
+    );
+    what.code = Some(sacred_error::Code::new(A2UI_DOMAIN, code));
+    let made = crate::HERE.make(what);
+    match made.as_a2ui() {
+        Ok(error) => serde_json::json!({ "version": "1.0", "error": error }),
+        // 「[Opus 5.5] Made with a code, so this is not reached; were it, the Error goes whole.」
+        Err(why) => {
+            serde_json::json!({ "version": "1.0", "error": { "code": code, "message": why }, "sacredError": made })
+        }
     }
-    serde_json::json!({ "version": "1.0", "error": error })
 }
+
+/// 「[Opus 5.5] Whose word A2UI's error codes are.」
+const A2UI_DOMAIN: &str = "a2ui.org";
 
 /// A mark of what one shows, so it is said again only when it changed.
 pub fn mark(shown: &serde_json::Value) -> String {
@@ -681,12 +701,10 @@ mod tests {
                 "code": "EXECUTION_ERROR", "message": "what waits for x is not y's to act on", "surfaceId": "laye/waits",
             } })
         );
-        assert!(
-            refused("", "VALIDATION_FAILED", "no")
-                .get("error")
-                .unwrap()
-                .get("surfaceId")
-                .is_none()
+        // 「[Opus 5.5] A press that names no surface was on laye's one.」
+        assert_eq!(
+            refused("", "VALIDATION_FAILED", "no")["error"]["surfaceId"],
+            "laye/waits"
         );
     }
 
