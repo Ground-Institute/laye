@@ -713,6 +713,56 @@ async fn as_person(
             let (status, body) = act_on(inner, &held, &person, &level, Some(act), body).await;
             return Some(json(code(status), body.to_string()));
         }
+        // "and it should be A2UI native as well"
+        // 「[Opus 5.5] A press on the island is A2UI's action (renderer_to_agent), as every island」
+        // 「[Opus 5.5] sends it (ios-common island/shared/WaitsPress.swift): the option it says is the act」
+        // 「[Opus 5.5] on the collection its context names. A refusal is A2UI's error message, which the」
+        // 「[Opus 5.5] island receives as one.」
+        "/api/phones/action" if post => {
+            let (person, level) = match collecting_for(inner, parts) {
+                Ok(who) => who,
+                Err(why) => {
+                    return Some(json(
+                        StatusCode::UNAUTHORIZED,
+                        island::refused("", "EXECUTION_ERROR", &why).to_string(),
+                    ));
+                }
+            };
+            let (surface, act, asked) = match island::action(body) {
+                Ok(read) => read,
+                Err((surface, why)) => {
+                    return Some(json(
+                        StatusCode::BAD_REQUEST,
+                        island::refused(&surface, "VALIDATION_FAILED", &why).to_string(),
+                    ));
+                }
+            };
+            let held = collected::Collections {
+                etcd: &keys.etcd,
+                laye: &inner.did,
+            };
+            let (status, body) = act_on(
+                inner,
+                &held,
+                &person,
+                &level,
+                Some(act),
+                asked.to_string().as_bytes(),
+            )
+            .await;
+            if (200..300).contains(&status) {
+                return Some(json(code(status), body.to_string()));
+            }
+            let why = body
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("the act was refused")
+                .to_string();
+            return Some(json(
+                code(status),
+                island::refused(&surface, "EXECUTION_ERROR", &why).to_string(),
+            ));
+        }
         "/api/phones" if post => {
             // The tokens Apple gave laye's app, handed in the person's session,
             // where every island hands them (ios-common island/app/WaitsTokens.swift).

@@ -148,10 +148,14 @@ pub fn lead<'a>(waiting: &[&'a Collected]) -> Option<&'a Collected> {
 }
 
 /// "One activity, for you, holding everything that waits on you."
+/// "and it should be A2UI native as well"
+/// "its more important to me that laye actually gets it"
 ///
-/// 「[Opus 5.5] What a person's one activity shows: what goes out next, as it was said;」
-/// 「[Opus 5.5] what waits after it, a line each, as many as are drawn and how many more;」
-/// 「[Opus 5.5] and the presses, on what goes out next.」
+/// 「[Opus 5.5] What a person's one activity shows, as the A2UI v1.0 surface the island draws」
+/// 「[Opus 5.5] (teranos/ios-common island/shared/Shown.swift), in @teranos/elements' catalog: a Pill」
+/// 「[Opus 5.5] saying what goes out next, holding a Roll with an Approval for each collection that」
+/// 「[Opus 5.5] waits, in the order they go out. Each Approval's options act on its collection, as A2UI's」
+/// 「[Opus 5.5] action to /api/phones/action (`act_of`). The Live Activity's state is these messages.」
 pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
     let lead = lead(waiting)?;
     let mut after: Vec<&Collected> = waiting
@@ -163,53 +167,164 @@ pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
         0 => u64::MAX,
         due => due,
     });
-    let mut said = lead
-        .waiting
-        .iter()
-        .chain(after.iter().flat_map(|c| c.waiting.iter()));
-    let says = line(&said.next()?.says, 160);
-    let rest: Vec<String> = said.map(|one| line(&one.says, 90)).collect();
-    // 「[Opus 5.5] The lock screen draws four lines of it.」
-    let lines: Vec<String> = if rest.len() <= 4 {
+    let title = line(&lead.waiting.first()?.says, 160);
+    // 「[Opus 5.5] As many as fit in what Apple lets a Live Activity hold, and how many more.」
+    let mut rolled: Vec<&Collected> = std::iter::once(lead).chain(after).collect();
+    let more = rolled.len().saturating_sub(ROLLED);
+    rolled.truncate(ROLLED);
+    let mut components = vec![
+        serde_json::json!({ "id": "root", "component": "Pill", "title": { "@path": "/title" }, "child": "roll" }),
+        serde_json::json!({
+            "id": "roll", "component": "Roll",
+            "children": (0..rolled.len()).map(|at| format!("c{at}")).collect::<Vec<_>>(),
+        }),
+    ];
+    for (at, c) in rolled.iter().enumerate() {
+        components.push(approval(
+            &format!("c{at}"),
+            c,
+            if at + 1 == rolled.len() { more } else { 0 },
+        ));
+    }
+    let due = if lead.waiting.iter().all(|s| s.approval()) {
+        0
+    } else {
+        crate::collected::secs(&lead.due)
+    };
+    Some(surface(&title, due, components))
+}
+
+/// 「[Opus 5.5] How many collections the Roll holds: Apple lets a Live Activity's state be 4 KB.」
+pub const ROLLED: usize = 4;
+
+/// 「[Opus 5.5] The catalog the island and the web draw a surface of what waits in.」
+pub const CATALOG: &str = "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json";
+
+/// 「[Opus 5.5] The Live Activity's state: one createSurface holding everything, as each push says all of it.」
+fn surface(title: &str, due: u64, components: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({ "a2ui": [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "laye/waits", "catalogId": CATALOG,
+            "metadata": { "due": due },
+            "dataModel": { "title": title },
+            "components": components,
+        },
+    }] })
+}
+
+/// 「[Opus 5.5] What an activity shows as it ends: what became of it, and nothing to press.」
+pub fn ended(says: &str) -> serde_json::Value {
+    surface(
+        says,
+        0,
+        vec![
+            serde_json::json!({ "id": "root", "component": "Pill", "title": { "@path": "/title" }, "child": "roll" }),
+            serde_json::json!({ "id": "roll", "component": "Roll", "children": [] }),
+        ],
+    )
+}
+
+/// 「[Opus 5.5] One collection as an Approval: what it says first as its title, the rest a line each, and」
+/// 「[Opus 5.5] its options.」
+fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
+    let mut said = c.waiting.iter().map(|s| line(&s.says, 90));
+    let title = said.next().unwrap_or_default();
+    let rest: Vec<String> = said.collect();
+    let mut lines: Vec<String> = if rest.len() <= 3 {
         rest
     } else {
-        let more = rest.len() - 3;
+        let n = rest.len() - 2;
         rest.into_iter()
-            .take(3)
-            .chain(std::iter::once(format!("and {more} more")))
+            .take(2)
+            .chain(std::iter::once(format!("and {n} more")))
             .collect()
     };
-    let press = |says: &str, does: &str, then: &str, act: &str, armed: bool| {
-        serde_json::json!({
-            "says": says, "does": does, "then": then, "path": format!("{ACT}{act}"),
-            "sent": { "to": lead.did, "collection": lead.id }, "armed": armed,
-        })
-    };
-    // "SESSION CANT REACH, IT NEEDS REACH LINE(S), IT GETS IN FRONT OF MY VIA AG OR LIVE ACTIVITY AS SOMETHING TO APPROVE,"
-    // 「[Opus 5.5] What goes out next is approvals alone: approve or deny, the thing itself.」
-    if lead.waiting.iter().all(|s| s.approval()) {
-        return Some(serde_json::json!({
-            "says": says,
-            "preview": lines.join("\n"),
-            "due": 0.0,
-            "segments": [],
-            "presses": [
-                press("approve", "approve", "approved", "release", false),
-                press("deny", "cancel", "denied", "cancel", true),
-            ],
-        }));
+    if more > 0 {
+        lines.push(format!("and {more} more waiting"));
     }
-    Some(serde_json::json!({
-        "says": says,
-        "preview": lines.join("\n"),
-        "due": crate::collected::secs(&lead.due) as f64,
-        "segments": [],
-        "presses": [
-            press("send now", "approve", "sent", "release", false),
-            press("delay", "delay", "delayed", "later", false),
-            press("cancel", "cancel", "canceled", "cancel", true),
-        ],
-    }))
+    let options = if c.waiting.iter().all(|s| s.approval()) {
+        serde_json::json!([
+            { "label": APPROVE, "means": "yes" },
+            { "label": DENY, "means": "no" },
+        ])
+    } else {
+        serde_json::json!([
+            { "label": SEND_NOW, "means": "yes" },
+            { "label": DELAY, "mark": "later" },
+            { "label": CANCEL, "means": "no" },
+        ])
+    };
+    serde_json::json!({
+        "id": id, "component": "Approval", "title": title, "says": lines.join("\n"),
+        "options": options,
+        "value": { "@path": format!("/{id}") },
+        "action": { "event": { "name": "decided", "context": {
+            "to": c.did, "collection": c.id, "stands": { "@path": format!("/{id}") },
+        } } },
+    })
+}
+
+/// 「[Opus 5.5] The options laye says, and the act each is on the collection (lib.rs, act_on).」
+pub const SEND_NOW: &str = "send now";
+pub const DELAY: &str = "delay";
+pub const CANCEL: &str = "cancel";
+pub const APPROVE: &str = "approve";
+pub const DENY: &str = "deny";
+
+/// 「[Opus 5.5] The act an option laye said is, or none for one it did not say.」
+pub fn act_of(option: &str) -> Option<&'static str> {
+    match option {
+        SEND_NOW | APPROVE => Some("release"),
+        DELAY => Some("later"),
+        CANCEL | DENY => Some("cancel"),
+        _ => None,
+    }
+}
+
+/// 「[Opus 5.5] What a press sent, read: the surface it was on, the act its option is, and what」
+/// 「[Opus 5.5] act_on is asked, {"to", "collection"}. Why it is none, with the surface where it names one.」
+pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
+    let said: serde_json::Value = serde_json::from_slice(body).map_err(|e| {
+        (
+            String::new(),
+            format!("a press is A2UI's action message: {e}"),
+        )
+    })?;
+    let text = |at: &str| said.pointer(at).and_then(|v| v.as_str());
+    let surface = text("/action/surfaceId").unwrap_or_default().to_string();
+    if text("/version") != Some("1.0") || !said.get("action").is_some_and(|a| a.is_object()) {
+        return Err((surface, "a press is A2UI 1.0's action message".into()));
+    }
+    let option = text("/action/context/stands/option").unwrap_or_default();
+    let Some(act) = act_of(option) else {
+        return Err((surface, format!("{option:?} is no option laye said")));
+    };
+    let (Some(to), Some(collection)) = (
+        text("/action/context/to"),
+        text("/action/context/collection"),
+    ) else {
+        return Err((
+            surface,
+            "a press names the collection it acts on: to and collection".into(),
+        ));
+    };
+    Ok((
+        surface,
+        act,
+        serde_json::json!({ "to": to, "collection": collection }),
+    ))
+}
+
+/// 「[Opus 5.5] A refused press, as A2UI v1.0's error message: its code, why, and the surface.」
+pub fn refused(surface: &str, code: &str, why: &str) -> serde_json::Value {
+    let mut error = serde_json::Map::new();
+    error.insert("code".into(), code.into());
+    error.insert("message".into(), why.into());
+    if !surface.is_empty() {
+        error.insert("surfaceId".into(), surface.into());
+    }
+    serde_json::json!({ "version": "1.0", "error": error })
 }
 
 /// A mark of what one shows, so it is said again only when it changed.
@@ -298,9 +413,15 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
             {
                 continue;
             }
+            // 「[Opus 5.5] The alert says what goes out next, and what the first collection says after it.」
+            let created = state.pointer("/a2ui/0/createSurface");
             let text = |field: &str| {
-                state
-                    .get(field)
+                let at = match field {
+                    "title" => "/dataModel/title",
+                    _ => "/components/2/says",
+                };
+                created
+                    .and_then(|c| c.pointer(at))
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string()
@@ -313,7 +434,7 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
                     TYPE,
                     serde_json::json!({ "waits": waits, "kind": "collected", "title": "" }),
                 )),
-                alert: Some((text("says"), text("preview"))),
+                alert: Some((text("title"), text("says"))),
                 stale: 0,
                 dismissal: 0,
             };
@@ -370,7 +491,7 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
             }
             None => (
                 "end",
-                serde_json::json!({ "says": "nothing waits", "preview": "", "due": 0.0, "segments": [], "presses": [] }),
+                ended("nothing waits"),
                 0,
                 if followed { now } else { now + 60 },
             ),
@@ -440,49 +561,133 @@ mod tests {
         }
     }
 
+    /// 「[Opus 5.5] The createSurface the state holds.」
+    fn created(state: &serde_json::Value) -> &serde_json::Value {
+        &state["a2ui"][0]["createSurface"]
+    }
+
+    fn component<'a>(state: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+        created(state)["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()
+    }
+
+    fn labels(approval: &serde_json::Value) -> Vec<&str> {
+        approval["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["label"].as_str().unwrap())
+            .collect()
+    }
+
     // "One activity, for you, holding everything that waits on you."
+    // "and it should be A2UI native as well"
     #[test]
-    fn everything_that_waits_on_a_person_is_one_activity() {
+    fn everything_that_waits_on_a_person_is_one_surface() {
         let later = waiting("b", "2026-11-28T10:00:00Z", &["goes out later"]);
         let next = waiting("a", "2026-11-28T09:00:00Z", &["goes out next"]);
         let state = shown(&[&later, &next]).unwrap();
-        assert_eq!(state["says"], "goes out next");
-        assert_eq!(state["preview"], "goes out later");
+        assert_eq!(state["a2ui"][0]["version"], "1.0");
+        assert_eq!(created(&state)["catalogId"], CATALOG);
+        assert_eq!(created(&state)["dataModel"]["title"], "goes out next");
+        assert_eq!(component(&state, "root")["component"], "Pill");
+        assert_eq!(
+            component(&state, "roll")["children"],
+            serde_json::json!(["c0", "c1"])
+        );
+        assert_eq!(component(&state, "c0")["title"], "goes out next");
+        assert_eq!(component(&state, "c1")["title"], "goes out later");
+        assert_eq!(
+            created(&state)["metadata"]["due"],
+            secs_of("2026-11-28T09:00:00Z") as u64
+        );
     }
 
     #[test]
     fn what_is_said_is_shown_without_who_or_how_many() {
         let one = waiting("a", "2026-11-28T09:00:00Z", &["Fuck here, about laye"]);
         let state = shown(&[&one]).unwrap();
-        assert_eq!(state["says"], "Fuck here, about laye");
-        assert_eq!(state["preview"], "");
+        assert_eq!(
+            created(&state)["dataModel"]["title"],
+            "Fuck here, about laye"
+        );
+        assert_eq!(component(&state, "c0")["says"], "");
     }
 
     #[test]
-    fn a_press_acts_on_what_goes_out_next() {
+    fn each_collections_options_act_on_it() {
         let later = waiting("b", "2026-11-28T10:00:00Z", &["later"]);
         let next = waiting("a", "2026-11-28T09:00:00Z", &["next"]);
         let state = shown(&[&later, &next]).unwrap();
-        let presses = state["presses"].as_array().unwrap();
-        let paths: Vec<_> = presses
-            .iter()
-            .map(|p| p["path"].as_str().unwrap())
-            .collect();
+        let first = component(&state, "c0");
+        assert_eq!(labels(first), [SEND_NOW, DELAY, CANCEL]);
+        assert_eq!(first["options"][1]["mark"], "later");
+        let context = &first["action"]["event"]["context"];
+        assert_eq!(context["to"], "did:key:zCumulus");
+        assert_eq!(context["collection"], "a");
+        assert_eq!(context["stands"]["@path"], "/c0");
+        assert_eq!(first["value"]["@path"], "/c0");
         assert_eq!(
-            paths,
-            [
-                "/api/laye/collected/release",
-                "/api/laye/collected/later",
-                "/api/laye/collected/cancel"
-            ]
+            component(&state, "c1")["action"]["event"]["context"]["collection"],
+            "b"
         );
-        assert!(presses.iter().all(|p| p["sent"]["collection"] == "a"));
+    }
+
+    // 「[Opus 5.5] A press is A2UI's action as the island makes it: the option it stands at is the act.」
+    #[test]
+    fn a_press_is_read_as_the_act_its_option_is() {
+        let pressed = |option: &str| {
+            serde_json::json!({ "version": "1.0", "action": {
+                "name": "decided", "surfaceId": "laye/waits", "sourceComponentId": "c0",
+                "timestamp": "2026-11-28T09:00:00Z",
+                "context": { "to": "did:key:zCumulus", "collection": "a", "stands": { "option": option, "says": option } },
+            } })
+            .to_string()
+        };
+        for (option, act) in [
+            (SEND_NOW, "release"),
+            (DELAY, "later"),
+            (CANCEL, "cancel"),
+            (APPROVE, "release"),
+            (DENY, "cancel"),
+        ] {
+            let (surface, read, asked) = action(pressed(option).as_bytes()).unwrap();
+            assert_eq!(surface, "laye/waits");
+            assert_eq!(read, act, "{option}");
+            assert_eq!(
+                asked,
+                serde_json::json!({ "to": "did:key:zCumulus", "collection": "a" })
+            );
+        }
+        let (surface, why) = action(pressed("merge").as_bytes()).unwrap_err();
+        assert_eq!(surface, "laye/waits");
+        assert_eq!(why, "\"merge\" is no option laye said");
+        assert!(action(b"{}").is_err());
+    }
+
+    #[test]
+    fn a_refusal_is_a2uis_error() {
+        assert_eq!(
+            refused(
+                "laye/waits",
+                "EXECUTION_ERROR",
+                "what waits for x is not y's to act on"
+            ),
+            serde_json::json!({ "version": "1.0", "error": {
+                "code": "EXECUTION_ERROR", "message": "what waits for x is not y's to act on", "surfaceId": "laye/waits",
+            } })
+        );
         assert!(
-            presses
-                .iter()
-                .all(|p| p["sent"]["to"] == "did:key:zCumulus")
+            refused("", "VALIDATION_FAILED", "no")
+                .get("error")
+                .unwrap()
+                .get("surfaceId")
+                .is_none()
         );
-        assert_eq!(state["due"], secs_of("2026-11-28T09:00:00Z"));
     }
 
     fn secs_of(at: &str) -> f64 {
@@ -511,14 +716,8 @@ mod tests {
             to: "TOKEN".into(),
         });
         let state = shown(&[&c]).unwrap();
-        let presses = state["presses"].as_array().unwrap();
-        let said: Vec<_> = presses
-            .iter()
-            .map(|p| p["says"].as_str().unwrap())
-            .collect();
-        assert_eq!(said, ["approve", "deny"]);
-        assert_eq!(presses[0]["path"], "/api/laye/collected/release");
-        assert_eq!(presses[1]["path"], "/api/laye/collected/cancel");
+        assert_eq!(labels(component(&state, "c0")), [APPROVE, DENY]);
+        assert_eq!(created(&state)["metadata"]["due"], 0);
     }
 
     // "CAN WE PLEASE STOP EXPECTING AN AGENT TO REQUEST IT OWN PERMISSIONS AND ALSO BE PERFECT?"
@@ -531,13 +730,35 @@ mod tests {
             label: "ramen".into(),
         });
         let state = shown(&[&c]).unwrap();
-        let said: Vec<_> = state["presses"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| p["says"].as_str().unwrap())
+        assert_eq!(labels(component(&state, "c0")), [APPROVE, DENY]);
+    }
+
+    // 「[Opus 5.5] Apple lets a Live Activity's state be 4 KB: the most that is said fits.」
+    #[test]
+    fn the_most_that_is_said_fits_in_a_live_activity() {
+        let long = "x".repeat(400);
+        let many: Vec<Collected> = (0..9)
+            .map(|at| {
+                waiting(
+                    &format!("{at:016x}"),
+                    "2026-11-28T09:00:00Z",
+                    &[&long, &long, &long, &long, &long, &long],
+                )
+            })
             .collect();
-        assert_eq!(said, ["approve", "deny"]);
+        let state = shown(&many.iter().collect::<Vec<_>>()).unwrap();
+        assert!(
+            state.to_string().len() < 4096,
+            "{} bytes",
+            state.to_string().len()
+        );
+        assert_eq!(
+            component(&state, "roll")["children"]
+                .as_array()
+                .unwrap()
+                .len(),
+            ROLLED
+        );
     }
 
     // "they are all me."
@@ -553,13 +774,16 @@ mod tests {
     }
 
     #[test]
-    fn past_four_lines_after_it_is_said_as_how_many_more() {
+    fn past_three_lines_after_it_is_said_as_how_many_more() {
         let c = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3", "4", "5"]);
         let state = shown(&[&c]).unwrap();
-        assert_eq!(state["says"], "0");
-        assert_eq!(state["preview"], "1\n2\n3\nand 2 more");
-        let four = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3", "4"]);
-        assert_eq!(shown(&[&four]).unwrap()["preview"], "1\n2\n3\n4");
+        assert_eq!(component(&state, "c0")["title"], "0");
+        assert_eq!(component(&state, "c0")["says"], "1\n2\nand 3 more");
+        let four = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3"]);
+        assert_eq!(
+            component(&shown(&[&four]).unwrap(), "c0")["says"],
+            "1\n2\n3"
+        );
     }
 
     #[test]
