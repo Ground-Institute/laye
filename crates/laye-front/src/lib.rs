@@ -116,12 +116,18 @@ pub struct Config {
 /// "yes, i want the live activity, its the point, an agent could know this"
 ///
 /// 「[Opus 5.5] The node QNTX-Provenance runs on: where its attestations are taken, and」
-/// 「[Opus 5.5] its own did:key, which laye's signature is for.」
+/// 「[Opus 5.5] what laye's signature is for there. laye signs as itself, and a key signing as」
+/// 「[Opus 5.5] itself is held to the node's public origin (QNTX server/auth/signed.go), not its」
+/// 「[Opus 5.5] did:key: k answered 401 "the signature is for [did:key:…TTXX], and this node is」
+/// 「[Opus 5.5] http://k.localhost:8770" (2026-11-28 23:45).」
 #[derive(Clone, Debug, Deserialize)]
 pub struct ProvenanceAt {
-    /// 「[Opus 5.5] The node, as an origin: https://k.sbvh.nl.」
+    /// 「[Opus 5.5] Where the node is asked, as an origin laye's plain-http client reaches:」
+    /// 「[Opus 5.5] http://10.88.0.2:8770.」
     pub origin: String,
-    pub did: String,
+    /// 「[Opus 5.5] The node's public origin, which laye's signature is for:」
+    /// 「[Opus 5.5] http://k.localhost:8770.」
+    pub audience: String,
 }
 
 /// Where names are kept, and whose key admits a session's.
@@ -962,7 +968,7 @@ async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<Strin
     };
     let mut failed = Vec::new();
     for row in rows {
-        let signed = match signed_for(inner, &at.did) {
+        let signed = match signed_for(inner, &at.audience) {
             Ok(signed) => signed,
             Err(why) => {
                 failed.push(why);
