@@ -184,6 +184,38 @@ async function arrived(url) {
   const at = new URL(url);
   if (at.host === 'door') return cameBack(url);
   if (at.host === 'sign') return signIn(at.search.replace(/^\?/, ''));
+  if (at.host === 'error') return opened(at.searchParams.get('e') ?? '');
+}
+
+// "and pressing it sould open up the bigger one on the laye app. the bigger expanded full callchain error , ready for me to take a screenshot of"
+// "observability doesnt start at sentry, or OTEL, it starts at the user experience"
+// 「[Opus 5.5] A press the island did not do, opened whole: laye://error?e=<the Error, base64url>, as the」
+// 「[Opus 5.5] island keeps it (ios-common island/widget/IslandWidget.swift, errorURL). It is received as every」
+// 「[Opus 5.5] layer receives one (sacred-error's from, receive), passed with the app's one line, and drawn by」
+// 「[Opus 5.5] sacred-error's own render. What is no Error is the app's finding, with what came kept as its raw.」
+async function opened(said) {
+  const [{ from, pass }, { define }] = await Promise.all([
+    import('./sacred-error/error.js'),
+    import('./sacred-error/element.js'),
+  ]);
+  define();
+  let answered = said;
+  const base64 = said.replaceAll('-', '+').replaceAll('_', '/');
+  try {
+    const bytes = Uint8Array.from(atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+    answered = new TextDecoder().decode(bytes);
+  } catch (e) {
+    // 「[Opus 5.5] Not base64: what came is received as it is, and is the app's finding with it as raw.」
+    answered = said + ' (not base64url: ' + String(e) + ')';
+  }
+  const error = pass(from('laye app').receive('the island', answered), 'the app opened it from the island');
+  let shown = document.querySelector('sacred-error.opened');
+  if (!shown) {
+    shown = document.createElement('sacred-error');
+    shown.className = 'opened';
+    document.body.append(shown);
+  }
+  shown.error = error;
 }
 
 function press(words, quiet, then) {
