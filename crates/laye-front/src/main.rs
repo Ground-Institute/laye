@@ -34,6 +34,11 @@ struct File {
     /// The file `ground laye json` wrote: what ground's pbt says of this laye.
     #[serde(default)]
     governed_by: Option<PathBuf>,
+    /// "otherwise we roll over onto 08:00"
+    /// The person's zone, as the IANA names it (Europe/Amsterdam): a wake that
+    /// would fall in their night, 00:00 to 08:00, wakes at their 08:00.
+    #[serde(default)]
+    night_zone: Option<String>,
 }
 
 /// What ground's pbt says of this laye, read whole from the file ground wrote;
@@ -110,6 +115,22 @@ async fn main() {
     });
     let key = laye_peer::key_at(&file.key).unwrap_or_else(|e| fail(&e));
     let governed = governed(file.governed_by.as_ref()).unwrap_or_else(|e| fail(&e));
+    if let Some(zone) = &file.night_zone {
+        let night = zone.parse::<chrono_tz::Tz>().unwrap_or_else(|e| {
+            fail(&laye_peer::error(
+                "night_zone",
+                "night_zone is no zone the IANA names",
+                format!("{zone}: {e}"),
+            ))
+        });
+        if !laye_front::collected::keep_night(night) {
+            fail(&laye_peer::error(
+                "night_zone",
+                "the person's zone was held twice",
+                zone.clone(),
+            ));
+        }
+    }
     let (front, run) = laye_front::start(
         laye_front::Config {
             listen,

@@ -263,6 +263,41 @@ pub fn stamp(at: u64) -> String {
         .unwrap_or_default()
 }
 
+/// The person's zone, from laye's settings (`night_zone`): their night is
+/// theirs. Without one, nothing wakes later for the night.
+static NIGHT: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
+
+/// Holds the person's zone, once, as laye starts. False when one is held already.
+pub fn keep_night(zone: chrono_tz::Tz) -> bool {
+    NIGHT.set(zone).is_ok()
+}
+
+/// "you could say like, timer still goes until like 00:00"
+/// "otherwise we roll over onto 08:00"
+///
+/// When something due at `due` wakes for a person in `zone`: as it is until
+/// midnight, and at their 08:00 when it falls between 00:00 and 08:00.
+pub fn wakes_at(due: u64, zone: chrono_tz::Tz) -> u64 {
+    use chrono::{TimeZone, Timelike};
+    let Some(utc) = i64::try_from(due)
+        .ok()
+        .and_then(|s| DateTime::<Utc>::from_timestamp(s, 0))
+    else {
+        return due;
+    };
+    let local = utc.with_timezone(&zone);
+    if local.hour() >= 8 {
+        return due;
+    }
+    let Some(eight) = local.date_naive().and_hms_opt(8, 0, 0) else {
+        return due;
+    };
+    zone.from_local_datetime(&eight)
+        .earliest()
+        .and_then(|t| u64::try_from(t.timestamp()).ok())
+        .unwrap_or(due)
+}
+
 pub fn secs(stamped: &str) -> u64 {
     DateTime::parse_from_rfc3339(stamped)
         .ok()
@@ -304,6 +339,11 @@ impl Collected {
     /// `due`: the wait after the first of it, no sooner than the wait after the
     /// last delivery, and no sooner than a person held it to.
     fn due_at(&self) -> u64 {
+        self.due_in(NIGHT.get().copied())
+    }
+
+    /// The same, for the person's zone, when laye holds one.
+    fn due_in(&self, night: Option<chrono_tz::Tz>) -> u64 {
         // What wakes nobody makes nothing due.
         let Some(first) = self.waiting.iter().find(|s| !s.quiet) else {
             return 0;
@@ -312,6 +352,11 @@ impl Collected {
         let delivered = secs(&self.delivered);
         if delivered > 0 {
             due = due.max(delivered + WAIT);
+        }
+        // A wake in the person's night rolls over to their morning; a time the
+        // person held it to is theirs, and is not moved.
+        if let Some(zone) = night {
+            due = wakes_at(due, zone);
         }
         due.max(secs(&self.held_until))
     }
@@ -1094,6 +1139,69 @@ fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
 #[allow(clippy::unwrap_used)]
 mod asks {
     use super::*;
+
+    // "you could say like, timer still goes until like 00:00"
+    // "otherwise we roll over onto 08:00"
+    fn at(zone: chrono_tz::Tz, y: i32, m: u32, d: u32, h: u32, min: u32) -> u64 {
+        use chrono::TimeZone;
+        u64::try_from(
+            zone.with_ymd_and_hms(y, m, d, h, min, 0)
+                .single()
+                .unwrap()
+                .timestamp(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_wake_before_midnight_stays_where_it_is() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let due = at(ams, 2026, 11, 28, 23, 30);
+        assert_eq!(wakes_at(due, ams), due);
+        let morning = at(ams, 2026, 11, 29, 8, 0);
+        assert_eq!(wakes_at(morning, ams), morning);
+    }
+
+    #[test]
+    fn a_wake_in_the_night_rolls_over_onto_eight() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let eight = at(ams, 2026, 11, 29, 8, 0);
+        assert_eq!(wakes_at(at(ams, 2026, 11, 29, 0, 0), ams), eight);
+        assert_eq!(wakes_at(at(ams, 2026, 11, 29, 2, 53), ams), eight);
+        assert_eq!(wakes_at(at(ams, 2026, 11, 29, 7, 59), ams), eight);
+    }
+
+    // Something said at 20:53 waits six hours: 02:53, in the night, so 08:00.
+    // A time the person held it to is theirs, and stays.
+    #[test]
+    fn what_is_collected_in_the_evening_wakes_in_the_morning() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let mut c = Collected {
+            waiting: vec![Said {
+                at: stamp(at(ams, 2026, 11, 28, 20, 53)),
+                says: "for the morning".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(c.due_in(None), at(ams, 2026, 11, 29, 2, 53));
+        assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 8, 0));
+        c.held_until = stamp(at(ams, 2026, 11, 29, 9, 30));
+        assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 9, 30));
+    }
+
+    #[test]
+    fn eight_is_the_persons_eight_in_summer_time_too() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let due = at(ams, 2026, 7, 1, 3, 0);
+        let eight = at(ams, 2026, 7, 1, 8, 0);
+        assert_eq!(wakes_at(due, ams), eight);
+        assert_eq!(
+            eight % 86_400,
+            6 * 3600,
+            "08:00 in Amsterdam's summer is 06:00 UTC"
+        );
+    }
 
     // "CAN WE PLEASE STOP EXPECTING AN AGENT TO REQUEST IT OWN PERMISSIONS AND ALSO BE PERFECT?"
     #[test]
