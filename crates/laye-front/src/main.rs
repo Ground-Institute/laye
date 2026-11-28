@@ -34,7 +34,7 @@ struct File {
     /// The file `ground laye json` wrote: what ground's pbt says of this laye.
     #[serde(default)]
     governed_by: Option<PathBuf>,
-    /// The node QNTX-Provenance runs on, told what is done to each Live Activity.
+    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what is done to each Live Activity.」
     #[serde(default)]
     provenance: Option<laye_front::ProvenanceAt>,
 }
