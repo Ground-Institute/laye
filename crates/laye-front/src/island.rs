@@ -316,37 +316,6 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     ))
 }
 
-// "make it so the system cannot lie"
-/// 「[Opus 5.5] A refused press: laye's own Error, made through laye's origin (lib.rs, HERE) with A2UI's」
-/// 「[Opus 5.5] code, and written as A2UI v1.0's error message by sacred-error (as_a2ui), which the」
-/// 「[Opus 5.5] island receives as one.」
-#[track_caller]
-pub fn refused(surface: &str, code: &str, why: &str) -> serde_json::Value {
-    let surface = if surface.is_empty() {
-        "laye/waits"
-    } else {
-        surface
-    };
-    let mut what = sacred_error::What::new(
-        sacred_error::Severity::Warn,
-        surface,
-        why,
-        format!("laye refused a press on {surface}"),
-    );
-    what.code = Some(sacred_error::Code::new(A2UI_DOMAIN, code));
-    let made = crate::HERE.make(what);
-    match made.as_a2ui() {
-        Ok(error) => serde_json::json!({ "version": "1.0", "error": error }),
-        // 「[Opus 5.5] Made with a code, so this is not reached; were it, the Error goes whole.」
-        Err(why) => {
-            serde_json::json!({ "version": "1.0", "error": { "code": code, "message": why }, "sacredError": made })
-        }
-    }
-}
-
-/// 「[Opus 5.5] Whose word A2UI's error codes are.」
-const A2UI_DOMAIN: &str = "a2ui.org";
-
 /// "yes, i want the live activity, its the point, an agent could know this"
 ///
 /// 「[Opus 5.5] What laye keeps of a person's activity in etcd is what it needs to move」
@@ -755,25 +724,6 @@ mod tests {
         assert_eq!(surface, "laye/waits");
         assert_eq!(why, "\"merge\" is no option laye said");
         assert!(action(b"{}").is_err());
-    }
-
-    #[test]
-    fn a_refusal_is_a2uis_error() {
-        assert_eq!(
-            refused(
-                "laye/waits",
-                "EXECUTION_ERROR",
-                "what waits for x is not y's to act on"
-            ),
-            serde_json::json!({ "version": "1.0", "error": {
-                "code": "EXECUTION_ERROR", "message": "what waits for x is not y's to act on", "surfaceId": "laye/waits",
-            } })
-        );
-        // 「[Opus 5.5] A press that names no surface was on laye's one.」
-        assert_eq!(
-            refused("", "VALIDATION_FAILED", "no")["error"]["surfaceId"],
-            "laye/waits"
-        );
     }
 
     fn secs_of(at: &str) -> f64 {

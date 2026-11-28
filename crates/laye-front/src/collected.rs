@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::devices;
 use crate::etcd::{Etcd, Op};
+use sacred_error::Error;
 
 /// Where what waits for each agent is kept: `/collected/<laye DID>/<agent DID>`.
 pub const COLLECTED: &str = "/collected/";
@@ -268,6 +269,42 @@ pub fn secs(stamped: &str) -> u64 {
         .ok()
         .and_then(|t| u64::try_from(t.timestamp()).ok())
         .unwrap_or(0)
+}
+
+// "make it so the system cannot lie"
+// "each step in the thread should only say their thing, nothing more"
+/// 「[Opus 5.5] What a person's act on what waits did not do, made here where it broke, through laye's」
+/// 「[Opus 5.5] origin (lib.rs, HERE), with A2UI's code so it can be said as A2UI's error. What the act」
+/// 「[Opus 5.5] asked of etcd failing is laye's own finding: laye's etcd client answers with words.」
+#[track_caller]
+fn not_done(title: impl Into<String>, why: impl Into<String>) -> Error {
+    let mut what = sacred_error::What::new(sacred_error::Severity::Warn, "collected", title, why);
+    what.code = Some(sacred_error::Code::new(crate::A2UI, "EXECUTION_ERROR"));
+    crate::HERE.make(what)
+}
+
+#[track_caller]
+fn not_read(did: &str, why: String) -> Error {
+    let mut what = sacred_error::What::new(
+        sacred_error::Severity::Error,
+        "collected",
+        format!("what waits for {did} was not read"),
+        why,
+    );
+    what.code = Some(sacred_error::Code::new(crate::A2UI, "EXECUTION_ERROR"));
+    crate::HERE.make(what)
+}
+
+#[track_caller]
+fn not_written(to: &str, why: String) -> Error {
+    let mut what = sacred_error::What::new(
+        sacred_error::Severity::Error,
+        "collected",
+        format!("what waits for {to} was not changed"),
+        why,
+    );
+    what.code = Some(sacred_error::Code::new(crate::A2UI, "EXECUTION_ERROR"));
+    crate::HERE.make(what)
 }
 
 fn fresh_id() -> String {
@@ -676,10 +713,13 @@ impl Collections<'_> {
         act: &Act,
         person: &str,
         now: u64,
-    ) -> Result<Vec<Collected>, String> {
-        let kept = self.of(did).await?;
+    ) -> Result<Vec<Collected>, Error> {
+        let kept = self.of(did).await.map_err(|why| not_read(did, why))?;
         if kept.is_empty() {
-            return Err(format!("nothing waits for {did} at this laye"));
+            return Err(not_done(
+                format!("nothing waits for {did} at this laye"),
+                "",
+            ));
         }
         let mut ids: Vec<String> = kept
             .iter()
@@ -695,10 +735,13 @@ impl Collections<'_> {
             ids = kept.iter().map(|k| k.c.id.clone()).collect();
         }
         if ids.is_empty() {
-            return Err(match collection {
-                Some(id) => format!("no collection that waits for {did} is {id}"),
-                None => format!("nothing that waits for {did} is that"),
-            });
+            return Err(not_done(
+                match collection {
+                    Some(id) => format!("no collection that waits for {did} is {id}"),
+                    None => format!("nothing that waits for {did} is that"),
+                },
+                "",
+            ));
         }
         let mut after = Vec::new();
         for id in ids {
@@ -715,11 +758,14 @@ impl Collections<'_> {
         act: &Act,
         person: &str,
         now: u64,
-    ) -> Result<Collected, String> {
+    ) -> Result<Collected, Error> {
         for _ in 0..TRIES {
-            let mut others = self.of(did).await?;
+            let mut others = self.of(did).await.map_err(|why| not_read(did, why))?;
             let Some(at) = others.iter().position(|k| k.c.id == id) else {
-                return Err(format!("no collection that waits for {did} is {id}"));
+                return Err(not_done(
+                    format!("no collection that waits for {did} is {id}"),
+                    "",
+                ));
             };
             let Kept {
                 c: mut held,
@@ -736,7 +782,9 @@ impl Collections<'_> {
                         .waiting
                         .iter_mut()
                         .find(|s| s.id == *id)
-                        .ok_or_else(|| format!("nothing that waits for {} is {id}", held.to))?;
+                        .ok_or_else(|| {
+                            not_done(format!("nothing that waits for {} is {id}", held.to), "")
+                        })?;
                     one.says = says.clone();
                     one.edited = true;
                 }
@@ -751,7 +799,10 @@ impl Collections<'_> {
                         None => held.waiting.clone(),
                     };
                     if gone.is_empty() {
-                        return Err(format!("nothing that waits for {} is that", held.to));
+                        return Err(not_done(
+                            format!("nothing that waits for {} is that", held.to),
+                            "",
+                        ));
                     }
                     held.waiting.retain(|s| !gone.contains(s));
                     for one in &gone {
@@ -762,7 +813,8 @@ impl Collections<'_> {
                                 "TASK_STATE_CANCELED",
                                 &format!("{person} cancelled it at laye"),
                             )
-                            .await?,
+                            .await
+                            .map_err(|why| not_written(&held.to, why))?,
                         );
                     }
                 }
@@ -774,11 +826,15 @@ impl Collections<'_> {
                         .cloned()
                         .collect();
                     if going.is_empty() {
-                        return Err(format!("nothing that waits for {} is among those", held.to));
+                        return Err(not_done(
+                            format!("nothing that waits for {} is among those", held.to),
+                            "",
+                        ));
                     }
                     ops.extend(
                         self.delivered(&mut held, &going, says.as_deref(), person, now)
-                            .await?,
+                            .await
+                            .map_err(|why| not_written(&held.to, why))?,
                     );
                     // "Agents cant wake Agents willy nilly"
                     // The agent was delivered to: nothing else that waits for
@@ -786,20 +842,34 @@ impl Collections<'_> {
                     for mut other in others {
                         other.c.delivered = stamp(now);
                         other.c.settle();
-                        ops.push(Op::Put(other.key.clone(), to_json(&other.c)?));
+                        ops.push(Op::Put(
+                            other.key.clone(),
+                            to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
+                        ));
                         unchanged.push((other.key, other.revision));
                     }
                 }
             }
             held.settle();
-            ops.push(Op::Put(key.clone(), to_json(&held)?));
+            ops.push(Op::Put(
+                key.clone(),
+                to_json(&held).map_err(|why| not_written(&held.to, why))?,
+            ));
             let unchanged: Vec<(&str, i64)> =
                 unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
-            if self.etcd.txn(&unchanged, ops).await? {
+            if self
+                .etcd
+                .txn(&unchanged, ops)
+                .await
+                .map_err(|why| not_written(&held.to, why))?
+            {
                 return Ok(held);
             }
         }
-        Err(format!("what waits for {did} kept changing under laye"))
+        Err(not_done(
+            format!("what waits for {did} kept changing under laye"),
+            format!("tried {TRIES} times, and another write came between each"),
+        ))
     }
 
     /// What going takes out of held, delivered: news on the row of the person
@@ -902,11 +972,12 @@ impl Collections<'_> {
             // One kept before a collection was its own has no id: it is
             // taken apart, and what was due of it goes by what it is.
             let collection = (!held.id.is_empty()).then_some(held.id.as_str());
-            if let Err(why) = self
+            if let Err(failure) = self
                 .act(&held.did, collection, &release, "laye, as it was due", now)
                 .await
             {
                 // Kept with what waits, as QNTX keeps a failure (failedToDeliver).
+                let why = format!("{}: {}", failure.title(), failure.why());
                 failed.push(format!("{}: {why}", held.to));
                 self.failed(&held.did, &held.id, &why, now).await;
             }
