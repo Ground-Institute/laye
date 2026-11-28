@@ -108,6 +108,20 @@ pub struct Config {
     pub pack_nodes: Vec<String>,
     /// What ground's pbt says of this laye. None says it was given nothing.
     pub governed: Option<Governed>,
+    /// The node QNTX-Provenance runs on, told what laye does to each Live
+    /// Activity (island::told). None tells nobody.
+    pub provenance: Option<ProvenanceAt>,
+}
+
+/// "yes, i want the live activity, its the point, an agent could know this"
+///
+/// 「[Opus 5.5] The node QNTX-Provenance runs on: where its attestations are taken, and」
+/// 「[Opus 5.5] its own did:key, which laye's signature is for.」
+#[derive(Clone, Debug, Deserialize)]
+pub struct ProvenanceAt {
+    /// The node, as an origin: https://k.sbvh.nl.
+    pub origin: String,
+    pub did: String,
 }
 
 /// Where names are kept, and whose key admits a session's.
@@ -297,8 +311,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     // "laye should get it's own island as well"
                     if ticks.is_multiple_of(15) && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns) {
                         let held = collected::Collections { etcd: &keys.etcd, laye: &inner.did };
-                        for why in island::show(&held, apns, &inner.config.root_identities, now()).await {
+                        let (failed, done) = island::show(&held, apns, &inner.config.root_identities, now()).await;
+                        for why in failed {
                             eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
+                        }
+                        for why in tell_provenance(&inner, &done).await {
+                            eprintln!("laye-front: what was done to a Live Activity was not told to Provenance: {why}");
                         }
                     }
                     if ticks.is_multiple_of(60) && let Some(keys) = &inner.passkeys {
@@ -895,13 +913,18 @@ const DELIVERED_TO_NODE: &str = "/auth/laye/delivered";
 
 /// laye's signature for one request to QNTX.
 fn signed_for_qntx(inner: &Inner) -> Result<String, String> {
+    signed_for(inner, &inner.config.qntx_did)
+}
+
+/// 「[Opus 5.5] laye's signature for one request to the node whose did:key is `did`.」
+fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
     let t = now();
     jwt::sign(
         &inner.key,
         &jwt::Claims {
             iss: inner.did.clone(),
             sub: inner.did.clone(),
-            aud: vec![inner.config.qntx_did.clone()],
+            aud: vec![did.to_string()],
             exp: t + 60,
             iat: t,
             jti: jwt::fresh_jti(),
@@ -910,6 +933,52 @@ fn signed_for_qntx(inner: &Inner) -> Result<String, String> {
     )
     .map(|signed| format!("Signed {signed}"))
     .map_err(|e| e.to_string())
+}
+
+/// "yes, i want the live activity, its the point, an agent could know this"
+///
+/// 「[Opus 5.5] Each row of what was done to a Live Activity, written as laye at the node」
+/// 「[Opus 5.5] QNTX-Provenance runs on. Why each one was not.」
+async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<String> {
+    let Some(at) = &inner.config.provenance else {
+        return Vec::new();
+    };
+    let mut failed = Vec::new();
+    for row in rows {
+        let signed = match signed_for(inner, &at.did) {
+            Ok(signed) => signed,
+            Err(why) => {
+                failed.push(why);
+                continue;
+            }
+        };
+        let Ok(req) = Request::post(format!("{}/api/attestations", at.origin))
+            .header(hyper::header::AUTHORIZATION, signed)
+            .header(hyper::header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(row.to_string())))
+        else {
+            failed.push(format!("the row for {} was not made", at.origin));
+            continue;
+        };
+        let resp = match inner.client.request(req).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                failed.push(format!("{} did not answer: {e}", at.origin));
+                continue;
+            }
+        };
+        let status = resp.status();
+        if !status.is_success() {
+            let answered = resp
+                .into_body()
+                .collect()
+                .await
+                .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
+                .unwrap_or_default();
+            failed.push(format!("{} answered {status} {answered}", at.origin));
+        }
+    }
+    failed
 }
 
 /// "yeah, because right now, i dont even see the outgoing towards node agent in ag right? yeah thats fucked up as well"
