@@ -108,8 +108,8 @@ pub struct Config {
     pub pack_nodes: Vec<String>,
     /// What ground's pbt says of this laye. None says it was given nothing.
     pub governed: Option<Governed>,
-    /// The node QNTX-Provenance runs on, told what laye does to each Live
-    /// Activity (island::told). None tells nobody.
+    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what laye does to each Live」
+    /// 「[Opus 5.5] Activity (island::told). None tells nobody.」
     pub provenance: Option<ProvenanceAt>,
 }
 
@@ -119,7 +119,7 @@ pub struct Config {
 /// 「[Opus 5.5] its own did:key, which laye's signature is for.」
 #[derive(Clone, Debug, Deserialize)]
 pub struct ProvenanceAt {
-    /// The node, as an origin: https://k.sbvh.nl.
+    /// 「[Opus 5.5] The node, as an origin: https://k.sbvh.nl.」
     pub origin: String,
     pub did: String,
 }
