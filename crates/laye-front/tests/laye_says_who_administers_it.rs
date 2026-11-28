@@ -61,6 +61,7 @@ fn config(qntx: SocketAddr, dir: &std::path::Path, governed: Option<Governed>) -
         apns: None,
         pack_nodes: Vec::new(),
         governed,
+        provenance: None,
     }
 }
 

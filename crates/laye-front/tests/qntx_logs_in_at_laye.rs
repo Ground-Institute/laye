@@ -58,6 +58,7 @@ async fn laye(name: &str, root: &laye_me::Keypair, node: &laye_me::Keypair) -> S
             apns: None,
             pack_nodes: Vec::new(),
             governed: None,
+            provenance: None,
             root_identities: vec![did(root)],
             binding_signers: Vec::new(),
             issuer: ISSUER.into(),

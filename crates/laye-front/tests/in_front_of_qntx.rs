@@ -120,6 +120,7 @@ fn config(qntx: SocketAddr, held_at: PathBuf) -> Config {
         apns: None,
         pack_nodes: Vec::new(),
         governed: None,
+        provenance: None,
         held_at,
     }
 }
