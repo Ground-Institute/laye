@@ -30,7 +30,7 @@ indexing_slicing = "deny"
 string_slice = "deny"
 
 [workspace.dependencies]
-sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "d8834c0089eb56c6ad0aae78b1d0406a2ca7011a" }
+sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "f22fc765f6e2338c8617c3182ba87634648e6df0" }
 thiserror = "2"
 
 # The scene a phone downloads before it shows anything: small over fast.
