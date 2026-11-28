@@ -19,7 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 # The versions QNTX-App runs on a phone today.
 [dependencies]
-tauri = { version = "=2.11.5", features = [] }
+tauri = { version = "=2.12.7", features = [] }
 tauri-plugin-opener = "=2.5.5"
 tauri-plugin-deep-link = "=2.4.10"
 # laye's and the ceremony's addresses answer the app from Rust, where no
@@ -27,7 +27,7 @@ tauri-plugin-deep-link = "=2.4.10"
 tauri-plugin-http = "2"
 # The sheet: the provider ceremony in ASWebAuthenticationSession. Its tag is
 # also the ios-common CI runs apple/ from (.github/workflows/app.yml).
-sheet = { git = "https://github.com/teranos/ios-common", tag = "v0.3.3" }
+sheet = { git = "https://github.com/teranos/ios-common", tag = "v0.4.0" }
 # generate_context! names serde_json from the crate it expands in.
 serde_json = "1"
 
