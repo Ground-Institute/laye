@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use laye_me::SignedBinding;
 
 use crate::invitations::{Account, Invitations};
+use crate::roots::Roots;
 use crate::{door, jwt};
 
 /// A node that logs its people in at laye: its did:key, and where they are
@@ -143,7 +144,7 @@ pub(crate) struct Laye<'a> {
     pub issuer: &'a str,
     pub did: &'a str,
     pub nodes: &'a [Node],
-    pub roots: &'a [String],
+    pub roots: &'a Roots,
     pub signers: &'a [String],
     pub issued: &'a Issued,
     pub invitations: &'a Invitations,
@@ -454,12 +455,12 @@ impl Laye<'_> {
             return Err((401, "laye issued no such challenge, or it is spent".into()));
         }
         let vouched = door::vouched(presented, self.signers).map_err(|why| (403, why))?;
-        if self.roots.contains(&presented.did) {
+        if self.roots.holds(&presented.did) {
             return Ok((presented.did.clone(), ROOT, None));
         }
         if let Some(b) = vouched
             .iter()
-            .find(|b| self.roots.contains(&b.claim.canonical_id))
+            .find(|b| self.roots.holds(&b.claim.canonical_id))
         {
             return Ok((b.claim.canonical_id.clone(), ROOT, Some((*b).clone())));
         }
@@ -506,7 +507,7 @@ impl Laye<'_> {
         }
         let held =
             match level {
-                ROOT => self.roots.iter().any(|r| r == person),
+                ROOT => self.roots.holds(person),
                 USER => self.invitations.list().iter().any(|inv| {
                     inv.state() == "accepted" && inv.accepted_by.as_deref() == Some(person)
                 }),
@@ -572,7 +573,7 @@ impl Laye<'_> {
     /// an invited account not kicked.
     pub(crate) fn still_as(&self, identity: &str, level: &str) -> bool {
         if level == ROOT {
-            return self.roots.iter().any(|r| r == identity);
+            return self.roots.holds(identity);
         }
         self.invitations
             .list()
@@ -583,7 +584,7 @@ impl Laye<'_> {
     /// A root's request about invitations: the signer is a root's own key.
     fn root_asking(&self, signer: Option<&str>) -> Result<String, Said> {
         match signer {
-            Some(did) if self.roots.iter().any(|r| r == did) => Ok(did.to_string()),
+            Some(did) if self.roots.holds(did) => Ok(did.to_string()),
             Some(did) => Err(refused(
                 403,
                 "access_denied",
@@ -670,6 +671,9 @@ impl Laye<'_> {
         if let Err(why) = self.node_asking(&asked) {
             return refused(401, "invalid_client", why);
         }
-        json(200, serde_json::json!({ "root_identities": self.roots }))
+        json(
+            200,
+            serde_json::json!({ "root_identities": self.roots.all() }),
+        )
     }
 }
