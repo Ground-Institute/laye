@@ -536,10 +536,11 @@ async fn as_person(
         "/laye/passkey/me" if get => match session_asking(inner, parts) {
             Ok((person, level, until)) => {
                 let shown = shown_for(inner, keys, &person).await;
+                let user = user_of(keys, &person).await;
                 passkeys::Answer {
                     status: 200,
                     body: serde_json::json!({
-                        "person": person, "level": level, "until": until,
+                        "person": person, "user": user, "level": level, "until": until,
                         "name": shown.name, "picture": shown.picture, "account": shown.account,
                     }),
                     session: None,
@@ -568,10 +569,10 @@ async fn as_person(
         },
         "/laye/passkey/enrol/finish" if post => {
             let (answer, kept) = keys.enrol_finish(body, &inner.did, &inner.key, now()).await;
-            if let Some(kept) = &kept {
-                user_kept(inner, keys, kept).await;
+            match &kept {
+                Some(kept) => saying_user(answer, user_kept(inner, keys, kept).await),
+                None => answer,
             }
-            answer
         }
         "/laye/passkey/signin/begin" if post => keys.sign_in_begin(body, now()).await,
         "/laye/passkey/signin/finish" if post => {
@@ -585,10 +586,10 @@ async fn as_person(
                     now(),
                 )
                 .await;
-            if let Some(kept) = &kept {
-                user_kept(inner, keys, kept).await;
+            match &kept {
+                Some(kept) => saying_user(answer, user_kept(inner, keys, kept).await),
+                None => answer,
             }
-            answer
         }
         "/laye/device" if post => {
             let asked = issuer::form(&String::from_utf8_lossy(body));
@@ -1544,8 +1545,13 @@ fn code(status: u16) -> StatusCode {
 /// 「[Fable 5.2] The User a passkey's person is, kept: the route that admitted them and the」
 /// 「[Fable 5.2] key each device derived are written onto the one User they reach. A root is」
 /// 「[Fable 5.2] the human every root identity reaches. Nothing asks a User yet, so one that」
-/// 「[Fable 5.2] was not kept is said here and the sign-in stands, as it stood before.」
-async fn user_kept(inner: &Inner, keys: &passkeys::Passkeys, kept: &passkeys::Passkey) {
+/// 「[Fable 5.2] was not kept is said here and the sign-in stands, as it stood before. The」
+/// 「[Fable 5.2] User's id, when it was kept.」
+async fn user_kept(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    kept: &passkeys::Passkey,
+) -> Option<String> {
     let same_as: &[String] = if kept.level == issuer::ROOT {
         &inner.config.root_identities
     } else {
@@ -1557,8 +1563,35 @@ async fn user_kept(inner: &Inner, keys: &passkeys::Passkeys, kept: &passkeys::Pa
         devices: &kept.owners,
         same_as,
     };
-    if let Err(why) = users::joined(&keys.etcd, &inner.did, &proven, now()).await {
-        eprintln!("laye-front: no User was kept for {}: {why}", kept.person);
+    match users::joined(&keys.etcd, &inner.did, &proven, now()).await {
+        Ok(user) => Some(user.id),
+        Err(why) => {
+            eprintln!("laye-front: no User was kept for {}: {why}", kept.person);
+            None
+        }
+    }
+}
+
+/// 「[Fable 5.2] The answer to a passkey, with the User the person is said beside the string」
+/// 「[Fable 5.2] laye keys them by: `user`, null where laye keeps none.」
+fn saying_user(mut answer: passkeys::Answer, user: Option<String>) -> passkeys::Answer {
+    if answer.status == 200
+        && let Some(said) = answer.body.as_object_mut()
+    {
+        said.insert("user".into(), serde_json::json!(user));
+    }
+    answer
+}
+
+/// 「[Fable 5.2] The id of the User a person is, as their route names it: none where laye」
+/// 「[Fable 5.2] keeps no User for them yet, or could not read one, which is said here.」
+async fn user_of(keys: &passkeys::Passkeys, person: &str) -> Option<String> {
+    match users::reached(&keys.etcd, person).await {
+        Ok(user) => user.map(|u| u.id),
+        Err(why) => {
+            eprintln!("laye-front: no User was read for {person}: {why}");
+            None
+        }
     }
 }
 

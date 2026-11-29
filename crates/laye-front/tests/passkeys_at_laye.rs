@@ -1511,6 +1511,21 @@ async fn two_routes_of_one_person_reach_one_user() {
     let user: serde_json::Value =
         serde_json::from_slice(&kept_at(&etcd.at, &format!("/users/{id}")).await.unwrap()).unwrap();
     assert_eq!(user["id"], id);
+
+    // 「[Fable 5.2] Whichever route the person signed in by, laye says the same User beside it.」
+    let mut by_passkey = second;
+    let signed_in = sign_in(front, AT_RP, &mut by_passkey).await;
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text);
+    assert_eq!(signed_in.body["person"], account);
+    assert_eq!(signed_in.body["user"], id, "{}", signed_in.text);
+    let cookie = signed_in.cookie.expect("a session cookie");
+    let me = ask(front, host(AT_RP), "GET", "/laye/passkey/me", &cookie, "")
+        .await
+        .unwrap();
+    assert_eq!(me.status, 200, "{}", me.text);
+    assert_eq!(me.body["person"], account);
+    assert_eq!(me.body["user"], id, "{}", me.text);
+    let second = by_passkey;
     assert_eq!(
         user["keys"],
         json!([
