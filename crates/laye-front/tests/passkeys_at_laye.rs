@@ -1418,7 +1418,7 @@ async fn a_sender_without_a_name_is_shown_by_its_label_or_its_person() {
     );
 }
 
-/// What etcd keeps at a key, or None when nothing is kept there.
+/// 「[Fable 5.2] What etcd keeps at a key, or None when nothing is kept there.」
 async fn kept_at(etcd: &str, key: &str) -> Option<Vec<u8>> {
     let to: SocketAddr = etcd.trim_start_matches("http://").parse().unwrap();
     let asked = base64::engine::general_purpose::STANDARD.encode(key);
@@ -1440,14 +1440,14 @@ async fn kept_at(etcd: &str, key: &str) -> Option<Vec<u8>> {
     )
 }
 
-/// The id of the User a route reaches, as laye keeps it.
+/// 「[Fable 5.2] The id of the User a route reaches, as laye keeps it.」
 async fn user_reached_by(etcd: &str, route: &str) -> Option<String> {
     kept_at(etcd, &format!("/routes/{route}"))
         .await
         .map(|id| String::from_utf8(id).unwrap())
 }
 
-/// Everything under a prefix, taken out of etcd.
+/// 「[Fable 5.2] Everything under a prefix, taken out of etcd.」
 async fn forget(etcd: &str, prefix: &str) {
     let to: SocketAddr = etcd.trim_start_matches("http://").parse().unwrap();
     let mut end = prefix.as_bytes().to_vec();
@@ -1498,7 +1498,7 @@ async fn two_routes_of_one_person_reach_one_user() {
         Some(id.as_str()),
         "the account reaches the User the key reaches"
     );
-    // The key a passkey derived on its device reaches the same User.
+    // 「[Fable 5.2] The key a passkey derived on its device reaches the same User.」
     for device in [&first, &second] {
         assert_eq!(
             user_reached_by(&etcd.at, &did(&device.owner))
