@@ -262,7 +262,7 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
         if etcd.txn(&guards, ops).await.map_err(unavailable)? {
             return Ok(user);
         }
-        // Another laye wrote between the reading and the writing.
+        // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
     }
     Err((
         503,
