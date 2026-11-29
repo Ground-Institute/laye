@@ -410,8 +410,8 @@ impl Passkeys {
     }
 
     /// The passkey made, checked, and kept in etcd for the person the
-    /// ceremony began for. Answered with their session, and the passkey as
-    /// kept.
+    /// 「[Fable 5.2] ceremony began for. Answered with their session, and the passkey as」
+    /// 「[Fable 5.2] kept.」
     pub async fn enrol_finish(
         &self,
         body: &[u8],
@@ -585,8 +585,8 @@ impl Passkeys {
     }
 
     /// The passkey answered, checked against what etcd keeps of it, and what
-    /// admitted its person asked again. Answered with their session, and the
-    /// passkey as kept.
+    /// 「[Fable 5.2] admitted its person asked again. Answered with their session, and the」
+    /// 「[Fable 5.2] passkey as kept.」
     pub async fn sign_in_finish(
         &self,
         body: &[u8],
