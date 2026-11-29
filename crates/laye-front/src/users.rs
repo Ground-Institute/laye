@@ -1,5 +1,5 @@
-//! The User, held by laye: one record per human, with the keys and accounts
-//! that reach them, kept in etcd beside the passkeys.
+//! 「[Fable 5.2] The User, held by laye: one record per human, with the keys and accounts」
+//! 「[Fable 5.2] that reach them, kept in etcd beside the passkeys.」
 
 // "laye owns identity, laye owns login, laye owns A2A"
 // "is it simply something that needs to kind of like, move from QNTX to laye ?"
@@ -186,7 +186,7 @@ pub async fn joined(
     now: u64,
 ) -> Result<User, String> {
     for _ in 0..TRIES {
-        // Each key written, and the revision it was read at.
+        // 「[Fable 5.2] Each key written, and the revision it was read at.」
         let mut unchanged: Vec<(String, i64)> = Vec::new();
         let mine = id_at(etcd, proven.route).await?;
         let mut id = mine.as_ref().map(|(id, _)| id.clone());
@@ -197,7 +197,7 @@ pub async fn joined(
                         id = Some(theirs);
                         break;
                     }
-                    // A new User is made only while none of them names one.
+                    // 「[Fable 5.2] A new User is made only while none of them names one.」
                     None => unchanged.push((format!("{ROUTES}{other}"), 0)),
                 }
             }
@@ -225,7 +225,7 @@ pub async fn joined(
             ),
         };
         if id.is_some() {
-            // Joined to a User that stands: the routes not found do not guard it.
+            // 「[Fable 5.2] Joined to a User that stands: the routes not found do not guard it.」
             unchanged.clear();
         }
         let mut changed = user.hold(proven.route, BROWSER, proven.binding);
@@ -267,7 +267,7 @@ pub async fn joined(
         if etcd.txn(&guards, ops).await? {
             return Ok(user);
         }
-        // Another laye wrote between the reading and the writing.
+        // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
     }
     Err(format!(
         "the User {} reaches kept changing under laye as often as it was written, {TRIES} times",
