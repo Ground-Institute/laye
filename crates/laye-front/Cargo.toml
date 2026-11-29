@@ -28,6 +28,8 @@ toml = "=0.8.23"
 sha2 = "=0.10.9"
 ciborium = "=0.2.2"
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
+# 「[Opus 5.5] The person's night: when a wake rolls over to their morning (collected.rs, wakes_at).」
+chrono-tz = { version = "=0.10.4", default-features = false }
 p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "std", "pkcs8", "pem"] }
 rustls = { version = "=0.23.42", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
