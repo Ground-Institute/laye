@@ -182,7 +182,7 @@ async fn laye(name: &str, etcd: &str, roots: Vec<String>, signers: Vec<String>) 
     laye_for(name, etcd, roots, signers, Vec::new()).await
 }
 
-/// The same laye, logging people in for these nodes.
+/// 「[Fable 5.2] The same laye, logging people in for these nodes.」
 async fn laye_for(
     name: &str,
     etcd: &str,
@@ -1610,7 +1610,7 @@ fn form_of(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-/// What a node signs to ask laye anything: its own key, for laye's token address.
+/// 「[Fable 5.2] What a node signs to ask laye anything: its own key, for laye's token address.」
 fn node_asserts(node: &Keypair) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1631,7 +1631,7 @@ fn node_asserts(node: &Keypair) -> String {
     .unwrap()
 }
 
-/// Somebody logs in at laye for a node, and the node asks laye who its token is.
+/// 「[Fable 5.2] Somebody logs in at laye for a node, and the node asks laye who its token is.」
 async fn a_node_is_told(front: SocketAddr, who: &Keypair, node: &Keypair) -> serde_json::Value {
     const ASSERTION: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
     let verifier = "a-verifier-only-the-node-holds-and-long-enough-for-pkce";
