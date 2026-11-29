@@ -31,8 +31,15 @@ pub const ROUTES: &str = "/routes/";
 pub const BROWSER: &str = "BROWSER";
 pub const DEVICE: &str = "DEVICE";
 
+/// 「[Fable 5.2] The id of the User that goes by a name, by its letters in lower case:」
+/// 「[Fable 5.2] `/users/named/<name>`. A name is one User's, in any case of its letters.」
+pub const NAMED: &str = "/users/named/";
+
 /// 「[Fable 5.2] How often a User is written again when another laye wrote between.」
 const TRIES: usize = 5;
+
+/// 「[Fable 5.2] How long a User's name may be, as a session's may (names::MAX_NAME).」
+const MAX_NAME: usize = 64;
 
 /// 「[Fable 5.2] One did:key a User holds. None of them is the User.」
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -168,6 +175,198 @@ pub async fn reached(etcd: &Etcd, route: &str) -> Result<Option<User>, String> {
     }
 }
 
+/// 「[Fable 5.2] Why this is no name a User goes by; None when it is one. A name is what a」
+/// 「[Fable 5.2] pbt names a person by, `person sbvh`: letters and digits, with a dash, a dot」
+/// 「[Fable 5.2] or an underscore between them, and no more than 64 of them.」
+pub fn no_name(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("a name is at least one letter".into());
+    }
+    if name.len() > MAX_NAME {
+        return Some(format!("the name is longer than {MAX_NAME} characters"));
+    }
+    let inner = |c: char| c == '-' || c == '.' || c == '_';
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || inner(c)) {
+        return Some(
+            "a name is letters and digits, with a dash, a dot or an underscore between them".into(),
+        );
+    }
+    let ends = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    if !ends(name.chars().next()) || !ends(name.chars().last()) {
+        return Some("a name begins and ends with a letter or a digit".into());
+    }
+    None
+}
+
+/// 「[Fable 5.2] What laye answers a name with: a status and why.」
+pub type Refused = (u16, String);
+
+// "it means  person would have to be unique in laye as well"
+//
+/// 「[Fable 5.2] The person a route reaches says the name they go by. It is said once: the」
+/// 「[Fable 5.2] same name again is a yes, another is refused. A name another User goes by,」
+/// 「[Fable 5.2] in any case of its letters, is refused. Who says it is whoever signed in」
+/// 「[Fable 5.2] with their passkey, so nobody names another.」
+pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused> {
+    let name = name.trim();
+    if let Some(why) = no_name(name) {
+        return Err((400, why));
+    }
+    let unavailable = |why: String| (503, why);
+    for _ in 0..TRIES {
+        let Some((id, _)) = id_at(etcd, route).await.map_err(unavailable)? else {
+            return Err((
+                404,
+                "laye keeps no User for you yet: sign in with your passkey once, and say it then"
+                    .into(),
+            ));
+        };
+        let at = format!("{USERS}{id}");
+        let Some(kv) = etcd.get(&at).await.map_err(unavailable)? else {
+            return Err((
+                500,
+                format!("{ROUTES}{route} names {id}, and no User is kept at {at}"),
+            ));
+        };
+        let mut user: User = serde_json::from_slice(&kv.value)
+            .map_err(|e| (500, format!("the User kept at {at} does not read: {e}")))?;
+        if user.name == name {
+            return Ok(user);
+        }
+        if !user.name.is_empty() {
+            return Err((
+                409,
+                format!("you go by {} at laye, and a name is said once", user.name),
+            ));
+        }
+        let taken = format!("{NAMED}{}", name.to_ascii_lowercase());
+        let holder = etcd.get(&taken).await.map_err(unavailable)?;
+        if let Some(held) = &holder
+            && held.value != user.id.as_bytes()
+        {
+            return Err((409, format!("{name} is taken: another person goes by it")));
+        }
+        user.name = name.to_string();
+        let record = serde_json::to_vec(&user).map_err(|e| (500, e.to_string()))?;
+        let guards = [
+            (at.as_str(), kv.mod_revision),
+            (
+                taken.as_str(),
+                holder.as_ref().map_or(0, |held| held.mod_revision),
+            ),
+        ];
+        let ops = vec![
+            Op::Put(at.clone(), record),
+            Op::Put(taken.clone(), user.id.clone().into_bytes()),
+        ];
+        if etcd.txn(&guards, ops).await.map_err(unavailable)? {
+            return Ok(user);
+        }
+        // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
+    }
+    Err((
+        503,
+        format!(
+            "{name} was asked for by others as often as this asked, {TRIES} times; say it again"
+        ),
+    ))
+}
+
+// "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+//
+/// 「[Fable 5.2] Every route of the User that goes by a name, exactly as it is written: the」
+/// 「[Fable 5.2] keys they hold and their accounts. Empty when no User goes by it, which is a」
+/// 「[Fable 5.2] pbt naming a person laye keeps no User for.」
+pub async fn routes_of(etcd: &Etcd, name: &str) -> Result<Vec<String>, String> {
+    let at = format!("{NAMED}{}", name.to_ascii_lowercase());
+    let Some(named) = etcd.get(&at).await? else {
+        return Ok(Vec::new());
+    };
+    let id = String::from_utf8(named.value)
+        .map_err(|e| format!("what is kept at {at} is no id: {e}"))?;
+    let kept_at = format!("{USERS}{id}");
+    let Some(kv) = etcd.get(&kept_at).await? else {
+        return Err(format!("{at} names {id}, and no User is kept at {kept_at}"));
+    };
+    let user: User = serde_json::from_slice(&kv.value)
+        .map_err(|e| format!("the User kept at {kept_at} does not read: {e}"))?;
+    if user.name != name {
+        return Ok(Vec::new());
+    }
+    Ok(user
+        .keys
+        .iter()
+        .map(|k| k.did.clone())
+        .chain(user.accounts.iter().map(|a| a.canonical_id.clone()))
+        .collect())
+}
+
+// "and in the future, when you try to login with a root_identity atproto, you get access to the user it belongs to, root in our case"
+//
+/// 「[Fable 5.2] Every route a laye's settings list as root is written onto the User that」
+/// 「[Fable 5.2] goes by the name ground says administers it. There is one ROOT User, and」
+/// 「[Fable 5.2] listing several routes is how that one is reached from more than one place」
+/// 「[Fable 5.2] (QNTX ADR-030): so a route the list names is that User's, whether or not they」
+/// 「[Fable 5.2] ever signed in by it. Without this, a laye that stops listing roots would」
+/// 「[Fable 5.2] drop each way in its person had not used yet. A listed route that reaches」
+/// 「[Fable 5.2] another User is said and left. Nothing is written while no User goes by the name.」
+pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(), String> {
+    for _ in 0..TRIES {
+        let named_at = format!("{NAMED}{}", name.to_ascii_lowercase());
+        let Some(named) = etcd.get(&named_at).await? else {
+            return Ok(());
+        };
+        let id = String::from_utf8(named.value)
+            .map_err(|e| format!("what is kept at {named_at} is no id: {e}"))?;
+        let at = format!("{USERS}{id}");
+        let Some(kv) = etcd.get(&at).await? else {
+            return Err(format!(
+                "{named_at} names {id}, and no User is kept at {at}"
+            ));
+        };
+        let mut user: User = serde_json::from_slice(&kv.value)
+            .map_err(|e| format!("the User kept at {at} does not read: {e}"))?;
+        if user.name != name {
+            return Ok(());
+        }
+        let mut guards: Vec<(String, i64)> = vec![(at.clone(), kv.mod_revision)];
+        let mut ops = Vec::new();
+        let mut another: Option<String> = None;
+        for route in listed {
+            match id_at(etcd, route).await? {
+                Some((theirs, _)) if theirs == user.id => {}
+                Some((theirs, _)) => {
+                    another = Some(format!(
+                        "{route} is listed as a root and reaches the User {theirs}, not {name}'s"
+                    ));
+                    continue;
+                }
+                None => {
+                    guards.push((format!("{ROUTES}{route}"), 0));
+                    ops.push(Op::Put(
+                        format!("{ROUTES}{route}"),
+                        user.id.clone().into_bytes(),
+                    ));
+                }
+            }
+            user.hold(route, BROWSER, None);
+        }
+        if ops.is_empty() {
+            return another.map_or(Ok(()), Err);
+        }
+        let record = serde_json::to_vec(&user).map_err(|e| e.to_string())?;
+        ops.push(Op::Put(at, record));
+        let held: Vec<(&str, i64)> = guards.iter().map(|(k, r)| (k.as_str(), *r)).collect();
+        if etcd.txn(&held, ops).await? {
+            return another.map_or(Ok(()), Err);
+        }
+        // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
+    }
+    Err(format!(
+        "the User {name} is kept changing under laye as often as the listed routes were written, {TRIES} times"
+    ))
+}
+
 fn fresh_id() -> String {
     (0..16)
         .map(|_| format!("{:02x}", rand::random::<u8>()))
@@ -277,7 +476,27 @@ pub async fn joined(
 
 #[cfg(test)]
 mod tests {
-    use super::{BROWSER, DEVICE, Key, User};
+    use super::{BROWSER, DEVICE, Key, User, no_name};
+
+    #[test]
+    fn a_name_is_what_a_pbt_names_a_person_by() {
+        for name in ["sbvh", "SBVH", "tim", "tim-de-facile", "a.b_c", "t1m", "x"] {
+            assert_eq!(no_name(name), None, "{name}");
+        }
+        let long = "a".repeat(65);
+        for name in [
+            "",
+            "tim de facile",
+            "-tim",
+            "tim-",
+            "tim/x",
+            "tim\nx",
+            "t\u{e9}",
+            long.as_str(),
+        ] {
+            assert!(no_name(name).is_some(), "{name:?} is a name");
+        }
+    }
 
     fn nobody() -> User {
         User {

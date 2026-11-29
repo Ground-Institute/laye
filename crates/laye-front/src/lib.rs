@@ -28,6 +28,7 @@ mod mail;
 pub mod mycelia_door;
 pub mod names;
 pub mod passkeys;
+pub mod roots;
 pub mod users;
 pub mod watched;
 pub mod wire;
@@ -192,6 +193,8 @@ struct Held {
 
 struct Inner {
     config: Config,
+    /// 「[Fable 5.2] Who is root at this laye (roots.rs): asked here, and nowhere of the settings.」
+    roots: roots::Roots,
     key: Keypair,
     did: String,
     client: Client<HttpConnector, Full<Bytes>>,
@@ -265,6 +268,10 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         None => None,
     };
     let inner = Arc::new(Inner {
+        roots: roots::Roots::governed(
+            config.root_identities.clone(),
+            config.governed.as_ref().map(|g| g.administrator.clone()),
+        ),
         apns,
         passkeys,
         web,
@@ -282,6 +289,8 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         invitations: invited,
         journeys: mycelia_door::Journeys::default(),
     });
+    // 「[Fable 5.2] Who is root by the User is read before anybody is answered.」
+    roots_read(&inner).await;
     let run = tokio::spawn(async move {
         let mut tick = tokio::time::interval(RETRY);
         let mut ticks: u64 = 0;
@@ -310,6 +319,9 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     hand_over(&inner).await;
                     ticks += 1;
                     // What was released for QNTX's own agent goes to QNTX.
+                    if ticks.is_multiple_of(5) {
+                        roots_read(&inner).await;
+                    }
                     if ticks.is_multiple_of(5) && let Some(keys) = &inner.passkeys {
                         for why in hand_to_node(&inner, &keys.etcd).await {
                             eprintln!("laye-front: what was released for QNTX's agent was not handed to QNTX: {why}");
@@ -318,7 +330,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     // "laye should get it's own island as well"
                     if ticks.is_multiple_of(15) && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns) {
                         let held = collected::Collections { etcd: &keys.etcd, laye: &inner.did };
-                        let (failed, done) = island::show(&held, apns, &inner.config.root_identities, now()).await;
+                        let (failed, done) = island::show(&held, apns, &inner.roots.all(), now()).await;
                         for why in failed {
                             eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
                         }
@@ -354,7 +366,7 @@ fn laye_of(inner: &Inner) -> issuer::Laye<'_> {
         issuer: &inner.config.issuer,
         did: &inner.did,
         nodes: &inner.config.nodes,
-        roots: &inner.config.root_identities,
+        roots: &inner.roots,
         signers: &inner.config.binding_signers,
         issued: &inner.issued,
         invitations: &inner.invitations,
@@ -536,14 +548,82 @@ async fn as_person(
         "/laye/passkey/me" if get => match session_asking(inner, parts) {
             Ok((person, level, until)) => {
                 let shown = shown_for(inner, keys, &person).await;
-                let user = user_of(&keys.etcd, &person).await;
+                let (user, goes_by) = user_and_name_of(&keys.etcd, &person).await;
                 passkeys::Answer {
                     status: 200,
                     body: serde_json::json!({
-                        "person": person, "user": user, "level": level, "until": until,
+                        "person": person, "user": user, "goes_by": goes_by,
+                        "level": level, "until": until,
                         "name": shown.name, "picture": shown.picture, "account": shown.account,
                     }),
                     session: None,
+                }
+            }
+            Err(why) => passkeys::Answer {
+                status: 401,
+                body: serde_json::json!({ "error": why }),
+                session: None,
+            },
+        },
+        // 「[Fable 5.2] Where the list and the routes of the User ground names differ, to a」
+        // 「[Fable 5.2] root in their passkey session: what is to be the same before a laye's」
+        // 「[Fable 5.2] settings stop listing roots.」
+        "/laye/passkey/roots" if get => match session_asking(inner, parts) {
+            Ok((_, level, _)) if level == issuer::ROOT => {
+                roots_read(inner).await;
+                let differ = inner.roots.differ();
+                passkeys::Answer {
+                    status: 200,
+                    body: serde_json::json!({
+                        "administrator": inner.roots.administrator(),
+                        "by": if inner.roots.by_the_user() { "user" } else { "list" },
+                        "roots": inner.roots.all(),
+                        "only_listed": differ.only_listed,
+                        "only_the_users": differ.only_the_users,
+                    }),
+                    session: None,
+                }
+            }
+            Ok(_) => passkeys::Answer {
+                status: 403,
+                body: serde_json::json!({ "error": "who is root is said to a root" }),
+                session: None,
+            },
+            Err(why) => passkeys::Answer {
+                status: 401,
+                body: serde_json::json!({ "error": why }),
+                session: None,
+            },
+        },
+        // "it means  person would have to be unique in laye as well"
+        // 「[Fable 5.2] The person signed in says the name they go by at laye, once.」
+        "/laye/passkey/name" if post => match session_asking(inner, parts) {
+            Ok((person, _, _)) => {
+                #[derive(serde::Deserialize)]
+                struct Said {
+                    name: String,
+                }
+                match serde_json::from_slice::<Said>(body) {
+                    Ok(said) => match users::named(&keys.etcd, &person, &said.name).await {
+                        Ok(user) => {
+                            roots_read(inner).await;
+                            passkeys::Answer {
+                                status: 200,
+                                body: serde_json::json!({ "user": user.id, "goes_by": user.name }),
+                                session: None,
+                            }
+                        }
+                        Err((status, why)) => passkeys::Answer {
+                            status,
+                            body: serde_json::json!({ "error": why }),
+                            session: None,
+                        },
+                    },
+                    Err(e) => passkeys::Answer {
+                        status: 400,
+                        body: serde_json::json!({ "error": format!("a name is said as {{\"name\"}}: {e}") }),
+                        session: None,
+                    },
                 }
             }
             Err(why) => passkeys::Answer {
@@ -1552,19 +1632,23 @@ async fn user_kept(
     keys: &passkeys::Passkeys,
     kept: &passkeys::Passkey,
 ) -> Option<String> {
-    let same_as: &[String] = if kept.level == issuer::ROOT {
-        &inner.config.root_identities
+    let same_as: Vec<String> = if kept.level == issuer::ROOT {
+        inner.roots.all()
     } else {
-        &[]
+        Vec::new()
     };
     let proven = users::Proven {
         route: &kept.person,
         binding: kept.binding.as_ref(),
         devices: &kept.owners,
-        same_as,
+        same_as: &same_as,
     };
     match users::joined(&keys.etcd, &inner.did, &proven, now()).await {
-        Ok(user) => Some(user.id),
+        Ok(user) => {
+            // 「[Fable 5.2] A route just written onto the User ground names is root at once.」
+            roots_read(inner).await;
+            Some(user.id)
+        }
         Err(why) => {
             eprintln!("laye-front: no User was kept for {}: {why}", kept.person);
             None
@@ -1607,6 +1691,47 @@ async fn with_user(etcd: &etcd::Etcd, (status, kind, text): issuer::Said) -> iss
         return (status, kind, said.to_string());
     }
     (status, kind, text)
+}
+
+// "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+//
+/// 「[Fable 5.2] Who is root by the User, read: every route of the User that goes by the name」
+/// 「[Fable 5.2] ground says administers this laye. Read as laye starts, every few ticks, and」
+/// 「[Fable 5.2] when a User is written. An etcd that does not answer is said, and who is root」
+/// 「[Fable 5.2] stands as it was last read.」
+async fn roots_read(inner: &Inner) {
+    let (Some(keys), Some(administrator)) = (&inner.passkeys, inner.roots.administrator()) else {
+        return;
+    };
+    // 「[Fable 5.2] While the settings still list roots, each listed route is the named User's.」
+    if !inner.roots.by_the_user()
+        && let Err(why) =
+            users::hold_listed(&keys.etcd, administrator, inner.roots.as_listed()).await
+    {
+        eprintln!(
+            "laye-front: a route listed as a root was not written onto the User {administrator}: {why}"
+        );
+    }
+    match users::routes_of(&keys.etcd, administrator).await {
+        Ok(routes) => inner.roots.told(routes),
+        Err(why) => eprintln!(
+            "laye-front: who is root by the User {administrator} was not read, and stands as it was last read: {why}"
+        ),
+    }
+}
+
+/// 「[Fable 5.2] The id of the User a person is and the name they go by at laye, which is」
+/// 「[Fable 5.2] empty until they said one. None where laye keeps no User for them, or could」
+/// 「[Fable 5.2] not read one, which is said here.」
+async fn user_and_name_of(etcd: &etcd::Etcd, person: &str) -> (Option<String>, String) {
+    match users::reached(etcd, person).await {
+        Ok(Some(user)) => (Some(user.id), user.name),
+        Ok(None) => (None, String::new()),
+        Err(why) => {
+            eprintln!("laye-front: no User was read for {person}: {why}");
+            (None, String::new())
+        }
+    }
 }
 
 /// 「[Fable 5.2] The id of the User a person is, as their route names it: none where laye」

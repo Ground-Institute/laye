@@ -15,6 +15,10 @@ struct File {
     invitations: PathBuf,
     ceremony: String,
     public_origins: Vec<String>,
+    // "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+    /// 「[Fable 5.2] The routes that are root, while a laye still lists them. A laye that」
+    /// 「[Fable 5.2] names none goes by the User ground names (`governed_by`, roots.rs).」
+    #[serde(default)]
     root_identities: Vec<String>,
     binding_signers: Vec<String>,
     issuer: String,

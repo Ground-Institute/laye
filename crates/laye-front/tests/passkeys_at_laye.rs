@@ -72,53 +72,82 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// 「[Fable 5.2] What etcd wrote of why, its last lines: read when it ended or never answered.」
+fn last_said(log: &std::path::Path) -> String {
+    let said = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = said.lines().collect();
+    lines[lines.len().saturating_sub(6)..].join("\n")
+}
+
+// 「[Fable 5.2] Each test asks for two free ports and hands them to an etcd, and the tests of」
+// 「[Fable 5.2] this file run at once. On 2026-11-29 one etcd of thirteen never answered in CI」
+// 「[Fable 5.2] and the test waited its twenty seconds out, with etcd's own words thrown away.」
+// 「[Fable 5.2] So what etcd says is kept, an etcd that ended is said with its reason and」
+// 「[Fable 5.2] started again on other ports, and one that never answers fails with its words.」
 async fn etcd(name: &str) -> Etcd {
     let binary = std::env::var("ETCD").unwrap_or_else(|_| "etcd".into());
-    let client = free_addr().await;
-    let peer = free_addr().await;
-    let data = scratch(&format!("{name}-etcd"));
-    let child = Command::new(&binary)
-        .args(["--name", "t", "--data-dir"])
-        .arg(&data)
-        .args([
-            "--listen-client-urls",
-            &format!("http://{client}"),
-            "--advertise-client-urls",
-            &format!("http://{client}"),
-            "--listen-peer-urls",
-            &format!("http://{peer}"),
-            "--initial-advertise-peer-urls",
-            &format!("http://{peer}"),
-            "--initial-cluster",
-            &format!("t=http://{peer}"),
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap_or_else(|e| panic!("{binary} did not start; these tests run a real etcd: {e}"));
-    let etcd = Etcd {
-        child,
-        at: format!("http://{client}"),
-        data,
-    };
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Ok(answer) = ask(
-            client,
-            "127.0.0.1",
-            "POST",
-            "/v3/kv/range",
-            "",
-            r#"{"key":"AA=="}"#,
-        )
-        .await
-            && answer.status == 200
-        {
-            return etcd;
+    for start in 0..5 {
+        let client = free_addr().await;
+        let peer = free_addr().await;
+        let data = scratch(&format!("{name}-etcd-{start}"));
+        let log = data.with_extension("log");
+        let said = std::fs::File::create(&log)
+            .unwrap_or_else(|e| panic!("{} was not made: {e}", log.display()));
+        let child = Command::new(&binary)
+            .args(["--name", "t", "--data-dir"])
+            .arg(&data)
+            .args([
+                "--listen-client-urls",
+                &format!("http://{client}"),
+                "--advertise-client-urls",
+                &format!("http://{client}"),
+                "--listen-peer-urls",
+                &format!("http://{peer}"),
+                "--initial-advertise-peer-urls",
+                &format!("http://{peer}"),
+                "--initial-cluster",
+                &format!("t=http://{peer}"),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(said))
+            .spawn()
+            .unwrap_or_else(|e| panic!("{binary} did not start; these tests run a real etcd: {e}"));
+        let mut etcd = Etcd {
+            child,
+            at: format!("http://{client}"),
+            data,
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Ok(answer) = ask(
+                client,
+                "127.0.0.1",
+                "POST",
+                "/v3/kv/range",
+                "",
+                r#"{"key":"AA=="}"#,
+            )
+            .await
+                && answer.status == 200
+            {
+                return etcd;
+            }
+            if let Ok(Some(ended)) = etcd.child.try_wait() {
+                eprintln!(
+                    "etcd at {client} ended ({ended}) before it answered, and is started again:\n{}",
+                    last_said(&log)
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "etcd at {client} never answered:\n{}",
+                last_said(&log)
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert!(Instant::now() < deadline, "etcd at {client} never answered");
-        tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    panic!("etcd ended before it answered, five times: what it said each time is above");
 }
 
 struct Answer {
@@ -190,6 +219,18 @@ async fn laye_for(
     signers: Vec<String>,
     nodes: Vec<laye_front::Node>,
 ) -> SocketAddr {
+    laye_as(name, etcd, roots, signers, nodes, None).await
+}
+
+/// 「[Fable 5.2] A laye ground says is administered by `administrator`, when it names one.」
+async fn laye_as(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
@@ -217,7 +258,11 @@ async fn laye_for(
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
-            governed: None,
+            governed: administrator.map(|who| laye_front::Governed {
+                url: AT_RP.into(),
+                org: "Ground-Institute".into(),
+                administrator: who.into(),
+            }),
             provenance: None,
         },
         laye_me::fresh(),
@@ -1731,4 +1776,250 @@ async fn a_node_is_told_the_user_beside_the_route() {
     let after = a_node_is_told(front, &root, &node).await;
     assert_eq!(after["sub"], did(&root), "the route is said as it was");
     assert_eq!(after["user"], id, "{after}");
+}
+
+/// "it means  person would have to be unique in laye as well"
+///
+/// 「[Fable 5.2] A person signed in says the name they go by, once. The same name again is」
+/// 「[Fable 5.2] a yes, another is refused, and so is a name another User goes by, in any」
+/// 「[Fable 5.2] case of its letters. Nobody says a name without their passkey.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_says_the_name_they_go_by_once() {
+    let etcd = etcd("user-name").await;
+    let browser = laye_me::fresh();
+    let front = laye("user-name", &etcd.at, vec![did(&browser)], Vec::new()).await;
+    let mut passkey = Authenticator::new();
+    let made = enrol(front, AT_RP, &browser, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let cookie = sign_in(front, AT_RP, &mut passkey)
+        .await
+        .cookie
+        .expect("a session cookie");
+    let id = user_reached_by(&etcd.at, &did(&browser)).await.unwrap();
+    let say = |name: &'static str, cookie: String| async move {
+        ask(
+            front,
+            host(AT_RP),
+            "POST",
+            "/laye/passkey/name",
+            &cookie,
+            &json!({ "name": name }).to_string(),
+        )
+        .await
+        .unwrap()
+    };
+
+    let nobody = say("sbvh", String::new()).await;
+    assert_eq!(nobody.status, 401, "{}", nobody.text);
+    let no_name = say("not a name", cookie.clone()).await;
+    assert_eq!(no_name.status, 400, "{}", no_name.text);
+
+    let before = ask(front, host(AT_RP), "GET", "/laye/passkey/me", &cookie, "")
+        .await
+        .unwrap();
+    assert_eq!(before.body["goes_by"], "", "{}", before.text);
+
+    let said = say("sbvh", cookie.clone()).await;
+    assert_eq!(said.status, 200, "{}", said.text);
+    assert_eq!(said.body, json!({ "user": id, "goes_by": "sbvh" }));
+    assert_eq!(
+        kept_at(&etcd.at, "/users/named/sbvh").await.as_deref(),
+        Some(id.as_bytes())
+    );
+    let me = ask(front, host(AT_RP), "GET", "/laye/passkey/me", &cookie, "")
+        .await
+        .unwrap();
+    assert_eq!(me.body["goes_by"], "sbvh", "{}", me.text);
+
+    let again = say("sbvh", cookie.clone()).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    let another = say("tim", cookie.clone()).await;
+    assert_eq!(another.status, 409, "{}", another.text);
+    assert!(another.text.contains("said once"), "{}", another.text);
+}
+
+/// 「[Fable 5.2] A name another User goes by is refused, in any case of its letters.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_another_goes_by_is_refused() {
+    let etcd = etcd("user-name-taken").await;
+    let browser = laye_me::fresh();
+    let front = laye("user-name-taken", &etcd.at, vec![did(&browser)], Vec::new()).await;
+    let mut passkey = Authenticator::new();
+    let made = enrol(front, AT_RP, &browser, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let cookie = sign_in(front, AT_RP, &mut passkey)
+        .await
+        .cookie
+        .expect("a session cookie");
+
+    // 「[Fable 5.2] Another User goes by it already.」
+    let to: SocketAddr = etcd.at.trim_start_matches("http://").parse().unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let put = ask(
+        to,
+        "127.0.0.1",
+        "POST",
+        "/v3/kv/put",
+        "",
+        &json!({ "key": b64.encode("/users/named/sbvh"), "value": b64.encode("another-user") })
+            .to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(put.status, 200, "{}", put.text);
+
+    let said = ask(
+        front,
+        host(AT_RP),
+        "POST",
+        "/laye/passkey/name",
+        &cookie,
+        &json!({ "name": "SBVH" }).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(said.status, 409, "{}", said.text);
+    assert!(said.text.contains("taken"), "{}", said.text);
+}
+
+/// "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+///
+/// 「[Fable 5.2] A laye whose settings list no root goes by the User ground names: the」
+/// 「[Fable 5.2] person who said that name is root there by every route they hold. With the」
+/// 「[Fable 5.2] pbt naming a person laye keeps no User for, nobody is root: their passkey」
+/// 「[Fable 5.2] signs nobody in. A laye that still lists roots goes by the list, and says to」
+/// 「[Fable 5.2] a root where the two differ.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
+    let etcd = etcd("root-user").await;
+    let browser = laye_me::fresh();
+    let listing = laye_as(
+        "root-user-listing",
+        &etcd.at,
+        vec![did(&browser), "github:7".to_string()],
+        Vec::new(),
+        Vec::new(),
+        Some("sbvh"),
+    )
+    .await;
+    let mut passkey = Authenticator::new();
+    let made = enrol(listing, AT_RP, &browser, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let cookie = sign_in(listing, AT_RP, &mut passkey)
+        .await
+        .cookie
+        .expect("a session cookie");
+
+    // 「[Fable 5.2] Before the name is said, no User goes by it: the list and the User differ.」
+    let before = ask(
+        listing,
+        host(AT_RP),
+        "GET",
+        "/laye/passkey/roots",
+        &cookie,
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(before.status, 200, "{}", before.text);
+    assert_eq!(before.body["by"], "list");
+    assert_eq!(before.body["administrator"], "sbvh");
+    assert_eq!(
+        before.body["only_listed"],
+        json!([did(&browser), "github:7"])
+    );
+    assert_eq!(before.body["only_the_users"], json!([]));
+
+    let said = ask(
+        listing,
+        host(AT_RP),
+        "POST",
+        "/laye/passkey/name",
+        &cookie,
+        &json!({ "name": "sbvh" }).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(said.status, 200, "{}", said.text);
+
+    // 「[Fable 5.2] Said: every listed route is the named User's, the account they never signed in by」
+    // 「[Fable 5.2] among them, and the device key is the User's alone.」
+    let after = ask(
+        listing,
+        host(AT_RP),
+        "GET",
+        "/laye/passkey/roots",
+        &cookie,
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(after.body["only_listed"], json!([]), "{}", after.text);
+    assert_eq!(
+        after.body["only_the_users"],
+        json!([did(&passkey.owner)]),
+        "{}",
+        after.text
+    );
+
+    // 「[Fable 5.2] A laye on the same etcd that lists no root goes by the User.」
+    let by_user = laye_as(
+        "root-user-by-user",
+        &etcd.at,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Some("sbvh"),
+    )
+    .await;
+    let signed_in = sign_in(by_user, AT_RP, &mut passkey).await;
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text);
+    assert_eq!(signed_in.body["level"], "ROOT");
+    let there = signed_in.cookie.expect("a session cookie");
+    let roots = ask(
+        by_user,
+        host(AT_RP),
+        "GET",
+        "/laye/passkey/roots",
+        &there,
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(roots.status, 200, "{}", roots.text);
+    assert_eq!(roots.body["by"], "user");
+    assert_eq!(
+        roots.body["roots"],
+        json!([did(&browser), did(&passkey.owner), "github:7"]),
+        "{}",
+        roots.text
+    );
+    assert_eq!(
+        user_reached_by(&etcd.at, "github:7").await,
+        user_reached_by(&etcd.at, &did(&browser)).await,
+        "the listed account reaches the User the key reaches"
+    );
+
+    // 「[Fable 5.2] The pbt names somebody laye keeps no User for: nobody is root there.」
+    let another = laye_as(
+        "root-user-another",
+        &etcd.at,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Some("tim"),
+    )
+    .await;
+    let refused = sign_in(another, AT_RP, &mut passkey).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert!(
+        refused.text.contains("no longer a root"),
+        "{}",
+        refused.text
+    );
+
+    // 「[Fable 5.2] And naming them again, they are root again, by the passkey they hold.」
+    let again = sign_in(by_user, AT_RP, &mut passkey).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.body["level"], "ROOT");
 }

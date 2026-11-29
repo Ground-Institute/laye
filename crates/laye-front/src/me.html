@@ -130,6 +130,15 @@
   .door-code { margin: 0; font-size: 1.6rem; letter-spacing: 0.2em; color: var(--door-print); }
   .door-said { margin: 0; color: var(--door-print); white-space: pre-wrap; overflow-wrap: anywhere; }
   .door-row { display: flex; gap: 8px; }
+  /* A press with a mark and no word: round, and lit when it is armed. */
+  .door-mark {
+    flex: none; width: 40px; height: 40px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; color: var(--door-text-dim); border: 1px solid var(--door-line);
+    cursor: pointer; padding: 0;
+  }
+  .door-mark:hover { color: var(--door-print); border-color: var(--door-line-lit); }
+  .door-mark.door-mark-armed { color: var(--door-print-yes); border-color: #1d7a4c; background: rgb(29 122 76 / 0.34); }
   .door-row .door-press { flex: 1; }
   .door-invited { align-items: baseline; justify-content: space-between; }
   .door-provider.door-provider-picked { background: var(--door-well-glass); border-color: var(--door-line-lit); }
@@ -379,11 +388,63 @@ function signedIn(got) {
   } else {
     face.textContent = name.slice(0, 1).toUpperCase();
   }
-  const middle = [face, el('div', name, 'door-name'), button('sign out', 'door-skip', () => pressed(async () => {
+  const middle = [face, el('div', name, 'door-name'), ...goesByNodes(me), button('sign out', 'door-skip', () => pressed(async () => {
     await asked('/laye/passkey/out', {});
     return 'signed out';
   }))];
   return { middle, right: [...yesNodes(got.shown), ...waitsNodes(got), ...invitesNodes(got)] };
+}
+
+// "it means  person would have to be unique in laye as well"
+// "no reason to have text on buttons,"
+// "of course its confirm"
+// The name a person goes by at laye: shown once said, asked for until then.
+// One field and one mark. It is said once and not taken back, so the mark is
+// pressed twice: the first press arms it, the second says the name. Typing
+// again, or leaving, takes the arming away. No button here carries a word.
+function tick() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: '20', height: '20', fill: 'none',
+    stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) {
+    svg.setAttribute(k, v);
+  }
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M5 12.5l4.5 4.5L19 7.5');
+  svg.append(path);
+  return svg;
+}
+
+function goesByNodes(me) {
+  if (!me.user) return [];
+  if (me.goes_by) return [el('p', me.goes_by, 'door-note')];
+  const field = el('input', undefined, 'door-input');
+  field.placeholder = 'the name you go by here';
+  field.autocomplete = 'off';
+  field.autocapitalize = 'none';
+  field.spellcheck = false;
+  const saying = () => field.value.trim();
+  let armed = false;
+  const arm = (on) => {
+    armed = on;
+    yes.classList.toggle('door-mark-armed', on);
+  };
+  const yes = button('', 'door-mark', () => {
+    if (!saying()) { arm(false); field.focus(); return; }
+    if (!armed) { arm(true); return; }
+    pressed(async () => {
+      const said = await asked('/laye/passkey/name', { name: saying() });
+      return `you go by ${said.goes_by}`;
+    });
+  });
+  yes.append(tick());
+  yes.setAttribute('aria-label', 'Go by this name. It is said once.');
+  field.addEventListener('input', () => arm(false));
+  yes.addEventListener('blur', () => arm(false));
+  field.addEventListener('keydown', (e) => { if (e.key === 'Enter') yes.click(); });
+  const row = el('div', undefined, 'door-row');
+  row.append(field, yes);
+  return [row];
 }
 
 // "the network is invite only"
