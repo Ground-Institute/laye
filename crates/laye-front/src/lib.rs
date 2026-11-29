@@ -28,6 +28,7 @@ mod mail;
 pub mod mycelia_door;
 pub mod names;
 pub mod passkeys;
+pub mod users;
 pub mod watched;
 pub mod wire;
 
@@ -122,11 +123,11 @@ pub struct Config {
 /// 「[Opus 5.5] http://k.localhost:8770" (2026-11-28 23:45).」
 #[derive(Clone, Debug, Deserialize)]
 pub struct ProvenanceAt {
-    /// Where the node is asked, as an origin laye's plain-http client reaches:
-    /// http://10.88.0.2:8770.
+    /// 「[Opus 5.5] Where the node is asked, as an origin laye's plain-http client reaches:」
+    /// 「[Opus 5.5] http://10.88.0.2:8770.」
     pub origin: String,
-    /// The node's public origin, which laye's signature is for:
-    /// http://k.localhost:8770.
+    /// 「[Opus 5.5] The node's public origin, which laye's signature is for:」
+    /// 「[Opus 5.5] http://k.localhost:8770.」
     pub audience: String,
 }
 
@@ -535,10 +536,11 @@ async fn as_person(
         "/laye/passkey/me" if get => match session_asking(inner, parts) {
             Ok((person, level, until)) => {
                 let shown = shown_for(inner, keys, &person).await;
+                let user = user_of(&keys.etcd, &person).await;
                 passkeys::Answer {
                     status: 200,
                     body: serde_json::json!({
-                        "person": person, "level": level, "until": until,
+                        "person": person, "user": user, "level": level, "until": until,
                         "name": shown.name, "picture": shown.picture, "account": shown.account,
                     }),
                     session: None,
@@ -566,19 +568,28 @@ async fn as_person(
             },
         },
         "/laye/passkey/enrol/finish" if post => {
-            keys.enrol_finish(body, &inner.did, &inner.key, now()).await
+            let (answer, kept) = keys.enrol_finish(body, &inner.did, &inner.key, now()).await;
+            match &kept {
+                Some(kept) => saying_user(answer, user_kept(inner, keys, kept).await),
+                None => answer,
+            }
         }
         "/laye/passkey/signin/begin" if post => keys.sign_in_begin(body, now()).await,
         "/laye/passkey/signin/finish" if post => {
             let laye = laye_of(inner);
-            keys.sign_in_finish(
-                body,
-                |kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()),
-                &inner.did,
-                &inner.key,
-                now(),
-            )
-            .await
+            let (answer, kept) = keys
+                .sign_in_finish(
+                    body,
+                    |kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()),
+                    &inner.did,
+                    &inner.key,
+                    now(),
+                )
+                .await;
+            match &kept {
+                Some(kept) => saying_user(answer, user_kept(inner, keys, kept).await),
+                None => answer,
+            }
         }
         "/laye/device" if post => {
             let asked = issuer::form(&String::from_utf8_lossy(body));
@@ -1529,6 +1540,87 @@ fn code(status: u16) -> StatusCode {
 
 /// The device flow, at the etcd passkeys are kept in; the person says yes at
 /// laye's page on the first origin its passkeys answer at.
+// "laye owns identity, laye owns login, laye owns A2A"
+//
+/// 「[Fable 5.2] The User a passkey's person is, kept: the route that admitted them and the」
+/// 「[Fable 5.2] key each device derived are written onto the one User they reach. A root is」
+/// 「[Fable 5.2] the human every root identity reaches. Nothing asks a User yet, so one that」
+/// 「[Fable 5.2] was not kept is said here and the sign-in stands, as it stood before. The」
+/// 「[Fable 5.2] User's id, when it was kept.」
+async fn user_kept(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    kept: &passkeys::Passkey,
+) -> Option<String> {
+    let same_as: &[String] = if kept.level == issuer::ROOT {
+        &inner.config.root_identities
+    } else {
+        &[]
+    };
+    let proven = users::Proven {
+        route: &kept.person,
+        binding: kept.binding.as_ref(),
+        devices: &kept.owners,
+        same_as,
+    };
+    match users::joined(&keys.etcd, &inner.did, &proven, now()).await {
+        Ok(user) => Some(user.id),
+        Err(why) => {
+            eprintln!("laye-front: no User was kept for {}: {why}", kept.person);
+            None
+        }
+    }
+}
+
+/// 「[Fable 5.2] The answer to a passkey, with the User the person is said beside the string」
+/// 「[Fable 5.2] laye keys them by: `user`, null where laye keeps none.」
+fn saying_user(mut answer: passkeys::Answer, user: Option<String>) -> passkeys::Answer {
+    if answer.status == 200
+        && let Some(said) = answer.body.as_object_mut()
+    {
+        said.insert("user".into(), serde_json::json!(user));
+    }
+    answer
+}
+
+// "laye owns identity, laye owns login, laye owns A2A"
+//
+/// 「[Fable 5.2] Who a token is, to the node it was issued for or the connector's node, with」
+/// 「[Fable 5.2] the User said beside the route: `user`, the id of the User the route reaches,」
+/// 「[Fable 5.2] null where laye keeps none. The route is said as it was, so a node that goes」
+/// 「[Fable 5.2] by it is told nothing different. An answer that is no standing token is left.」
+async fn with_user(etcd: &etcd::Etcd, (status, kind, text): issuer::Said) -> issuer::Said {
+    let Ok(mut said) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return (status, kind, text);
+    };
+    let route = said
+        .get("sub")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let stands = status == 200 && said.get("active") == Some(&serde_json::json!(true));
+    if stands
+        && let Some(route) = route
+        && let Some(fields) = said.as_object_mut()
+    {
+        let user = user_of(etcd, &route).await;
+        fields.insert("user".into(), serde_json::json!(user));
+        return (status, kind, said.to_string());
+    }
+    (status, kind, text)
+}
+
+/// 「[Fable 5.2] The id of the User a person is, as their route names it: none where laye」
+/// 「[Fable 5.2] keeps no User for them yet, or could not read one, which is said here.」
+async fn user_of(etcd: &etcd::Etcd, person: &str) -> Option<String> {
+    match users::reached(etcd, person).await {
+        Ok(user) => user.map(|u| u.id),
+        Err(why) => {
+            eprintln!("laye-front: no User was read for {person}: {why}");
+            None
+        }
+    }
+}
+
 fn devices_of<'a>(inner: &'a Inner, keys: &'a passkeys::Passkeys) -> devices::Devices<'a> {
     devices::Devices {
         etcd: &keys.etcd,
@@ -1762,7 +1854,9 @@ async fn as_connectors(
                 }
             }
         }
-        "/auth/introspect" if post => connectors::introspect(&laye, etcd, body).await,
+        "/auth/introspect" if post => {
+            with_user(etcd, connectors::introspect(&laye, etcd, body).await).await
+        }
         _ => return None,
     };
     Some(answered(answer))
