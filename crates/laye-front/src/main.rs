@@ -39,6 +39,9 @@ struct File {
     /// would fall in their night, 00:00 to 08:00, wakes at their 08:00.
     #[serde(default)]
     night_zone: Option<String>,
+    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what is done to each Live Activity.」
+    #[serde(default)]
+    provenance: Option<laye_front::ProvenanceAt>,
 }
 
 /// What ground's pbt says of this laye, read whole from the file ground wrote;
@@ -154,6 +157,10 @@ async fn main() {
             apns: file.apns,
             pack_nodes: file.pack_nodes,
             governed,
+            provenance: file.provenance.map(|at| laye_front::ProvenanceAt {
+                origin: at.origin.trim_end_matches('/').to_string(),
+                did: at.did,
+            }),
         },
         key,
     )

@@ -64,3 +64,16 @@ button:hover { background: var(--press-hover); }
 button.quiet { background: none; border: none; padding: 0.3em; }
 #said { min-height: 1.5em; margin: 0; }
 .bad { color: var(--press-ink); }
+
+/* 「[Opus 5.5] A press the island did not do, opened from the island (laye.js, opened): whole, under the top」
+   「[Opus 5.5] edge, scrolled where it is long, and selectable, ready to be read and taken a screenshot of.」 */
+sacred-error.opened {
+  top: calc(12px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  bottom: auto;
+  max-height: calc(100% - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}

@@ -108,6 +108,20 @@ pub struct Config {
     pub pack_nodes: Vec<String>,
     /// What ground's pbt says of this laye. None says it was given nothing.
     pub governed: Option<Governed>,
+    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what laye does to each Live」
+    /// 「[Opus 5.5] Activity (island::told). None tells nobody.」
+    pub provenance: Option<ProvenanceAt>,
+}
+
+/// "yes, i want the live activity, its the point, an agent could know this"
+///
+/// 「[Opus 5.5] The node QNTX-Provenance runs on: where its attestations are taken, and」
+/// 「[Opus 5.5] its own did:key, which laye's signature is for.」
+#[derive(Clone, Debug, Deserialize)]
+pub struct ProvenanceAt {
+    /// 「[Opus 5.5] The node, as an origin: https://k.sbvh.nl.」
+    pub origin: String,
+    pub did: String,
 }
 
 /// Where names are kept, and whose key admits a session's.
@@ -297,8 +311,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     // "laye should get it's own island as well"
                     if ticks.is_multiple_of(15) && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns) {
                         let held = collected::Collections { etcd: &keys.etcd, laye: &inner.did };
-                        for why in island::show(&held, apns, &inner.config.root_identities, now()).await {
+                        let (failed, done) = island::show(&held, apns, &inner.config.root_identities, now()).await;
+                        for why in failed {
                             eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
+                        }
+                        for why in tell_provenance(&inner, &done).await {
+                            eprintln!("laye-front: what was done to a Live Activity was not told to Provenance: {why}");
                         }
                     }
                     if ticks.is_multiple_of(60) && let Some(keys) = &inner.passkeys {
@@ -719,21 +737,41 @@ async fn as_person(
         // 「[Opus 5.5] on the collection its context names. A refusal is A2UI's error message, which the」
         // 「[Opus 5.5] island receives as one.」
         "/api/phones/action" if post => {
+            // "i want A2UI typed sacred error throught the call chain from where it starts to whre it ends"
+            // 「[Opus 5.5] What a press did not do is laye's Error, made where it broke and passed on with」
+            // 「[Opus 5.5] each hop's one line, answered whole: the island receives it as it was made.」
             let (person, level) = match collecting_for(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
+                    let failure = made(
+                        401,
+                        "a press on the island carries no session laye admits".into(),
+                        why,
+                    );
                     return Some(json(
                         StatusCode::UNAUTHORIZED,
-                        island::refused("", "EXECUTION_ERROR", &why).to_string(),
+                        answer_of(&failure).to_string(),
                     ));
                 }
             };
             let (surface, act, asked) = match island::action(body) {
                 Ok(read) => read,
                 Err((surface, why)) => {
+                    let failure = made(
+                        400,
+                        format!(
+                            "a press on {} is no press laye said",
+                            if surface.is_empty() {
+                                "the island"
+                            } else {
+                                &surface
+                            }
+                        ),
+                        why,
+                    );
                     return Some(json(
                         StatusCode::BAD_REQUEST,
-                        island::refused(&surface, "VALIDATION_FAILED", &why).to_string(),
+                        answer_of(&failure).to_string(),
                     ));
                 }
             };
@@ -741,7 +779,7 @@ async fn as_person(
                 etcd: &keys.etcd,
                 laye: &inner.did,
             };
-            let (status, body) = act_on(
+            let (status, answered) = act_on(
                 inner,
                 &held,
                 &person,
@@ -751,17 +789,14 @@ async fn as_person(
             )
             .await;
             if (200..300).contains(&status) {
-                return Some(json(code(status), body.to_string()));
+                return Some(json(code(status), answered.to_string()));
             }
-            let why = body
-                .get("error")
-                .and_then(|v| v.as_str())
-                .unwrap_or("the act was refused")
-                .to_string();
-            return Some(json(
-                code(status),
-                island::refused(&surface, "EXECUTION_ERROR", &why).to_string(),
-            ));
+            let failure = received_and_passed(
+                "laye's act on what waits",
+                &answered.to_string(),
+                format!("laye took {person}'s {act} on {surface} from the island"),
+            );
+            return Some(json(code(status), answer_of(&failure).to_string()));
         }
         "/api/phones" if post => {
             // The tokens Apple gave laye's app, handed in the person's session,
@@ -895,13 +930,18 @@ const DELIVERED_TO_NODE: &str = "/auth/laye/delivered";
 
 /// laye's signature for one request to QNTX.
 fn signed_for_qntx(inner: &Inner) -> Result<String, String> {
+    signed_for(inner, &inner.config.qntx_did)
+}
+
+/// 「[Opus 5.5] laye's signature for one request to the node whose did:key is `did`.」
+fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
     let t = now();
     jwt::sign(
         &inner.key,
         &jwt::Claims {
             iss: inner.did.clone(),
             sub: inner.did.clone(),
-            aud: vec![inner.config.qntx_did.clone()],
+            aud: vec![did.to_string()],
             exp: t + 60,
             iat: t,
             jti: jwt::fresh_jti(),
@@ -910,6 +950,52 @@ fn signed_for_qntx(inner: &Inner) -> Result<String, String> {
     )
     .map(|signed| format!("Signed {signed}"))
     .map_err(|e| e.to_string())
+}
+
+/// "yes, i want the live activity, its the point, an agent could know this"
+///
+/// 「[Opus 5.5] Each row of what was done to a Live Activity, written as laye at the node」
+/// 「[Opus 5.5] QNTX-Provenance runs on. Why each one was not.」
+async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<String> {
+    let Some(at) = &inner.config.provenance else {
+        return Vec::new();
+    };
+    let mut failed = Vec::new();
+    for row in rows {
+        let signed = match signed_for(inner, &at.did) {
+            Ok(signed) => signed,
+            Err(why) => {
+                failed.push(why);
+                continue;
+            }
+        };
+        let Ok(req) = Request::post(format!("{}/api/attestations", at.origin))
+            .header(hyper::header::AUTHORIZATION, signed)
+            .header(hyper::header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(row.to_string())))
+        else {
+            failed.push(format!("the row for {} was not made", at.origin));
+            continue;
+        };
+        let resp = match inner.client.request(req).await {
+            Ok(resp) => resp,
+            Err(e) => {
+                failed.push(format!("{} did not answer: {e}", at.origin));
+                continue;
+            }
+        };
+        let status = resp.status();
+        if !status.is_success() {
+            let answered = resp
+                .into_body()
+                .collect()
+                .await
+                .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
+                .unwrap_or_default();
+            failed.push(format!("{} answered {status} {answered}", at.origin));
+        }
+    }
+    failed
 }
 
 /// "yeah, because right now, i dont even see the outgoing towards node agent in ag right? yeah thats fucked up as well"
@@ -1105,14 +1191,12 @@ async fn reach_approved(
             now(),
         )
         .await
-        .map_err(|why| {
+        .map_err(|failure| {
             (
                 502,
-                made(
-                    502,
-                    format!("{line} is done, and it was not written down"),
-                    why,
-                ),
+                failure.pass(format!(
+                    "{line} is done on {peer}, and laye did not write that down"
+                )),
             )
         })?;
     }
@@ -1123,6 +1207,11 @@ async fn reach_approved(
 // "something that makes it easy for us to see and fix, because the experience being bad is immediatly clear and why"
 /// 「[Fable 5.2] laye, as the layer that makes and receives Errors.」
 pub(crate) static HERE: sacred_error::Origin = sacred_error::Origin::new("laye", clock);
+
+// "i want A2UI typed sacred error throught the call chain from where it starts to whre it ends"
+/// 「[Opus 5.5] Whose word an Error's code is: every Error laye makes carries A2UI's code, so each can」
+/// 「[Opus 5.5] be said as A2UI's error wherever it ends.」
+pub(crate) const A2UI: &str = "a2ui.org";
 
 fn clock() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -1137,7 +1226,15 @@ fn made(status: u16, title: String, why: String) -> Error {
     } else {
         sacred_error::Severity::Warn
     };
-    HERE.make(sacred_error::What::new(severity, "collected", title, why))
+    let mut what = sacred_error::What::new(severity, "collected", title, why);
+    // 「[Opus 5.5] What was asked wrongly is A2UI's validation failure; anything else is an act not done.」
+    let reason = if status == 400 {
+        "VALIDATION_FAILED"
+    } else {
+        "EXECUTION_ERROR"
+    };
+    what.code = Some(sacred_error::Code::new(A2UI, reason));
+    HERE.make(what)
 }
 
 /// 「[Opus 5.5] The Error as the answer's body.」
@@ -1254,7 +1351,13 @@ async fn act_on(
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
-        Err(why) => refused(409, why),
+        Err(failure) => (
+            409,
+            answer_of(&failure.pass(format!(
+                "laye did what {person} asked of what waits for {}",
+                asked.did
+            ))),
+        ),
     }
 }
 
@@ -2923,6 +3026,46 @@ mod tests {
         );
         let want = came.pass("laye asked QNTX to do what google:1 approved");
         assert_eq!(answer_of(&out), answer_of(&want));
+    }
+
+    // "i want A2UI typed sacred error throught the call chain from where it starts to whre it ends"
+    // 「[Opus 5.5] What a press did not do leaves laye as it was made where it broke, with A2UI's code,」
+    // 「[Opus 5.5] and with each hop's one line after it: what the island receives is all of it.」
+    #[test]
+    fn a_press_not_done_leaves_laye_whole_with_each_hops_line() {
+        let broke = made(
+            409,
+            "nothing waits for did:key:zA at this laye".into(),
+            String::new(),
+        );
+        let act_on = broke.pass("laye did what google:1 asked of what waits for did:key:zA");
+        let out = received_and_passed(
+            "laye's act on what waits",
+            &answer_of(&act_on).to_string(),
+            "laye took google:1's cancel on laye/waits from the island".into(),
+        );
+        assert_eq!(out.title(), "nothing waits for did:key:zA at this laye");
+        assert_eq!(
+            out.trace(),
+            [
+                "laye did what google:1 asked of what waits for did:key:zA",
+                "laye took google:1's cancel on laye/waits from the island",
+            ]
+        );
+        assert_eq!(
+            out.code().map(|c| (c.domain.as_str(), c.reason.as_str())),
+            Some((A2UI, "EXECUTION_ERROR"))
+        );
+        assert_eq!(
+            out.as_a2ui().map(|e| e.code),
+            Ok("EXECUTION_ERROR".to_string())
+        );
+        assert_eq!(
+            made(400, "t".into(), String::new())
+                .code()
+                .map(|c| c.reason.clone()),
+            Some("VALIDATION_FAILED".to_string())
+        );
     }
 
     // 「[Fable 5.2] An answer that is no Error is laye's finding, with the answer kept whole.」
