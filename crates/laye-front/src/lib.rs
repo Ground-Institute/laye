@@ -68,6 +68,9 @@ const CARRIED_LIFE: u64 = 60;
 
 /// How often laye tries to hand over what it kept while QNTX was down.
 const RETRY: Duration = Duration::from_secs(1);
+/// 「[Fable 5.2] How often a laye that goes by the User asks again who is root as it starts,」
+/// 「[Fable 5.2] a second apart, while etcd does not answer.」
+const ROOT_READS_AT_START: u32 = 60;
 
 pub struct Config {
     /// Where laye takes requests: what Caddy hands them to.
@@ -289,8 +292,15 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         invitations: invited,
         journeys: mycelia_door::Journeys::default(),
     });
-    // 「[Fable 5.2] Who is root by the User is read before anybody is answered.」
-    roots_read(&inner).await;
+    // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
+    // 「[Fable 5.2] goes by the User has nobody as root until it is read once: on q, 2026-11-29,」
+    // 「[Fable 5.2] etcd refused a read during a leader change four seconds after a start. So」
+    // 「[Fable 5.2] such a laye asks again, for up to a minute, before it answers anybody.」
+    let mut asked = 0;
+    while !roots_read(&inner).await && inner.roots.by_the_user() && asked < ROOT_READS_AT_START {
+        asked += 1;
+        tokio::time::sleep(RETRY).await;
+    }
     let run = tokio::spawn(async move {
         let mut tick = tokio::time::interval(RETRY);
         let mut ticks: u64 = 0;
@@ -1698,10 +1708,10 @@ async fn with_user(etcd: &etcd::Etcd, (status, kind, text): issuer::Said) -> iss
 /// 「[Fable 5.2] Who is root by the User, read: every route of the User that goes by the name」
 /// 「[Fable 5.2] ground says administers this laye. Read as laye starts, every few ticks, and」
 /// 「[Fable 5.2] when a User is written. An etcd that does not answer is said, and who is root」
-/// 「[Fable 5.2] stands as it was last read.」
-async fn roots_read(inner: &Inner) {
+/// 「[Fable 5.2] stands as it was last read. Whether it was read, or there was none to read.」
+async fn roots_read(inner: &Inner) -> bool {
     let (Some(keys), Some(administrator)) = (&inner.passkeys, inner.roots.administrator()) else {
-        return;
+        return true;
     };
     // 「[Fable 5.2] While the settings still list roots, each listed route is the named User's.」
     if !inner.roots.by_the_user()
@@ -1713,10 +1723,16 @@ async fn roots_read(inner: &Inner) {
         );
     }
     match users::routes_of(&keys.etcd, administrator).await {
-        Ok(routes) => inner.roots.told(routes),
-        Err(why) => eprintln!(
-            "laye-front: who is root by the User {administrator} was not read, and stands as it was last read: {why}"
-        ),
+        Ok(routes) => {
+            inner.roots.told(routes);
+            true
+        }
+        Err(why) => {
+            eprintln!(
+                "laye-front: who is root by the User {administrator} was not read, and stands as it was last read: {why}"
+            );
+            false
+        }
     }
 }
 
