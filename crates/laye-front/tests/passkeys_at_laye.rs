@@ -179,6 +179,17 @@ async fn ask(
 
 /// A laye on this etcd, with nothing behind it: its QNTX never answers.
 async fn laye(name: &str, etcd: &str, roots: Vec<String>, signers: Vec<String>) -> SocketAddr {
+    laye_for(name, etcd, roots, signers, Vec::new()).await
+}
+
+/// The same laye, logging people in for these nodes.
+async fn laye_for(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
@@ -190,7 +201,7 @@ async fn laye(name: &str, etcd: &str, roots: Vec<String>, signers: Vec<String>) 
             root_identities: roots,
             binding_signers: signers,
             issuer: AT_RP.into(),
-            nodes: Vec::new(),
+            nodes,
             invitations_at: dir.join("invitations.jsonl"),
             ceremony_at: "https://node.example".into(),
             names: Some(NamesAt {
@@ -1577,4 +1588,147 @@ async fn a_passkey_made_before_users_were_kept_gets_one_at_sign_in() {
         kept_at(&etcd.at, &format!("/users/{id}")).await.unwrap(),
         once
     );
+}
+
+const NODE_BACK: &str = "https://node.example/auth/elsewhere/back";
+
+fn form_of(pairs: &[(&str, &str)]) -> String {
+    let encoded = |s: &str| -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    };
+    pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={}", encoded(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// What a node signs to ask laye anything: its own key, for laye's token address.
+fn node_asserts(node: &Keypair) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    laye_front::jwt::sign(
+        node,
+        &laye_front::jwt::Claims {
+            iss: did(node),
+            sub: did(node),
+            aud: vec![format!("{AT_RP}/auth/token")],
+            exp: now + 60,
+            iat: now,
+            jti: laye_front::jwt::fresh_jti(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+/// Somebody logs in at laye for a node, and the node asks laye who its token is.
+async fn a_node_is_told(front: SocketAddr, who: &Keypair, node: &Keypair) -> serde_json::Value {
+    const ASSERTION: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+    let verifier = "a-verifier-only-the-node-holds-and-long-enough-for-pkce";
+    let authorize = form_of(&[
+        ("client_id", &did(node)),
+        ("redirect_uri", NODE_BACK),
+        ("response_type", "code"),
+        ("state", "the-state"),
+        (
+            "code_challenge",
+            &B64URL.encode(Sha256::digest(verifier.as_bytes())),
+        ),
+        ("code_challenge_method", "S256"),
+    ]);
+    let mut login = first_half(front, AT_RP, who, &[]).await;
+    login["authorize"] = json!(authorize);
+    let went = ask(front, RP, "POST", "/laye/login", "", &login.to_string())
+        .await
+        .unwrap();
+    assert_eq!(went.status, 200, "{}", went.text);
+    let location = went.body["redirect"].as_str().unwrap();
+    let code = location
+        .split_once('?')
+        .unwrap()
+        .1
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("code="))
+        .unwrap();
+    let token = ask(
+        front,
+        RP,
+        "POST",
+        "/auth/token",
+        "",
+        &form_of(&[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", NODE_BACK),
+            ("code_verifier", verifier),
+            ("client_id", &did(node)),
+            ("client_assertion_type", ASSERTION),
+            ("client_assertion", &node_asserts(node)),
+        ]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(token.status, 200, "{}", token.text);
+    let token = token.body["access_token"].as_str().unwrap().to_string();
+    let said = ask(
+        front,
+        RP,
+        "POST",
+        "/auth/introspect",
+        "",
+        &form_of(&[
+            ("token", &token),
+            ("client_id", &did(node)),
+            ("client_assertion_type", ASSERTION),
+            ("client_assertion", &node_asserts(node)),
+        ]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(said.status, 200, "{}", said.text);
+    assert_eq!(said.body["active"], true, "{}", said.text);
+    said.body
+}
+
+/// "laye owns identity, laye owns login, laye owns A2A"
+///
+/// 「[Fable 5.2] A node is told the User beside the route: null while laye keeps no User for」
+/// 「[Fable 5.2] the person, and their User's id once a passkey of theirs made laye keep one.」
+/// 「[Fable 5.2] The route the node goes by today is said as it was.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_is_told_the_user_beside_the_route() {
+    let etcd = etcd("user-node").await;
+    let root = laye_me::fresh();
+    let node = laye_me::fresh();
+    let nodes = vec![laye_front::Node {
+        did: did(&node),
+        back: NODE_BACK.into(),
+    }];
+    let front = laye_for("user-node", &etcd.at, vec![did(&root)], Vec::new(), nodes).await;
+
+    let before = a_node_is_told(front, &root, &node).await;
+    assert_eq!(before["sub"], did(&root));
+    assert_eq!(before["level"], "ROOT");
+    assert_eq!(before["user"], serde_json::Value::Null, "{before}");
+
+    let passkey = Authenticator::new();
+    let made = enrol(front, AT_RP, &root, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let id = user_reached_by(&etcd.at, &did(&root))
+        .await
+        .expect("the passkey gave the root a User");
+
+    let after = a_node_is_told(front, &root, &node).await;
+    assert_eq!(after["sub"], did(&root), "the route is said as it was");
+    assert_eq!(after["user"], id, "{after}");
 }

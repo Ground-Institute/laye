@@ -536,7 +536,7 @@ async fn as_person(
         "/laye/passkey/me" if get => match session_asking(inner, parts) {
             Ok((person, level, until)) => {
                 let shown = shown_for(inner, keys, &person).await;
-                let user = user_of(keys, &person).await;
+                let user = user_of(&keys.etcd, &person).await;
                 passkeys::Answer {
                     status: 200,
                     body: serde_json::json!({
@@ -1583,10 +1583,36 @@ fn saying_user(mut answer: passkeys::Answer, user: Option<String>) -> passkeys::
     answer
 }
 
+// "laye owns identity, laye owns login, laye owns A2A"
+//
+/// 「[Fable 5.2] Who a token is, to the node it was issued for or the connector's node, with」
+/// 「[Fable 5.2] the User said beside the route: `user`, the id of the User the route reaches,」
+/// 「[Fable 5.2] null where laye keeps none. The route is said as it was, so a node that goes」
+/// 「[Fable 5.2] by it is told nothing different. An answer that is no standing token is left.」
+async fn with_user(etcd: &etcd::Etcd, (status, kind, text): issuer::Said) -> issuer::Said {
+    let Ok(mut said) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return (status, kind, text);
+    };
+    let route = said
+        .get("sub")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let stands = status == 200 && said.get("active") == Some(&serde_json::json!(true));
+    if stands
+        && let Some(route) = route
+        && let Some(fields) = said.as_object_mut()
+    {
+        let user = user_of(etcd, &route).await;
+        fields.insert("user".into(), serde_json::json!(user));
+        return (status, kind, said.to_string());
+    }
+    (status, kind, text)
+}
+
 /// 「[Fable 5.2] The id of the User a person is, as their route names it: none where laye」
 /// 「[Fable 5.2] keeps no User for them yet, or could not read one, which is said here.」
-async fn user_of(keys: &passkeys::Passkeys, person: &str) -> Option<String> {
-    match users::reached(&keys.etcd, person).await {
+async fn user_of(etcd: &etcd::Etcd, person: &str) -> Option<String> {
+    match users::reached(etcd, person).await {
         Ok(user) => user.map(|u| u.id),
         Err(why) => {
             eprintln!("laye-front: no User was read for {person}: {why}");
@@ -1828,7 +1854,9 @@ async fn as_connectors(
                 }
             }
         }
-        "/auth/introspect" if post => connectors::introspect(&laye, etcd, body).await,
+        "/auth/introspect" if post => {
+            with_user(etcd, connectors::introspect(&laye, etcd, body).await).await
+        }
         _ => return None,
     };
     Some(answered(answer))
