@@ -159,7 +159,7 @@ async fn main() {
             governed,
             provenance: file.provenance.map(|at| laye_front::ProvenanceAt {
                 origin: at.origin.trim_end_matches('/').to_string(),
-                did: at.did,
+                audience: at.audience,
             }),
         },
         key,
