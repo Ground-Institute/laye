@@ -190,6 +190,18 @@ async fn laye_for(
     signers: Vec<String>,
     nodes: Vec<laye_front::Node>,
 ) -> SocketAddr {
+    laye_as(name, etcd, roots, signers, nodes, None).await
+}
+
+/// A laye ground says is administered by `administrator`, when it names one.
+async fn laye_as(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
@@ -217,7 +229,11 @@ async fn laye_for(
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
-            governed: None,
+            governed: administrator.map(|who| laye_front::Governed {
+                url: AT_RP.into(),
+                org: "Ground-Institute".into(),
+                administrator: who.into(),
+            }),
             provenance: None,
         },
         laye_me::fresh(),
@@ -1835,4 +1851,137 @@ async fn a_name_another_goes_by_is_refused() {
     .unwrap();
     assert_eq!(said.status, 409, "{}", said.text);
     assert!(said.text.contains("taken"), "{}", said.text);
+}
+
+/// "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+///
+/// 「[Fable 5.2] A laye whose settings list no root goes by the User ground names: the」
+/// 「[Fable 5.2] person who said that name is root there by every route they hold. With the」
+/// 「[Fable 5.2] pbt naming a person laye keeps no User for, nobody is root: their passkey」
+/// 「[Fable 5.2] signs nobody in. A laye that still lists roots goes by the list, and says to」
+/// 「[Fable 5.2] a root where the two differ.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
+    let etcd = etcd("root-user").await;
+    let browser = laye_me::fresh();
+    let listing = laye_as(
+        "root-user-listing",
+        &etcd.at,
+        vec![did(&browser)],
+        Vec::new(),
+        Vec::new(),
+        Some("sbvh"),
+    )
+    .await;
+    let mut passkey = Authenticator::new();
+    let made = enrol(listing, AT_RP, &browser, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let cookie = sign_in(listing, AT_RP, &mut passkey)
+        .await
+        .cookie
+        .expect("a session cookie");
+
+    // Before the name is said, no User goes by it: the list and the User differ.
+    let before = ask(
+        listing,
+        host(AT_RP),
+        "GET",
+        "/laye/passkey/roots",
+        &cookie,
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(before.status, 200, "{}", before.text);
+    assert_eq!(before.body["by"], "list");
+    assert_eq!(before.body["administrator"], "sbvh");
+    assert_eq!(before.body["only_listed"], json!([did(&browser)]));
+    assert_eq!(before.body["only_the_users"], json!([]));
+
+    let said = ask(
+        listing,
+        host(AT_RP),
+        "POST",
+        "/laye/passkey/name",
+        &cookie,
+        &json!({ "name": "sbvh" }).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(said.status, 200, "{}", said.text);
+
+    // Said: the key is listed and the User's, and the device key is the User's alone.
+    let after = ask(
+        listing,
+        host(AT_RP),
+        "GET",
+        "/laye/passkey/roots",
+        &cookie,
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(after.body["only_listed"], json!([]), "{}", after.text);
+    assert_eq!(
+        after.body["only_the_users"],
+        json!([did(&passkey.owner)]),
+        "{}",
+        after.text
+    );
+
+    // A laye on the same etcd that lists no root goes by the User.
+    let by_user = laye_as(
+        "root-user-by-user",
+        &etcd.at,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Some("sbvh"),
+    )
+    .await;
+    let signed_in = sign_in(by_user, AT_RP, &mut passkey).await;
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text);
+    assert_eq!(signed_in.body["level"], "ROOT");
+    let there = signed_in.cookie.expect("a session cookie");
+    let roots = ask(
+        by_user,
+        host(AT_RP),
+        "GET",
+        "/laye/passkey/roots",
+        &there,
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(roots.status, 200, "{}", roots.text);
+    assert_eq!(roots.body["by"], "user");
+    assert_eq!(
+        roots.body["roots"],
+        json!([did(&browser), did(&passkey.owner)]),
+        "{}",
+        roots.text
+    );
+
+    // The pbt names somebody laye keeps no User for: nobody is root there.
+    let another = laye_as(
+        "root-user-another",
+        &etcd.at,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Some("tim"),
+    )
+    .await;
+    let refused = sign_in(another, AT_RP, &mut passkey).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert!(
+        refused.text.contains("no longer a root"),
+        "{}",
+        refused.text
+    );
+
+    // And naming them again, they are root again, by the passkey they hold.
+    let again = sign_in(by_user, AT_RP, &mut passkey).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.body["level"], "ROOT");
 }

@@ -272,6 +272,35 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
     ))
 }
 
+// "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+//
+/// 「[Fable 5.2] Every route of the User that goes by a name, exactly as it is written: the」
+/// 「[Fable 5.2] keys they hold and their accounts. Empty when no User goes by it, which is a」
+/// 「[Fable 5.2] pbt naming a person laye keeps no User for.」
+pub async fn routes_of(etcd: &Etcd, name: &str) -> Result<Vec<String>, String> {
+    let at = format!("{NAMED}{}", name.to_ascii_lowercase());
+    let Some(named) = etcd.get(&at).await? else {
+        return Ok(Vec::new());
+    };
+    let id = String::from_utf8(named.value)
+        .map_err(|e| format!("what is kept at {at} is no id: {e}"))?;
+    let kept_at = format!("{USERS}{id}");
+    let Some(kv) = etcd.get(&kept_at).await? else {
+        return Err(format!("{at} names {id}, and no User is kept at {kept_at}"));
+    };
+    let user: User = serde_json::from_slice(&kv.value)
+        .map_err(|e| format!("the User kept at {kept_at} does not read: {e}"))?;
+    if user.name != name {
+        return Ok(Vec::new());
+    }
+    Ok(user
+        .keys
+        .iter()
+        .map(|k| k.did.clone())
+        .chain(user.accounts.iter().map(|a| a.canonical_id.clone()))
+        .collect())
+}
+
 fn fresh_id() -> String {
     (0..16)
         .map(|_| format!("{:02x}", rand::random::<u8>()))
