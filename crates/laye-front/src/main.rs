@@ -35,8 +35,8 @@ struct File {
     #[serde(default)]
     governed_by: Option<PathBuf>,
     /// "otherwise we roll over onto 08:00"
-    /// The person's zone, as the IANA names it (Europe/Amsterdam): a wake that
-    /// would fall in their night, 00:00 to 08:00, wakes at their 08:00.
+    /// 「[Opus 5.5] The person's zone, as the IANA names it (Europe/Amsterdam): a wake that」
+    /// 「[Opus 5.5] would fall in their night, 00:00 to 08:00, wakes at their 08:00.」
     #[serde(default)]
     night_zone: Option<String>,
 }
