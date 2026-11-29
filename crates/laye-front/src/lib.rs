@@ -1703,6 +1703,15 @@ async fn roots_read(inner: &Inner) {
     let (Some(keys), Some(administrator)) = (&inner.passkeys, inner.roots.administrator()) else {
         return;
     };
+    // 「[Fable 5.2] While the settings still list roots, each listed route is the named User's.」
+    if !inner.roots.by_the_user()
+        && let Err(why) =
+            users::hold_listed(&keys.etcd, administrator, inner.roots.as_listed()).await
+    {
+        eprintln!(
+            "laye-front: a route listed as a root was not written onto the User {administrator}: {why}"
+        );
+    }
     match users::routes_of(&keys.etcd, administrator).await {
         Ok(routes) => inner.roots.told(routes),
         Err(why) => eprintln!(

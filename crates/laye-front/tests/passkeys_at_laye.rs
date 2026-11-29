@@ -1867,7 +1867,7 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
     let listing = laye_as(
         "root-user-listing",
         &etcd.at,
-        vec![did(&browser)],
+        vec![did(&browser), "github:7".to_string()],
         Vec::new(),
         Vec::new(),
         Some("sbvh"),
@@ -1895,7 +1895,10 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
     assert_eq!(before.status, 200, "{}", before.text);
     assert_eq!(before.body["by"], "list");
     assert_eq!(before.body["administrator"], "sbvh");
-    assert_eq!(before.body["only_listed"], json!([did(&browser)]));
+    assert_eq!(
+        before.body["only_listed"],
+        json!([did(&browser), "github:7"])
+    );
     assert_eq!(before.body["only_the_users"], json!([]));
 
     let said = ask(
@@ -1910,7 +1913,8 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
     .unwrap();
     assert_eq!(said.status, 200, "{}", said.text);
 
-    // Said: the key is listed and the User's, and the device key is the User's alone.
+    // Said: every listed route is the named User's, the account they never signed in by
+    // among them, and the device key is the User's alone.
     let after = ask(
         listing,
         host(AT_RP),
@@ -1957,9 +1961,14 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
     assert_eq!(roots.body["by"], "user");
     assert_eq!(
         roots.body["roots"],
-        json!([did(&browser), did(&passkey.owner)]),
+        json!([did(&browser), did(&passkey.owner), "github:7"]),
         "{}",
         roots.text
+    );
+    assert_eq!(
+        user_reached_by(&etcd.at, "github:7").await,
+        user_reached_by(&etcd.at, &did(&browser)).await,
+        "the listed account reaches the User the key reaches"
     );
 
     // The pbt names somebody laye keeps no User for: nobody is root there.

@@ -53,6 +53,11 @@ impl Roots {
         }
     }
 
+    /// 「[Fable 5.2] The routes laye's settings list as root, whichever decides.」
+    pub fn as_listed(&self) -> &[String] {
+        &self.listed
+    }
+
     /// 「[Fable 5.2] Who ground says administers this laye.」
     pub fn administrator(&self) -> Option<&str> {
         self.administrator.as_deref()
