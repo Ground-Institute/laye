@@ -1807,7 +1807,7 @@ async fn a_name_another_goes_by_is_refused() {
         .cookie
         .expect("a session cookie");
 
-    // Another User goes by it already.
+    // 「[Fable 5.2] Another User goes by it already.」
     let to: SocketAddr = etcd.at.trim_start_matches("http://").parse().unwrap();
     let b64 = base64::engine::general_purpose::STANDARD;
     let put = ask(
