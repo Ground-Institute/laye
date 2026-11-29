@@ -316,6 +316,54 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     ))
 }
 
+/// "yes, i want the live activity, its the point, an agent could know this"
+///
+/// 「[Opus 5.5] What laye keeps of a person's activity in etcd is what it needs to move」
+/// 「[Opus 5.5] and end it, and it goes when the activity ends. What laye did to the」
+/// 「[Opus 5.5] activity is told to the node Provenance runs on, a row for each say it」
+/// 「[Opus 5.5] shows, its Task the subject and who said it beside, so an agent that」
+/// 「[Opus 5.5] asks after its says finds them.」
+pub const TOLD: &str = "laye:island";
+
+/// 「[Opus 5.5] The rows of `event` ("start", "update" or "end") done to the activity of」
+/// 「[Opus 5.5] `person` at `now`, showing `waiting`: one a say, by its Task, with who」
+/// 「[Opus 5.5] said it to whom and whether it goes out next. An activity that ends」
+/// 「[Opus 5.5] shows nothing: its one row is named by whose it was.」
+pub fn told(event: &str, person: &str, waiting: &[&Collected], now: u64) -> Vec<serde_json::Value> {
+    let at = crate::collected::stamp(now);
+    let row = |subject: &str, from: &str, to: &str, next: bool| {
+        serde_json::json!({
+            "subjects": [subject],
+            "predicates": [TOLD],
+            "contexts": [waits_on(person)],
+            "source": "laye",
+            "attributes": {
+                "event": event,
+                "person": person,
+                "from": from,
+                "to": to,
+                "next": next,
+                "at": at,
+            },
+        })
+    };
+    let next = lead(waiting).map(Collected::named);
+    let rows: Vec<serde_json::Value> = waiting
+        .iter()
+        .flat_map(|c| {
+            let is_next = next.as_deref() == Some(c.named().as_str());
+            c.waiting
+                .iter()
+                .filter(|s| !s.task.is_empty())
+                .map(move |s| row(&s.task, &s.from, &c.to, is_next))
+        })
+        .collect();
+    if rows.is_empty() {
+        return vec![row(&waits_on(person), "", "", false)];
+    }
+    rows
+}
+
 /// A mark of what one shows, so it is said again only when it changed.
 pub fn mark(shown: &serde_json::Value) -> String {
     let sum = Sha256::digest(shown.to_string().as_bytes());
@@ -341,11 +389,19 @@ pub fn people_shown(roots: &[String], person: Option<String>) -> Vec<String> {
 
 /// `roots` are laye's root identities: a ROOT sees whatever waits, in ag as
 /// here (lib.rs, theirs), so what waits stands on every root's phone too.
-pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u64) -> Vec<String> {
+///
+/// 「[Opus 5.5] Beside every failure, the row of each thing done to an activity (told).」
+pub async fn show(
+    held: &Collections<'_>,
+    apns: &Apns,
+    roots: &[String],
+    now: u64,
+) -> (Vec<String>, Vec<serde_json::Value>) {
     let mut failed = Vec::new();
+    let mut done = Vec::new();
     let all = match held.all().await {
         Ok(all) => all,
-        Err(why) => return vec![why],
+        Err(why) => return (vec![why], done),
     };
     let stands: Vec<(String, Stands)> = match held.etcd.under(STANDS).await {
         Ok(kvs) => kvs
@@ -355,7 +411,7 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
                 Some((token, serde_json::from_slice(&kv.value).ok()?))
             })
             .collect(),
-        Err(why) => return vec![why],
+        Err(why) => return (vec![why], done),
     };
 
     // 「[Opus 5.5] Everything that waits on each person.」
@@ -437,6 +493,7 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
                         failed.push(why);
                     }
                     eprintln!("laye-front: what waits on {person} stands on a phone of theirs");
+                    done.extend(told("start", person, waiting, now));
                 }
                 Err(Ok(refused)) if refused.gone() => {
                     if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
@@ -495,13 +552,24 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
             dismissal,
         };
         let key = format!("{STANDS}{token}");
+        let person = stands
+            .waits
+            .strip_prefix(ON)
+            .unwrap_or(&stands.waits)
+            .to_string();
         match apns.say(&said).await {
             Ok(_) if event == "end" => {
+                done.extend(told("end", &person, &[], now));
                 if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
                     failed.push(why);
                 }
             }
             Ok(_) => {
+                let waiting: &[&Collected] = on
+                    .iter()
+                    .find(|(p, _)| *p == person)
+                    .map_or(&[], |(_, waiting)| waiting.as_slice());
+                done.extend(told("update", &person, waiting, now));
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
                     Ok(v) => {
@@ -523,7 +591,7 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
             Err(Err(why)) => failed.push(format!("saying {event} to {}: {why}", stands.waits)),
         }
     }
-    failed
+    (failed, done)
 }
 
 #[cfg(test)]
@@ -774,6 +842,43 @@ mod tests {
         assert!(!renewed(1_000, 1_000 + RENEW - 1));
         assert!(renewed(1_000, 1_000 + RENEW));
         const { assert!(RENEW < 8 * 3600) };
+    }
+
+    // "yes, i want the live activity, its the point, an agent could know this"
+    #[test]
+    fn what_is_done_to_an_activity_is_told_of_each_say_it_shows() {
+        let mut later = waiting("b", "2026-11-28T10:00:00Z", &["goes out later"]);
+        later.waiting[0].task = "task-later".into();
+        let mut next = waiting("a", "2026-11-28T09:00:00Z", &["goes out next", "with it"]);
+        next.waiting[0].task = "task-next".into();
+        next.waiting[1].task = "task-with".into();
+        let rows = told("start", "github:1739143", &[&later, &next], 1_795_892_093);
+        let of = |task: &str| {
+            rows.iter()
+                .find(|r| r["subjects"][0] == task)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(rows.len(), 3);
+        let one = of("task-later");
+        assert_eq!(one["predicates"][0], TOLD);
+        assert_eq!(one["contexts"][0], "laye/waits-on/github:1739143");
+        assert_eq!(one["attributes"]["event"], "start");
+        assert_eq!(one["attributes"]["person"], "github:1739143");
+        assert_eq!(one["attributes"]["from"], "Fuck");
+        assert_eq!(one["attributes"]["to"], "Cumulus");
+        assert_eq!(one["attributes"]["next"], false);
+        assert_eq!(one["attributes"]["at"], "2026-11-28T18:54:53Z");
+        assert_eq!(of("task-next")["attributes"]["next"], true);
+        assert_eq!(of("task-with")["attributes"]["next"], true);
+    }
+
+    #[test]
+    fn an_activity_that_ends_is_told_by_whose_it_was() {
+        let rows = told("end", "github:1739143", &[], 1_795_892_093);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["subjects"][0], "laye/waits-on/github:1739143");
+        assert_eq!(rows[0]["attributes"]["event"], "end");
     }
 
     #[test]
