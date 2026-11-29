@@ -1761,3 +1761,107 @@ async fn a_node_is_told_the_user_beside_the_route() {
     assert_eq!(after["sub"], did(&root), "the route is said as it was");
     assert_eq!(after["user"], id, "{after}");
 }
+
+/// "it means  person would have to be unique in laye as well"
+///
+/// 「[Fable 5.2] A person signed in says the name they go by, once. The same name again is」
+/// 「[Fable 5.2] a yes, another is refused, and so is a name another User goes by, in any」
+/// 「[Fable 5.2] case of its letters. Nobody says a name without their passkey.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_says_the_name_they_go_by_once() {
+    let etcd = etcd("user-name").await;
+    let browser = laye_me::fresh();
+    let front = laye("user-name", &etcd.at, vec![did(&browser)], Vec::new()).await;
+    let mut passkey = Authenticator::new();
+    let made = enrol(front, AT_RP, &browser, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let cookie = sign_in(front, AT_RP, &mut passkey)
+        .await
+        .cookie
+        .expect("a session cookie");
+    let id = user_reached_by(&etcd.at, &did(&browser)).await.unwrap();
+    let say = |name: &'static str, cookie: String| async move {
+        ask(
+            front,
+            host(AT_RP),
+            "POST",
+            "/laye/passkey/name",
+            &cookie,
+            &json!({ "name": name }).to_string(),
+        )
+        .await
+        .unwrap()
+    };
+
+    let nobody = say("sbvh", String::new()).await;
+    assert_eq!(nobody.status, 401, "{}", nobody.text);
+    let no_name = say("not a name", cookie.clone()).await;
+    assert_eq!(no_name.status, 400, "{}", no_name.text);
+
+    let before = ask(front, host(AT_RP), "GET", "/laye/passkey/me", &cookie, "")
+        .await
+        .unwrap();
+    assert_eq!(before.body["goes_by"], "", "{}", before.text);
+
+    let said = say("sbvh", cookie.clone()).await;
+    assert_eq!(said.status, 200, "{}", said.text);
+    assert_eq!(said.body, json!({ "user": id, "goes_by": "sbvh" }));
+    assert_eq!(
+        kept_at(&etcd.at, "/users/named/sbvh").await.as_deref(),
+        Some(id.as_bytes())
+    );
+    let me = ask(front, host(AT_RP), "GET", "/laye/passkey/me", &cookie, "")
+        .await
+        .unwrap();
+    assert_eq!(me.body["goes_by"], "sbvh", "{}", me.text);
+
+    let again = say("sbvh", cookie.clone()).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    let another = say("tim", cookie.clone()).await;
+    assert_eq!(another.status, 409, "{}", another.text);
+    assert!(another.text.contains("said once"), "{}", another.text);
+}
+
+/// 「[Fable 5.2] A name another User goes by is refused, in any case of its letters.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_another_goes_by_is_refused() {
+    let etcd = etcd("user-name-taken").await;
+    let browser = laye_me::fresh();
+    let front = laye("user-name-taken", &etcd.at, vec![did(&browser)], Vec::new()).await;
+    let mut passkey = Authenticator::new();
+    let made = enrol(front, AT_RP, &browser, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let cookie = sign_in(front, AT_RP, &mut passkey)
+        .await
+        .cookie
+        .expect("a session cookie");
+
+    // 「[Fable 5.2] Another User goes by it already.」
+    let to: SocketAddr = etcd.at.trim_start_matches("http://").parse().unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let put = ask(
+        to,
+        "127.0.0.1",
+        "POST",
+        "/v3/kv/put",
+        "",
+        &json!({ "key": b64.encode("/users/named/sbvh"), "value": b64.encode("another-user") })
+            .to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(put.status, 200, "{}", put.text);
+
+    let said = ask(
+        front,
+        host(AT_RP),
+        "POST",
+        "/laye/passkey/name",
+        &cookie,
+        &json!({ "name": "SBVH" }).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(said.status, 409, "{}", said.text);
+    assert!(said.text.contains("taken"), "{}", said.text);
+}
