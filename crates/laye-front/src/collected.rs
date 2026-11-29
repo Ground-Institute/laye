@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::devices;
 use crate::etcd::{Etcd, Op};
+use sacred_error::Error;
 
 /// Where what waits for each agent is kept: `/collected/<laye DID>/<agent DID>`.
 pub const COLLECTED: &str = "/collected/";
@@ -263,11 +264,82 @@ pub fn stamp(at: u64) -> String {
         .unwrap_or_default()
 }
 
+/// 「[Opus 5.5] The person's zone, from laye's settings (`night_zone`): their night is」
+/// 「[Opus 5.5] theirs. Without one, nothing wakes later for the night.」
+static NIGHT: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
+
+/// 「[Opus 5.5] Holds the person's zone, once, as laye starts. False when one is held already.」
+pub fn keep_night(zone: chrono_tz::Tz) -> bool {
+    NIGHT.set(zone).is_ok()
+}
+
+/// "you could say like, timer still goes until like 00:00"
+/// "otherwise we roll over onto 08:00"
+///
+/// 「[Opus 5.5] When something due at `due` wakes for a person in `zone`: as it is until」
+/// 「[Opus 5.5] midnight, and at their 08:00 when it falls between 00:00 and 08:00.」
+pub fn wakes_at(due: u64, zone: chrono_tz::Tz) -> u64 {
+    use chrono::{TimeZone, Timelike};
+    let Some(utc) = i64::try_from(due)
+        .ok()
+        .and_then(|s| DateTime::<Utc>::from_timestamp(s, 0))
+    else {
+        return due;
+    };
+    let local = utc.with_timezone(&zone);
+    if local.hour() >= 8 {
+        return due;
+    }
+    let Some(eight) = local.date_naive().and_hms_opt(8, 0, 0) else {
+        return due;
+    };
+    zone.from_local_datetime(&eight)
+        .earliest()
+        .and_then(|t| u64::try_from(t.timestamp()).ok())
+        .unwrap_or(due)
+}
+
 pub fn secs(stamped: &str) -> u64 {
     DateTime::parse_from_rfc3339(stamped)
         .ok()
         .and_then(|t| u64::try_from(t.timestamp()).ok())
         .unwrap_or(0)
+}
+
+// "make it so the system cannot lie"
+// "each step in the thread should only say their thing, nothing more"
+/// 「[Opus 5.5] What a person's act on what waits did not do, made here where it broke, through laye's」
+/// 「[Opus 5.5] origin (lib.rs, HERE), with A2UI's code so it can be said as A2UI's error. What the act」
+/// 「[Opus 5.5] asked of etcd failing is laye's own finding: laye's etcd client answers with words.」
+#[track_caller]
+fn not_done(title: impl Into<String>, why: impl Into<String>) -> Error {
+    let mut what = sacred_error::What::new(sacred_error::Severity::Warn, "collected", title, why);
+    what.code = Some(sacred_error::Code::new(crate::A2UI, "EXECUTION_ERROR"));
+    crate::HERE.make(what)
+}
+
+#[track_caller]
+fn not_read(did: &str, why: String) -> Error {
+    let mut what = sacred_error::What::new(
+        sacred_error::Severity::Error,
+        "collected",
+        format!("what waits for {did} was not read"),
+        why,
+    );
+    what.code = Some(sacred_error::Code::new(crate::A2UI, "EXECUTION_ERROR"));
+    crate::HERE.make(what)
+}
+
+#[track_caller]
+fn not_written(to: &str, why: String) -> Error {
+    let mut what = sacred_error::What::new(
+        sacred_error::Severity::Error,
+        "collected",
+        format!("what waits for {to} was not changed"),
+        why,
+    );
+    what.code = Some(sacred_error::Code::new(crate::A2UI, "EXECUTION_ERROR"));
+    crate::HERE.make(what)
 }
 
 fn fresh_id() -> String {
@@ -304,6 +376,11 @@ impl Collected {
     /// `due`: the wait after the first of it, no sooner than the wait after the
     /// last delivery, and no sooner than a person held it to.
     fn due_at(&self) -> u64 {
+        self.due_in(NIGHT.get().copied())
+    }
+
+    /// 「[Opus 5.5] The same, for the person's zone, when laye holds one.」
+    fn due_in(&self, night: Option<chrono_tz::Tz>) -> u64 {
         // What wakes nobody makes nothing due.
         let Some(first) = self.waiting.iter().find(|s| !s.quiet) else {
             return 0;
@@ -312,6 +389,11 @@ impl Collected {
         let delivered = secs(&self.delivered);
         if delivered > 0 {
             due = due.max(delivered + WAIT);
+        }
+        // 「[Opus 5.5] A wake in the person's night rolls over to their morning; a time the」
+        // 「[Opus 5.5] person held it to is theirs, and is not moved.」
+        if let Some(zone) = night {
+            due = wakes_at(due, zone);
         }
         due.max(secs(&self.held_until))
     }
@@ -676,10 +758,13 @@ impl Collections<'_> {
         act: &Act,
         person: &str,
         now: u64,
-    ) -> Result<Vec<Collected>, String> {
-        let kept = self.of(did).await?;
+    ) -> Result<Vec<Collected>, Error> {
+        let kept = self.of(did).await.map_err(|why| not_read(did, why))?;
         if kept.is_empty() {
-            return Err(format!("nothing waits for {did} at this laye"));
+            return Err(not_done(
+                format!("nothing waits for {did} at this laye"),
+                "",
+            ));
         }
         let mut ids: Vec<String> = kept
             .iter()
@@ -695,10 +780,13 @@ impl Collections<'_> {
             ids = kept.iter().map(|k| k.c.id.clone()).collect();
         }
         if ids.is_empty() {
-            return Err(match collection {
-                Some(id) => format!("no collection that waits for {did} is {id}"),
-                None => format!("nothing that waits for {did} is that"),
-            });
+            return Err(not_done(
+                match collection {
+                    Some(id) => format!("no collection that waits for {did} is {id}"),
+                    None => format!("nothing that waits for {did} is that"),
+                },
+                "",
+            ));
         }
         let mut after = Vec::new();
         for id in ids {
@@ -715,11 +803,14 @@ impl Collections<'_> {
         act: &Act,
         person: &str,
         now: u64,
-    ) -> Result<Collected, String> {
+    ) -> Result<Collected, Error> {
         for _ in 0..TRIES {
-            let mut others = self.of(did).await?;
+            let mut others = self.of(did).await.map_err(|why| not_read(did, why))?;
             let Some(at) = others.iter().position(|k| k.c.id == id) else {
-                return Err(format!("no collection that waits for {did} is {id}"));
+                return Err(not_done(
+                    format!("no collection that waits for {did} is {id}"),
+                    "",
+                ));
             };
             let Kept {
                 c: mut held,
@@ -736,7 +827,9 @@ impl Collections<'_> {
                         .waiting
                         .iter_mut()
                         .find(|s| s.id == *id)
-                        .ok_or_else(|| format!("nothing that waits for {} is {id}", held.to))?;
+                        .ok_or_else(|| {
+                            not_done(format!("nothing that waits for {} is {id}", held.to), "")
+                        })?;
                     one.says = says.clone();
                     one.edited = true;
                 }
@@ -751,7 +844,10 @@ impl Collections<'_> {
                         None => held.waiting.clone(),
                     };
                     if gone.is_empty() {
-                        return Err(format!("nothing that waits for {} is that", held.to));
+                        return Err(not_done(
+                            format!("nothing that waits for {} is that", held.to),
+                            "",
+                        ));
                     }
                     held.waiting.retain(|s| !gone.contains(s));
                     for one in &gone {
@@ -762,7 +858,8 @@ impl Collections<'_> {
                                 "TASK_STATE_CANCELED",
                                 &format!("{person} cancelled it at laye"),
                             )
-                            .await?,
+                            .await
+                            .map_err(|why| not_written(&held.to, why))?,
                         );
                     }
                 }
@@ -774,11 +871,15 @@ impl Collections<'_> {
                         .cloned()
                         .collect();
                     if going.is_empty() {
-                        return Err(format!("nothing that waits for {} is among those", held.to));
+                        return Err(not_done(
+                            format!("nothing that waits for {} is among those", held.to),
+                            "",
+                        ));
                     }
                     ops.extend(
                         self.delivered(&mut held, &going, says.as_deref(), person, now)
-                            .await?,
+                            .await
+                            .map_err(|why| not_written(&held.to, why))?,
                     );
                     // "Agents cant wake Agents willy nilly"
                     // The agent was delivered to: nothing else that waits for
@@ -786,20 +887,34 @@ impl Collections<'_> {
                     for mut other in others {
                         other.c.delivered = stamp(now);
                         other.c.settle();
-                        ops.push(Op::Put(other.key.clone(), to_json(&other.c)?));
+                        ops.push(Op::Put(
+                            other.key.clone(),
+                            to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
+                        ));
                         unchanged.push((other.key, other.revision));
                     }
                 }
             }
             held.settle();
-            ops.push(Op::Put(key.clone(), to_json(&held)?));
+            ops.push(Op::Put(
+                key.clone(),
+                to_json(&held).map_err(|why| not_written(&held.to, why))?,
+            ));
             let unchanged: Vec<(&str, i64)> =
                 unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
-            if self.etcd.txn(&unchanged, ops).await? {
+            if self
+                .etcd
+                .txn(&unchanged, ops)
+                .await
+                .map_err(|why| not_written(&held.to, why))?
+            {
                 return Ok(held);
             }
         }
-        Err(format!("what waits for {did} kept changing under laye"))
+        Err(not_done(
+            format!("what waits for {did} kept changing under laye"),
+            format!("tried {TRIES} times, and another write came between each"),
+        ))
     }
 
     /// What going takes out of held, delivered: news on the row of the person
@@ -902,11 +1017,12 @@ impl Collections<'_> {
             // One kept before a collection was its own has no id: it is
             // taken apart, and what was due of it goes by what it is.
             let collection = (!held.id.is_empty()).then_some(held.id.as_str());
-            if let Err(why) = self
+            if let Err(failure) = self
                 .act(&held.did, collection, &release, "laye, as it was due", now)
                 .await
             {
                 // Kept with what waits, as QNTX keeps a failure (failedToDeliver).
+                let why = format!("{}: {}", failure.title(), failure.why());
                 failed.push(format!("{}: {why}", held.to));
                 self.failed(&held.did, &held.id, &why, now).await;
             }
@@ -1094,6 +1210,69 @@ fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
 #[allow(clippy::unwrap_used)]
 mod asks {
     use super::*;
+
+    // "you could say like, timer still goes until like 00:00"
+    // "otherwise we roll over onto 08:00"
+    fn at(zone: chrono_tz::Tz, y: i32, m: u32, d: u32, h: u32, min: u32) -> u64 {
+        use chrono::TimeZone;
+        u64::try_from(
+            zone.with_ymd_and_hms(y, m, d, h, min, 0)
+                .single()
+                .unwrap()
+                .timestamp(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_wake_before_midnight_stays_where_it_is() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let due = at(ams, 2026, 11, 28, 23, 30);
+        assert_eq!(wakes_at(due, ams), due);
+        let morning = at(ams, 2026, 11, 29, 8, 0);
+        assert_eq!(wakes_at(morning, ams), morning);
+    }
+
+    #[test]
+    fn a_wake_in_the_night_rolls_over_onto_eight() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let eight = at(ams, 2026, 11, 29, 8, 0);
+        assert_eq!(wakes_at(at(ams, 2026, 11, 29, 0, 0), ams), eight);
+        assert_eq!(wakes_at(at(ams, 2026, 11, 29, 2, 53), ams), eight);
+        assert_eq!(wakes_at(at(ams, 2026, 11, 29, 7, 59), ams), eight);
+    }
+
+    // 「[Opus 5.5] Something said at 20:53 waits six hours: 02:53, in the night, so 08:00.」
+    // 「[Opus 5.5] A time the person held it to is theirs, and stays.」
+    #[test]
+    fn what_is_collected_in_the_evening_wakes_in_the_morning() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let mut c = Collected {
+            waiting: vec![Said {
+                at: stamp(at(ams, 2026, 11, 28, 20, 53)),
+                says: "for the morning".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(c.due_in(None), at(ams, 2026, 11, 29, 2, 53));
+        assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 8, 0));
+        c.held_until = stamp(at(ams, 2026, 11, 29, 9, 30));
+        assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 9, 30));
+    }
+
+    #[test]
+    fn eight_is_the_persons_eight_in_summer_time_too() {
+        let ams = chrono_tz::Europe::Amsterdam;
+        let due = at(ams, 2026, 7, 1, 3, 0);
+        let eight = at(ams, 2026, 7, 1, 8, 0);
+        assert_eq!(wakes_at(due, ams), eight);
+        assert_eq!(
+            eight % 86_400,
+            6 * 3600,
+            "08:00 in Amsterdam's summer is 06:00 UTC"
+        );
+    }
 
     // "CAN WE PLEASE STOP EXPECTING AN AGENT TO REQUEST IT OWN PERMISSIONS AND ALSO BE PERFECT?"
     #[test]
