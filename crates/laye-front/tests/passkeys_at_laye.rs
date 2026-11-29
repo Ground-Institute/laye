@@ -1417,3 +1417,149 @@ async fn a_sender_without_a_name_is_shown_by_its_label_or_its_person() {
         waits.text
     );
 }
+
+/// 「[Fable 5.2] What etcd keeps at a key, or None when nothing is kept there.」
+async fn kept_at(etcd: &str, key: &str) -> Option<Vec<u8>> {
+    let to: SocketAddr = etcd.trim_start_matches("http://").parse().unwrap();
+    let asked = base64::engine::general_purpose::STANDARD.encode(key);
+    let answer = ask(
+        to,
+        "127.0.0.1",
+        "POST",
+        "/v3/kv/range",
+        "",
+        &json!({ "key": asked }).to_string(),
+    )
+    .await
+    .unwrap();
+    let value = answer.body["kvs"][0]["value"].as_str()?;
+    Some(
+        base64::engine::general_purpose::STANDARD
+            .decode(value)
+            .unwrap(),
+    )
+}
+
+/// 「[Fable 5.2] The id of the User a route reaches, as laye keeps it.」
+async fn user_reached_by(etcd: &str, route: &str) -> Option<String> {
+    kept_at(etcd, &format!("/routes/{route}"))
+        .await
+        .map(|id| String::from_utf8(id).unwrap())
+}
+
+/// 「[Fable 5.2] Everything under a prefix, taken out of etcd.」
+async fn forget(etcd: &str, prefix: &str) {
+    let to: SocketAddr = etcd.trim_start_matches("http://").parse().unwrap();
+    let mut end = prefix.as_bytes().to_vec();
+    *end.last_mut().unwrap() += 1;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let answer = ask(
+        to,
+        "127.0.0.1",
+        "POST",
+        "/v3/kv/deleterange",
+        "",
+        &json!({ "key": b64.encode(prefix), "range_end": b64.encode(end) }).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, 200, "{}", answer.text);
+}
+
+/// "laye owns identity, laye owns login, laye owns A2A"
+///
+/// 「[Fable 5.2] One human reached by two routes, a key and an account, is one User at laye:」
+/// 「[Fable 5.2] each route names the same User, and the User holds the key, the account with」
+/// 「[Fable 5.2] the binding that proved it, and the key each passkey derived on its device.」
+#[tokio::test(flavor = "multi_thread")]
+async fn two_routes_of_one_person_reach_one_user() {
+    let etcd = etcd("user").await;
+    let node = laye_me::fresh();
+    let by_key = laye_me::fresh();
+    let by_account = laye_me::fresh();
+    let account = "github:1";
+    let roots = vec![did(&by_key), account.to_string()];
+    let front = laye("user", &etcd.at, roots, vec![hex(&public(&node))]).await;
+
+    let first = Authenticator::new();
+    let made = enrol(front, AT_RP, &by_key, &[], &first).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let second = Authenticator::new();
+    let proof = binding(&node, &by_account, account);
+    let made = enrol(front, AT_RP, &by_account, &[proof], &second).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    assert_eq!(made.body["person"], account);
+
+    let id = user_reached_by(&etcd.at, &did(&by_key))
+        .await
+        .expect("the key reaches a User");
+    assert_eq!(
+        user_reached_by(&etcd.at, account).await.as_deref(),
+        Some(id.as_str()),
+        "the account reaches the User the key reaches"
+    );
+    // 「[Fable 5.2] The key a passkey derived on its device reaches the same User.」
+    for device in [&first, &second] {
+        assert_eq!(
+            user_reached_by(&etcd.at, &did(&device.owner))
+                .await
+                .as_deref(),
+            Some(id.as_str())
+        );
+    }
+
+    let user: serde_json::Value =
+        serde_json::from_slice(&kept_at(&etcd.at, &format!("/users/{id}")).await.unwrap()).unwrap();
+    assert_eq!(user["id"], id);
+    assert_eq!(
+        user["keys"],
+        json!([
+            { "did": did(&by_key), "origin": "BROWSER" },
+            { "did": did(&first.owner), "origin": "DEVICE" },
+            { "did": did(&second.owner), "origin": "DEVICE" },
+        ])
+    );
+    let accounts = user["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), 1, "{user}");
+    assert_eq!(accounts[0]["provider"], "github");
+    assert_eq!(accounts[0]["canonical_id"], account);
+    assert_eq!(accounts[0]["handle"], "onf");
+    assert_eq!(
+        accounts[0]["binding"]["signer_pubkey_hex"],
+        hex(&public(&node))
+    );
+}
+
+/// 「[Fable 5.2] A passkey made before laye kept Users gets its person a User the next time」
+/// 「[Fable 5.2] it signs in, and a sign-in after that writes nothing new.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_passkey_made_before_users_were_kept_gets_one_at_sign_in() {
+    let etcd = etcd("user-before").await;
+    let browser = laye_me::fresh();
+    let front = laye("user-before", &etcd.at, vec![did(&browser)], Vec::new()).await;
+    let mut passkey = Authenticator::new();
+    let made = enrol(front, AT_RP, &browser, &[], &passkey).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+
+    forget(&etcd.at, "/users/").await;
+    forget(&etcd.at, "/routes/").await;
+    assert_eq!(user_reached_by(&etcd.at, &did(&browser)).await, None);
+
+    let signed_in = sign_in(front, AT_RP, &mut passkey).await;
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text);
+    let id = user_reached_by(&etcd.at, &did(&browser))
+        .await
+        .expect("the sign-in gave the person a User");
+    let once = kept_at(&etcd.at, &format!("/users/{id}")).await.unwrap();
+
+    let again = sign_in(front, AT_RP, &mut passkey).await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(
+        user_reached_by(&etcd.at, &did(&browser)).await.as_deref(),
+        Some(id.as_str())
+    );
+    assert_eq!(
+        kept_at(&etcd.at, &format!("/users/{id}")).await.unwrap(),
+        once
+    );
+}

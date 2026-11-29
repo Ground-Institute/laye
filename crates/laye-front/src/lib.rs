@@ -28,6 +28,7 @@ mod mail;
 pub mod mycelia_door;
 pub mod names;
 pub mod passkeys;
+pub mod users;
 pub mod watched;
 pub mod wire;
 
@@ -566,19 +567,28 @@ async fn as_person(
             },
         },
         "/laye/passkey/enrol/finish" if post => {
-            keys.enrol_finish(body, &inner.did, &inner.key, now()).await
+            let (answer, kept) = keys.enrol_finish(body, &inner.did, &inner.key, now()).await;
+            if let Some(kept) = &kept {
+                user_kept(inner, keys, kept).await;
+            }
+            answer
         }
         "/laye/passkey/signin/begin" if post => keys.sign_in_begin(body, now()).await,
         "/laye/passkey/signin/finish" if post => {
             let laye = laye_of(inner);
-            keys.sign_in_finish(
-                body,
-                |kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()),
-                &inner.did,
-                &inner.key,
-                now(),
-            )
-            .await
+            let (answer, kept) = keys
+                .sign_in_finish(
+                    body,
+                    |kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()),
+                    &inner.did,
+                    &inner.key,
+                    now(),
+                )
+                .await;
+            if let Some(kept) = &kept {
+                user_kept(inner, keys, kept).await;
+            }
+            answer
         }
         "/laye/device" if post => {
             let asked = issuer::form(&String::from_utf8_lossy(body));
@@ -1529,6 +1539,29 @@ fn code(status: u16) -> StatusCode {
 
 /// The device flow, at the etcd passkeys are kept in; the person says yes at
 /// laye's page on the first origin its passkeys answer at.
+// "laye owns identity, laye owns login, laye owns A2A"
+//
+/// 「[Fable 5.2] The User a passkey's person is, kept: the route that admitted them and the」
+/// 「[Fable 5.2] key each device derived are written onto the one User they reach. A root is」
+/// 「[Fable 5.2] the human every root identity reaches. Nothing asks a User yet, so one that」
+/// 「[Fable 5.2] was not kept is said here and the sign-in stands, as it stood before.」
+async fn user_kept(inner: &Inner, keys: &passkeys::Passkeys, kept: &passkeys::Passkey) {
+    let same_as: &[String] = if kept.level == issuer::ROOT {
+        &inner.config.root_identities
+    } else {
+        &[]
+    };
+    let proven = users::Proven {
+        route: &kept.person,
+        binding: kept.binding.as_ref(),
+        devices: &kept.owners,
+        same_as,
+    };
+    if let Err(why) = users::joined(&keys.etcd, &inner.did, &proven, now()).await {
+        eprintln!("laye-front: no User was kept for {}: {why}", kept.person);
+    }
+}
+
 fn devices_of<'a>(inner: &'a Inner, keys: &'a passkeys::Passkeys) -> devices::Devices<'a> {
     devices::Devices {
         etcd: &keys.etcd,

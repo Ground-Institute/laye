@@ -410,15 +410,27 @@ impl Passkeys {
     }
 
     /// The passkey made, checked, and kept in etcd for the person the
-    /// ceremony began for. Answered with their session.
-    pub async fn enrol_finish(&self, body: &[u8], laye: &str, key: &Keypair, now: u64) -> Answer {
+    /// 「[Fable 5.2] ceremony began for. Answered with their session, and the passkey as」
+    /// 「[Fable 5.2] kept.」
+    pub async fn enrol_finish(
+        &self,
+        body: &[u8],
+        laye: &str,
+        key: &Keypair,
+        now: u64,
+    ) -> (Answer, Option<Passkey>) {
         let body: serde_json::Value = match serde_json::from_slice(body) {
             Ok(b) => b,
-            Err(e) => return refused(400, format!("the response does not read: {e}")),
+            Err(e) => {
+                return (
+                    refused(400, format!("the response does not read: {e}")),
+                    None,
+                );
+            }
         };
         match self.made(&body, laye, now).await {
-            Ok(kept) => session_for(&kept, laye, key, now, "enrolled"),
-            Err((status, why)) => refused(status, why),
+            Ok(kept) => (session_for(&kept, laye, key, now, "enrolled"), Some(kept)),
+            Err((status, why)) => (refused(status, why), None),
         }
     }
 
@@ -573,7 +585,8 @@ impl Passkeys {
     }
 
     /// The passkey answered, checked against what etcd keeps of it, and what
-    /// admitted its person asked again. Answered with their session.
+    /// 「[Fable 5.2] admitted its person asked again. Answered with their session, and the」
+    /// 「[Fable 5.2] passkey as kept.」
     pub async fn sign_in_finish(
         &self,
         body: &[u8],
@@ -581,14 +594,19 @@ impl Passkeys {
         laye: &str,
         key: &Keypair,
         now: u64,
-    ) -> Answer {
+    ) -> (Answer, Option<Passkey>) {
         let body: serde_json::Value = match serde_json::from_slice(body) {
             Ok(b) => b,
-            Err(e) => return refused(400, format!("the response does not read: {e}")),
+            Err(e) => {
+                return (
+                    refused(400, format!("the response does not read: {e}")),
+                    None,
+                );
+            }
         };
         match self.answered(&body, still, now).await {
-            Ok(kept) => session_for(&kept, laye, key, now, "asserted"),
-            Err((status, why)) => refused(status, why),
+            Ok(kept) => (session_for(&kept, laye, key, now, "asserted"), Some(kept)),
+            Err((status, why)) => (refused(status, why), None),
         }
     }
 
