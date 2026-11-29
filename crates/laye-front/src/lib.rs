@@ -540,14 +540,49 @@ async fn as_person(
         "/laye/passkey/me" if get => match session_asking(inner, parts) {
             Ok((person, level, until)) => {
                 let shown = shown_for(inner, keys, &person).await;
-                let user = user_of(&keys.etcd, &person).await;
+                let (user, goes_by) = user_and_name_of(&keys.etcd, &person).await;
                 passkeys::Answer {
                     status: 200,
                     body: serde_json::json!({
-                        "person": person, "user": user, "level": level, "until": until,
+                        "person": person, "user": user, "goes_by": goes_by,
+                        "level": level, "until": until,
                         "name": shown.name, "picture": shown.picture, "account": shown.account,
                     }),
                     session: None,
+                }
+            }
+            Err(why) => passkeys::Answer {
+                status: 401,
+                body: serde_json::json!({ "error": why }),
+                session: None,
+            },
+        },
+        // "it means  person would have to be unique in laye as well"
+        // 「[Fable 5.2] The person signed in says the name they go by at laye, once.」
+        "/laye/passkey/name" if post => match session_asking(inner, parts) {
+            Ok((person, _, _)) => {
+                #[derive(serde::Deserialize)]
+                struct Said {
+                    name: String,
+                }
+                match serde_json::from_slice::<Said>(body) {
+                    Ok(said) => match users::named(&keys.etcd, &person, &said.name).await {
+                        Ok(user) => passkeys::Answer {
+                            status: 200,
+                            body: serde_json::json!({ "user": user.id, "goes_by": user.name }),
+                            session: None,
+                        },
+                        Err((status, why)) => passkeys::Answer {
+                            status,
+                            body: serde_json::json!({ "error": why }),
+                            session: None,
+                        },
+                    },
+                    Err(e) => passkeys::Answer {
+                        status: 400,
+                        body: serde_json::json!({ "error": format!("a name is said as {{\"name\"}}: {e}") }),
+                        session: None,
+                    },
                 }
             }
             Err(why) => passkeys::Answer {
@@ -1611,6 +1646,20 @@ async fn with_user(etcd: &etcd::Etcd, (status, kind, text): issuer::Said) -> iss
         return (status, kind, said.to_string());
     }
     (status, kind, text)
+}
+
+/// 「[Fable 5.2] The id of the User a person is and the name they go by at laye, which is」
+/// 「[Fable 5.2] empty until they said one. None where laye keeps no User for them, or could」
+/// 「[Fable 5.2] not read one, which is said here.」
+async fn user_and_name_of(etcd: &etcd::Etcd, person: &str) -> (Option<String>, String) {
+    match users::reached(etcd, person).await {
+        Ok(Some(user)) => (Some(user.id), user.name),
+        Ok(None) => (None, String::new()),
+        Err(why) => {
+            eprintln!("laye-front: no User was read for {person}: {why}");
+            (None, String::new())
+        }
+    }
 }
 
 /// 「[Fable 5.2] The id of the User a person is, as their route names it: none where laye」

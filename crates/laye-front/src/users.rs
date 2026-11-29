@@ -31,8 +31,15 @@ pub const ROUTES: &str = "/routes/";
 pub const BROWSER: &str = "BROWSER";
 pub const DEVICE: &str = "DEVICE";
 
+/// 「[Fable 5.2] The id of the User that goes by a name, by its letters in lower case:」
+/// 「[Fable 5.2] `/users/named/<name>`. A name is one User's, in any case of its letters.」
+pub const NAMED: &str = "/users/named/";
+
 /// 「[Fable 5.2] How often a User is written again when another laye wrote between.」
 const TRIES: usize = 5;
+
+/// 「[Fable 5.2] How long a User's name may be, as a session's may (names::MAX_NAME).」
+const MAX_NAME: usize = 64;
 
 /// 「[Fable 5.2] One did:key a User holds. None of them is the User.」
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -168,6 +175,103 @@ pub async fn reached(etcd: &Etcd, route: &str) -> Result<Option<User>, String> {
     }
 }
 
+/// 「[Fable 5.2] Why this is no name a User goes by; None when it is one. A name is what a」
+/// 「[Fable 5.2] pbt names a person by, `person sbvh`: letters and digits, with a dash, a dot」
+/// 「[Fable 5.2] or an underscore between them, and no more than 64 of them.」
+pub fn no_name(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("a name is at least one letter".into());
+    }
+    if name.len() > MAX_NAME {
+        return Some(format!("the name is longer than {MAX_NAME} characters"));
+    }
+    let inner = |c: char| c == '-' || c == '.' || c == '_';
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || inner(c)) {
+        return Some(
+            "a name is letters and digits, with a dash, a dot or an underscore between them".into(),
+        );
+    }
+    let ends = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    if !ends(name.chars().next()) || !ends(name.chars().last()) {
+        return Some("a name begins and ends with a letter or a digit".into());
+    }
+    None
+}
+
+/// 「[Fable 5.2] What laye answers a name with: a status and why.」
+pub type Refused = (u16, String);
+
+// "it means  person would have to be unique in laye as well"
+//
+/// 「[Fable 5.2] The person a route reaches says the name they go by. It is said once: the」
+/// 「[Fable 5.2] same name again is a yes, another is refused. A name another User goes by,」
+/// 「[Fable 5.2] in any case of its letters, is refused. Who says it is whoever signed in」
+/// 「[Fable 5.2] with their passkey, so nobody names another.」
+pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused> {
+    let name = name.trim();
+    if let Some(why) = no_name(name) {
+        return Err((400, why));
+    }
+    let unavailable = |why: String| (503, why);
+    for _ in 0..TRIES {
+        let Some((id, _)) = id_at(etcd, route).await.map_err(unavailable)? else {
+            return Err((
+                404,
+                "laye keeps no User for you yet: sign in with your passkey once, and say it then"
+                    .into(),
+            ));
+        };
+        let at = format!("{USERS}{id}");
+        let Some(kv) = etcd.get(&at).await.map_err(unavailable)? else {
+            return Err((
+                500,
+                format!("{ROUTES}{route} names {id}, and no User is kept at {at}"),
+            ));
+        };
+        let mut user: User = serde_json::from_slice(&kv.value)
+            .map_err(|e| (500, format!("the User kept at {at} does not read: {e}")))?;
+        if user.name == name {
+            return Ok(user);
+        }
+        if !user.name.is_empty() {
+            return Err((
+                409,
+                format!("you go by {} at laye, and a name is said once", user.name),
+            ));
+        }
+        let taken = format!("{NAMED}{}", name.to_ascii_lowercase());
+        let holder = etcd.get(&taken).await.map_err(unavailable)?;
+        if let Some(held) = &holder
+            && held.value != user.id.as_bytes()
+        {
+            return Err((409, format!("{name} is taken: another person goes by it")));
+        }
+        user.name = name.to_string();
+        let record = serde_json::to_vec(&user).map_err(|e| (500, e.to_string()))?;
+        let guards = [
+            (at.as_str(), kv.mod_revision),
+            (
+                taken.as_str(),
+                holder.as_ref().map_or(0, |held| held.mod_revision),
+            ),
+        ];
+        let ops = vec![
+            Op::Put(at.clone(), record),
+            Op::Put(taken.clone(), user.id.clone().into_bytes()),
+        ];
+        if etcd.txn(&guards, ops).await.map_err(unavailable)? {
+            return Ok(user);
+        }
+        // Another laye wrote between the reading and the writing.
+    }
+    Err((
+        503,
+        format!(
+            "{name} was asked for by others as often as this asked, {TRIES} times; say it again"
+        ),
+    ))
+}
+
 fn fresh_id() -> String {
     (0..16)
         .map(|_| format!("{:02x}", rand::random::<u8>()))
@@ -277,7 +381,27 @@ pub async fn joined(
 
 #[cfg(test)]
 mod tests {
-    use super::{BROWSER, DEVICE, Key, User};
+    use super::{BROWSER, DEVICE, Key, User, no_name};
+
+    #[test]
+    fn a_name_is_what_a_pbt_names_a_person_by() {
+        for name in ["sbvh", "SBVH", "tim", "tim-de-facile", "a.b_c", "t1m", "x"] {
+            assert_eq!(no_name(name), None, "{name}");
+        }
+        let long = "a".repeat(65);
+        for name in [
+            "",
+            "tim de facile",
+            "-tim",
+            "tim-",
+            "tim/x",
+            "tim\nx",
+            "t\u{e9}",
+            long.as_str(),
+        ] {
+            assert!(no_name(name).is_some(), "{name:?} is a name");
+        }
+    }
 
     fn nobody() -> User {
         User {
