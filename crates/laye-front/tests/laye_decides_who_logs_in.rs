@@ -11,6 +11,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use laye_front::door::{Login, admitted_as};
+use laye_front::roots::Roots;
 use laye_me::{BindingClaim, SignedBinding};
 
 const CHALLENGE: &str = "a-challenge-the-node-issued";
@@ -54,7 +55,11 @@ fn binding(signer: &laye_me::Keypair, about: &laye_me::Keypair, account: &str) -
 #[test]
 fn a_root_key_logs_in_as_itself() {
     let root = laye_me::fresh();
-    let got = admitted_as(&login(&root, Vec::new()), &[did(&root)], &[]);
+    let got = admitted_as(
+        &login(&root, Vec::new()),
+        &Roots::listed(vec![did(&root)]),
+        &[],
+    );
     assert_eq!(got, Ok(did(&root)));
 }
 
@@ -65,7 +70,7 @@ fn a_root_account_logs_in_through_a_binding_a_trusted_signer_made() {
     let presented = login(&device, vec![binding(&signer, &device, "github:1739143")]);
     let got = admitted_as(
         &presented,
-        &["github:1739143".into()],
+        &Roots::listed(vec!["github:1739143".into()]),
         &[hex(&public(&signer))],
     );
     assert_eq!(got, Ok("github:1739143".to_string()));
@@ -75,7 +80,14 @@ fn a_root_account_logs_in_through_a_binding_a_trusted_signer_made() {
 fn nobody_else_logs_in() {
     let stranger = laye_me::fresh();
     let root = laye_me::fresh();
-    assert!(admitted_as(&login(&stranger, Vec::new()), &[did(&root)], &[]).is_err());
+    assert!(
+        admitted_as(
+            &login(&stranger, Vec::new()),
+            &Roots::listed(vec![did(&root)]),
+            &[]
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -86,7 +98,14 @@ fn a_binding_by_a_signer_laye_does_not_trust_admits_nobody() {
         &device,
         vec![binding(&untrusted, &device, "github:1739143")],
     );
-    assert!(admitted_as(&presented, &["github:1739143".into()], &[]).is_err());
+    assert!(
+        admitted_as(
+            &presented,
+            &Roots::listed(vec!["github:1739143".into()]),
+            &[]
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -98,7 +117,7 @@ fn a_binding_about_another_key_admits_nobody() {
     assert!(
         admitted_as(
             &presented,
-            &["github:1739143".into()],
+            &Roots::listed(vec!["github:1739143".into()]),
             &[hex(&public(&signer))]
         )
         .is_err()
@@ -110,5 +129,5 @@ fn a_signature_over_another_challenge_admits_nobody() {
     let root = laye_me::fresh();
     let mut presented = login(&root, Vec::new());
     presented.challenge = "another-challenge".into();
-    assert!(admitted_as(&presented, &[did(&root)], &[]).is_err());
+    assert!(admitted_as(&presented, &Roots::listed(vec![did(&root)]), &[]).is_err());
 }

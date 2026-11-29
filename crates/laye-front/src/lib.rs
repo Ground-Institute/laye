@@ -28,6 +28,7 @@ mod mail;
 pub mod mycelia_door;
 pub mod names;
 pub mod passkeys;
+pub mod roots;
 pub mod users;
 pub mod watched;
 pub mod wire;
@@ -192,6 +193,8 @@ struct Held {
 
 struct Inner {
     config: Config,
+    /// 「[Fable 5.2] Who is root at this laye (roots.rs): asked here, and nowhere of the settings.」
+    roots: roots::Roots,
     key: Keypair,
     did: String,
     client: Client<HttpConnector, Full<Bytes>>,
@@ -265,6 +268,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         None => None,
     };
     let inner = Arc::new(Inner {
+        roots: roots::Roots::listed(config.root_identities.clone()),
         apns,
         passkeys,
         web,
@@ -318,7 +322,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     // "laye should get it's own island as well"
                     if ticks.is_multiple_of(15) && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns) {
                         let held = collected::Collections { etcd: &keys.etcd, laye: &inner.did };
-                        let (failed, done) = island::show(&held, apns, &inner.config.root_identities, now()).await;
+                        let (failed, done) = island::show(&held, apns, inner.roots.all(), now()).await;
                         for why in failed {
                             eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
                         }
@@ -354,7 +358,7 @@ fn laye_of(inner: &Inner) -> issuer::Laye<'_> {
         issuer: &inner.config.issuer,
         did: &inner.did,
         nodes: &inner.config.nodes,
-        roots: &inner.config.root_identities,
+        roots: &inner.roots,
         signers: &inner.config.binding_signers,
         issued: &inner.issued,
         invitations: &inner.invitations,
@@ -1553,7 +1557,7 @@ async fn user_kept(
     kept: &passkeys::Passkey,
 ) -> Option<String> {
     let same_as: &[String] = if kept.level == issuer::ROOT {
-        &inner.config.root_identities
+        inner.roots.all()
     } else {
         &[]
     };
