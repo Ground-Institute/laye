@@ -193,7 +193,7 @@ async fn laye_for(
     laye_as(name, etcd, roots, signers, nodes, None).await
 }
 
-/// A laye ground says is administered by `administrator`, when it names one.
+/// 「[Fable 5.2] A laye ground says is administered by `administrator`, when it names one.」
 async fn laye_as(
     name: &str,
     etcd: &str,
@@ -1823,7 +1823,7 @@ async fn a_name_another_goes_by_is_refused() {
         .cookie
         .expect("a session cookie");
 
-    // Another User goes by it already.
+    // 「[Fable 5.2] Another User goes by it already.」
     let to: SocketAddr = etcd.at.trim_start_matches("http://").parse().unwrap();
     let b64 = base64::engine::general_purpose::STANDARD;
     let put = ask(
@@ -1881,7 +1881,7 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
         .cookie
         .expect("a session cookie");
 
-    // Before the name is said, no User goes by it: the list and the User differ.
+    // 「[Fable 5.2] Before the name is said, no User goes by it: the list and the User differ.」
     let before = ask(
         listing,
         host(AT_RP),
@@ -1913,8 +1913,8 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
     .unwrap();
     assert_eq!(said.status, 200, "{}", said.text);
 
-    // Said: every listed route is the named User's, the account they never signed in by
-    // among them, and the device key is the User's alone.
+    // 「[Fable 5.2] Said: every listed route is the named User's, the account they never signed in by」
+    // 「[Fable 5.2] among them, and the device key is the User's alone.」
     let after = ask(
         listing,
         host(AT_RP),
@@ -1933,7 +1933,7 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
         after.text
     );
 
-    // A laye on the same etcd that lists no root goes by the User.
+    // 「[Fable 5.2] A laye on the same etcd that lists no root goes by the User.」
     let by_user = laye_as(
         "root-user-by-user",
         &etcd.at,
@@ -1971,7 +1971,7 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
         "the listed account reaches the User the key reaches"
     );
 
-    // The pbt names somebody laye keeps no User for: nobody is root there.
+    // 「[Fable 5.2] The pbt names somebody laye keeps no User for: nobody is root there.」
     let another = laye_as(
         "root-user-another",
         &etcd.at,
@@ -1989,7 +1989,7 @@ async fn a_laye_that_lists_no_root_goes_by_the_user_ground_names() {
         refused.text
     );
 
-    // And naming them again, they are root again, by the passkey they hold.
+    // 「[Fable 5.2] And naming them again, they are root again, by the passkey they hold.」
     let again = sign_in(by_user, AT_RP, &mut passkey).await;
     assert_eq!(again.status, 200, "{}", again.text);
     assert_eq!(again.body["level"], "ROOT");
