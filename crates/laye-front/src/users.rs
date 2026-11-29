@@ -272,6 +272,101 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
     ))
 }
 
+// "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+//
+/// 「[Fable 5.2] Every route of the User that goes by a name, exactly as it is written: the」
+/// 「[Fable 5.2] keys they hold and their accounts. Empty when no User goes by it, which is a」
+/// 「[Fable 5.2] pbt naming a person laye keeps no User for.」
+pub async fn routes_of(etcd: &Etcd, name: &str) -> Result<Vec<String>, String> {
+    let at = format!("{NAMED}{}", name.to_ascii_lowercase());
+    let Some(named) = etcd.get(&at).await? else {
+        return Ok(Vec::new());
+    };
+    let id = String::from_utf8(named.value)
+        .map_err(|e| format!("what is kept at {at} is no id: {e}"))?;
+    let kept_at = format!("{USERS}{id}");
+    let Some(kv) = etcd.get(&kept_at).await? else {
+        return Err(format!("{at} names {id}, and no User is kept at {kept_at}"));
+    };
+    let user: User = serde_json::from_slice(&kv.value)
+        .map_err(|e| format!("the User kept at {kept_at} does not read: {e}"))?;
+    if user.name != name {
+        return Ok(Vec::new());
+    }
+    Ok(user
+        .keys
+        .iter()
+        .map(|k| k.did.clone())
+        .chain(user.accounts.iter().map(|a| a.canonical_id.clone()))
+        .collect())
+}
+
+// "and in the future, when you try to login with a root_identity atproto, you get access to the user it belongs to, root in our case"
+//
+/// 「[Fable 5.2] Every route a laye's settings list as root is written onto the User that」
+/// 「[Fable 5.2] goes by the name ground says administers it. There is one ROOT User, and」
+/// 「[Fable 5.2] listing several routes is how that one is reached from more than one place」
+/// 「[Fable 5.2] (QNTX ADR-030): so a route the list names is that User's, whether or not they」
+/// 「[Fable 5.2] ever signed in by it. Without this, a laye that stops listing roots would」
+/// 「[Fable 5.2] drop each way in its person had not used yet. A listed route that reaches」
+/// 「[Fable 5.2] another User is said and left. Nothing is written while no User goes by the name.」
+pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(), String> {
+    for _ in 0..TRIES {
+        let named_at = format!("{NAMED}{}", name.to_ascii_lowercase());
+        let Some(named) = etcd.get(&named_at).await? else {
+            return Ok(());
+        };
+        let id = String::from_utf8(named.value)
+            .map_err(|e| format!("what is kept at {named_at} is no id: {e}"))?;
+        let at = format!("{USERS}{id}");
+        let Some(kv) = etcd.get(&at).await? else {
+            return Err(format!(
+                "{named_at} names {id}, and no User is kept at {at}"
+            ));
+        };
+        let mut user: User = serde_json::from_slice(&kv.value)
+            .map_err(|e| format!("the User kept at {at} does not read: {e}"))?;
+        if user.name != name {
+            return Ok(());
+        }
+        let mut guards: Vec<(String, i64)> = vec![(at.clone(), kv.mod_revision)];
+        let mut ops = Vec::new();
+        let mut another: Option<String> = None;
+        for route in listed {
+            match id_at(etcd, route).await? {
+                Some((theirs, _)) if theirs == user.id => {}
+                Some((theirs, _)) => {
+                    another = Some(format!(
+                        "{route} is listed as a root and reaches the User {theirs}, not {name}'s"
+                    ));
+                    continue;
+                }
+                None => {
+                    guards.push((format!("{ROUTES}{route}"), 0));
+                    ops.push(Op::Put(
+                        format!("{ROUTES}{route}"),
+                        user.id.clone().into_bytes(),
+                    ));
+                }
+            }
+            user.hold(route, BROWSER, None);
+        }
+        if ops.is_empty() {
+            return another.map_or(Ok(()), Err);
+        }
+        let record = serde_json::to_vec(&user).map_err(|e| e.to_string())?;
+        ops.push(Op::Put(at, record));
+        let held: Vec<(&str, i64)> = guards.iter().map(|(k, r)| (k.as_str(), *r)).collect();
+        if etcd.txn(&held, ops).await? {
+            return another.map_or(Ok(()), Err);
+        }
+        // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
+    }
+    Err(format!(
+        "the User {name} is kept changing under laye as often as the listed routes were written, {TRIES} times"
+    ))
+}
+
 fn fresh_id() -> String {
     (0..16)
         .map(|_| format!("{:02x}", rand::random::<u8>()))
