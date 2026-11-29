@@ -263,11 +263,11 @@ pub fn stamp(at: u64) -> String {
         .unwrap_or_default()
 }
 
-/// The person's zone, from laye's settings (`night_zone`): their night is
-/// theirs. Without one, nothing wakes later for the night.
+/// 「[Opus 5.5] The person's zone, from laye's settings (`night_zone`): their night is」
+/// 「[Opus 5.5] theirs. Without one, nothing wakes later for the night.」
 static NIGHT: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
 
-/// Holds the person's zone, once, as laye starts. False when one is held already.
+/// 「[Opus 5.5] Holds the person's zone, once, as laye starts. False when one is held already.」
 pub fn keep_night(zone: chrono_tz::Tz) -> bool {
     NIGHT.set(zone).is_ok()
 }
@@ -275,8 +275,8 @@ pub fn keep_night(zone: chrono_tz::Tz) -> bool {
 /// "you could say like, timer still goes until like 00:00"
 /// "otherwise we roll over onto 08:00"
 ///
-/// When something due at `due` wakes for a person in `zone`: as it is until
-/// midnight, and at their 08:00 when it falls between 00:00 and 08:00.
+/// 「[Opus 5.5] When something due at `due` wakes for a person in `zone`: as it is until」
+/// 「[Opus 5.5] midnight, and at their 08:00 when it falls between 00:00 and 08:00.」
 pub fn wakes_at(due: u64, zone: chrono_tz::Tz) -> u64 {
     use chrono::{TimeZone, Timelike};
     let Some(utc) = i64::try_from(due)
@@ -342,7 +342,7 @@ impl Collected {
         self.due_in(NIGHT.get().copied())
     }
 
-    /// The same, for the person's zone, when laye holds one.
+    /// 「[Opus 5.5] The same, for the person's zone, when laye holds one.」
     fn due_in(&self, night: Option<chrono_tz::Tz>) -> u64 {
         // What wakes nobody makes nothing due.
         let Some(first) = self.waiting.iter().find(|s| !s.quiet) else {
@@ -353,8 +353,8 @@ impl Collected {
         if delivered > 0 {
             due = due.max(delivered + WAIT);
         }
-        // A wake in the person's night rolls over to their morning; a time the
-        // person held it to is theirs, and is not moved.
+        // 「[Opus 5.5] A wake in the person's night rolls over to their morning; a time the」
+        // 「[Opus 5.5] person held it to is theirs, and is not moved.」
         if let Some(zone) = night {
             due = wakes_at(due, zone);
         }
@@ -1171,8 +1171,8 @@ mod asks {
         assert_eq!(wakes_at(at(ams, 2026, 11, 29, 7, 59), ams), eight);
     }
 
-    // Something said at 20:53 waits six hours: 02:53, in the night, so 08:00.
-    // A time the person held it to is theirs, and stays.
+    // 「[Opus 5.5] Something said at 20:53 waits six hours: 02:53, in the night, so 08:00.」
+    // 「[Opus 5.5] A time the person held it to is theirs, and stays.」
     #[test]
     fn what_is_collected_in_the_evening_wakes_in_the_morning() {
         let ams = chrono_tz::Europe::Amsterdam;
