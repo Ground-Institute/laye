@@ -262,7 +262,7 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
         if etcd.txn(&guards, ops).await.map_err(unavailable)? {
             return Ok(user);
         }
-        // Another laye wrote between the reading and the writing.
+        // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
     }
     Err((
         503,
@@ -360,7 +360,7 @@ pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(
         if etcd.txn(&held, ops).await? {
             return another.map_or(Ok(()), Err);
         }
-        // Another laye wrote between the reading and the writing.
+        // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
     }
     Err(format!(
         "the User {name} is kept changing under laye as often as the listed routes were written, {TRIES} times"
