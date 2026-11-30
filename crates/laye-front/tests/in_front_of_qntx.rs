@@ -338,8 +338,8 @@ async fn qntx_can_go_down_while_laye_is_still_there() {
     .await;
 }
 
-/// A QNTX that takes the connection and never answers: as k's was from q,
-/// 2026-11-30, while k's tunnel was down.
+/// 「[Opus 5.5] A QNTX that takes the connection and never answers: as k's was from q,」
+/// 「[Opus 5.5] 2026-11-30, while k's tunnel was down.」
 async fn silent_qntx_at(addr: SocketAddr) -> tokio::task::JoinHandle<()> {
     let listener = TcpListener::bind(addr).await.unwrap();
     tokio::spawn(async move {
@@ -362,7 +362,7 @@ async fn laye_answers_while_what_it_hands_over_is_never_answered() {
     let held = held_at("silent");
     let laye_key = laye_me::fresh();
 
-    // Said while QNTX is down, so laye keeps it to hand over.
+    // 「[Opus 5.5] Said while QNTX is down, so laye keeps it to hand over.」
     let (front, run) = laye_front::start(config(qntx, held.clone()), laye_key.clone())
         .await
         .unwrap();
@@ -375,7 +375,7 @@ async fn laye_answers_while_what_it_hands_over_is_never_answered() {
     assert_eq!(status, 200, "{body}");
     run.abort();
 
-    // QNTX takes connections and answers nothing; laye starts and hands over.
+    // 「[Opus 5.5] QNTX takes connections and answers nothing; laye starts and hands over.」
     let _qntx = silent_qntx_at(qntx).await;
     let (front, _run) = laye_front::start(config(qntx, held.clone()), laye_key)
         .await
