@@ -70,7 +70,7 @@ saying a named Agent of Bob (Robert)
 is allowed to speak 
 to a named Agent of Alice (Allister) 
 and how much
-and under what authorization (does it require another finger press or not, do you want it to be managed by QNTX collected send's)
+and under what authorization (does it require another finger press or not, do you want it to be managed by laye collected sends or some)
 ##### P2P2A2A_Q_023
 The intended act of speaking happening and the release of the word being controlled by a human who's agent would be impacted (inbound).
 ##### P2P2A2A_Q_025
