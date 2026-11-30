@@ -65,7 +65,9 @@ or simply reading the transcripts
 ##### P2P2A2A_Q_021
 Stories 3,4,5, but for Bob looking into Allister
 ##### P2P2A2A_Q_022
-the story of Alice saying a named Agent of Bob (Robert) is allowed to speak to a named Agent of Alice (Allister) and how much. and under what kind of authorization (does it require another finger press or not, do you want it to be managed by QNTX collected send's)
+the story of Alice 
+saying a named Agent of Bob (Robert) is allowed to speak to a named Agent of Alice (Allister) and how much. 
+Under what kind of authorization (does it require another finger press or not, do you want it to be managed by QNTX collected send's)
 ##### P2P2A2A_Q_023
 The intended act of speaking happening and the release of the word being controlled by a human who's agent would be impacted (inbound).
 ##### P2P2A2A_Q_025
