@@ -15,9 +15,10 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
-// What is said, whose key speaks for whom, and the signature a request carries:
-// laye-said's, kept in etcd here and in C's Durable Object there.
-pub use laye_said::{collected, devices, jwt, wire};
+// What is said, whose key speaks for whom, who holds which name, and the
+// signature a request carries: laye-said's, kept in etcd here and in C's
+// Durable Object there.
+pub use laye_said::{collected, devices, jwt, names, wire};
 mod connectors;
 pub mod door;
 pub mod etcd;
@@ -26,7 +27,6 @@ pub mod island;
 mod issuer;
 mod mail;
 pub mod mycelia_door;
-pub mod names;
 pub mod passkeys;
 pub mod roots;
 pub mod users;
@@ -204,7 +204,7 @@ struct Inner {
     held: Mutex<Vec<Held>>,
     issued: issuer::Issued,
     invitations: invitations::Invitations,
-    names: Option<names::Names>,
+    names: Option<names::Names<etcd::Etcd>>,
     passkeys: Option<passkeys::Passkeys>,
     web: Option<PathBuf>,
     /// Journeys home from mycelia's door, and the sessions held for it.
@@ -235,7 +235,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         Client::builder(TokioExecutor::new()).build_http();
     let names = match config.names.as_ref() {
         Some(at) => Some(names::Names {
-            etcd: at.etcd(client.clone())?,
+            kept: at.etcd(client.clone())?,
             admitters: at.admitters.clone(),
         }),
         None => None,
@@ -2315,7 +2315,7 @@ const NAME_PATH: &str = "/i/name";
 /// gave is then handed to QNTX as every kept request is, so QNTX knows it too.
 async fn at_names(
     inner: &Inner,
-    names: &names::Names,
+    names: &names::Names<etcd::Etcd>,
     parts: &hyper::http::request::Parts,
     body: Bytes,
 ) -> Response<Body> {
