@@ -236,7 +236,7 @@ pub struct Tasked {
 }
 
 impl Tasked {
-    /// The Task, in A2A 1.0's ProtoJSON, as laye answers with it.
+    /// 「[Opus 5.5] The Task, in A2A 1.0's ProtoJSON, as laye answers with it.」
     pub fn a2a(&self) -> Value {
         json!({
             "id": self.id,
