@@ -2404,7 +2404,7 @@ async fn named(etcd: &etcd::Etcd, name: &str) -> Result<Option<(String, String)>
     }))
 }
 
-/// A Task laye answers with, in A2A 1.0's ProtoJSON: laye-said's, as C answers too.
+/// 「[Opus 5.5] A Task laye answers with, in A2A 1.0's ProtoJSON: laye-said's, as C answers too.」
 fn task_json(t: &collected::Tasked) -> serde_json::Value {
     t.a2a()
 }
