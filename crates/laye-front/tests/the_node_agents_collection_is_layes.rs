@@ -195,7 +195,7 @@ async fn what_is_released_for_the_nodes_agent_is_news_laye_hands_back() {
     let etcd = etcd("node-agent").await;
     let kv = store(&etcd.at);
     let held = Collections {
-        etcd: &kv,
+        kept: &kv,
         laye: LAYE,
     };
     let whose = Whose {
@@ -255,7 +255,7 @@ async fn what_wakes_nobody_is_never_due_by_itself() {
     let etcd = etcd("quiet").await;
     let kv = store(&etcd.at);
     let held = Collections {
-        etcd: &kv,
+        kept: &kv,
         laye: LAYE,
     };
     let quiet = Whose {
@@ -304,7 +304,7 @@ const ALDER: &str = "did:key:z6MkAlder";
 const BIRCH: &str = "did:key:z6MkBirch";
 const T0: u64 = 1_795_000_000;
 
-async fn says(held: &Collections<'_>, from_did: &str, from: &str, says: &str, at: u64) {
+async fn says(held: &Collections<'_, Store>, from_did: &str, from: &str, says: &str, at: u64) {
     held.collect(
         KEEPER,
         "Keeper",
@@ -323,7 +323,7 @@ async fn says(held: &Collections<'_>, from_did: &str, from: &str, says: &str, at
     .unwrap();
 }
 
-async fn for_keeper(held: &Collections<'_>) -> Vec<laye_front::collected::Collected> {
+async fn for_keeper(held: &Collections<'_, Store>) -> Vec<laye_front::collected::Collected> {
     let mut all: Vec<_> = held
         .all()
         .await
@@ -340,7 +340,7 @@ async fn what_two_agents_say_to_one_are_two_collections_each_with_its_own_time()
     let etcd = etcd("its-own").await;
     let kv = store(&etcd.at);
     let held = Collections {
-        etcd: &kv,
+        kept: &kv,
         laye: LAYE,
     };
     says(&held, ALDER, "Alder", "the tide is in", T0).await;
@@ -389,7 +389,7 @@ async fn an_act_that_names_only_the_agent_is_on_each_collection_it_is_of() {
     let etcd = etcd("only-the-agent").await;
     let kv = store(&etcd.at);
     let held = Collections {
-        etcd: &kv,
+        kept: &kv,
         laye: LAYE,
     };
     says(&held, ALDER, "Alder", "the tide is in", T0).await;
@@ -438,7 +438,7 @@ async fn what_was_kept_as_one_is_taken_apart_and_nothing_that_waited_is_lost() {
     let etcd = etcd("taken-apart").await;
     let kv = store(&etcd.at);
     let held = Collections {
-        etcd: &kv,
+        kept: &kv,
         laye: LAYE,
     };
     // As laye kept it before a collection was its own: one record for the
@@ -495,7 +495,7 @@ async fn what_is_due_goes_by_itself_and_the_rest_waits_the_wait_after_it() {
     let etcd = etcd("due-by-itself").await;
     let kv = store(&etcd.at);
     let held = Collections {
-        etcd: &kv,
+        kept: &kv,
         laye: LAYE,
     };
     says(&held, ALDER, "Alder", "early", T0).await;

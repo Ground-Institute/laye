@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::devices;
-use crate::etcd::{Etcd, Op};
+use crate::{Op, Store};
 use sacred_error::Error;
 
 /// Where what waits for each agent is kept: `/collected/<laye DID>/<agent DID>`.
@@ -34,6 +34,8 @@ pub const COLLECTED: &str = "/collected/";
 pub const NEWS: &str = "/news/";
 /// The Tasks laye answered with: `/tasks/<id>`.
 pub const TASKS: &str = "/tasks/";
+/// Who a person is shown as: `/people/<person>`, as laye-front's passkeys keeps it.
+const PEOPLE: &str = "/people/";
 /// How long what is collected waits: the longest QNTX names (waitOf), as laye
 /// holds no agent's model.
 pub const WAIT: u64 = 6 * 3600;
@@ -436,8 +438,8 @@ fn collected_says(called: &str, due: u64) -> String {
     )
 }
 
-pub struct Collections<'a> {
-    pub etcd: &'a Etcd,
+pub struct Collections<'a, K: Store> {
+    pub kept: &'a K,
     /// This laye's did:key: what it collects is under it.
     pub laye: &'a str,
 }
@@ -484,7 +486,7 @@ fn touches(c: &Collected, act: &Act) -> bool {
     }
 }
 
-impl Collections<'_> {
+impl<K: Store> Collections<'_, K> {
     /// Where everything that waits for `did` was kept as one, before a
     /// collection was its own.
     fn as_one(&self, did: &str) -> String {
@@ -500,7 +502,7 @@ impl Collections<'_> {
     /// time the whole had. Nothing that waited is lost, and it is done once.
     async fn apart(&self, did: &str) -> Result<(), String> {
         let one = self.as_one(did);
-        let Some(kv) = self.etcd.get(&one).await? else {
+        let Some(kv) = self.kept.get(&one).await? else {
             return Ok(());
         };
         let whole: Collected = serde_json::from_slice(&kv.value)
@@ -532,14 +534,14 @@ impl Collections<'_> {
             ops.push(Op::Put(self.key(did, &part.id), to_json(part)?));
         }
         // Taken apart by another laye in between: it is apart either way.
-        self.etcd.txn(&[(&one, kv.mod_revision)], ops).await?;
+        self.kept.txn(&[(&one, kv.mod_revision)], ops).await?;
         Ok(())
     }
 
     /// Every collection that waits for `did`.
     async fn of(&self, did: &str) -> Result<Vec<Kept>, String> {
         self.apart(did).await?;
-        self.etcd
+        self.kept
             .under(&format!("{}/", self.as_one(did)))
             .await?
             .into_iter()
@@ -587,7 +589,7 @@ impl Collections<'_> {
 
     /// The Task kept under id, when it is laye's.
     pub async fn task(&self, id: &str) -> Result<Option<Tasked>, String> {
-        match self.etcd.get(&format!("{TASKS}{id}")).await? {
+        match self.kept.get(&format!("{TASKS}{id}")).await? {
             Some(kv) => serde_json::from_slice(&kv.value)
                 .map(Some)
                 .map_err(|e| format!("Task {id} does not read: {e}")),
@@ -654,7 +656,7 @@ impl Collections<'_> {
                 Op::Put(key.clone(), to_json(&held)?),
                 Op::Put(format!("{TASKS}{task}"), to_json(&tasked)?),
             ];
-            if self.etcd.txn(&[(&key, revision)], ops).await? {
+            if self.kept.txn(&[(&key, revision)], ops).await? {
                 return Ok(tasked);
             }
         }
@@ -722,7 +724,7 @@ impl Collections<'_> {
             });
             held.settle();
             if self
-                .etcd
+                .kept
                 .txn(
                     &[(&key, revision)],
                     vec![Op::Put(key.clone(), to_json(&held)?)],
@@ -738,7 +740,7 @@ impl Collections<'_> {
     /// Everything laye collected.
     pub async fn all(&self) -> Result<Vec<Collected>, String> {
         let prefix = format!("{COLLECTED}{}/", self.laye);
-        self.etcd
+        self.kept
             .under(&prefix)
             .await?
             .into_iter()
@@ -903,7 +905,7 @@ impl Collections<'_> {
             let unchanged: Vec<(&str, i64)> =
                 unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
             if self
-                .etcd
+                .kept
                 .txn(&unchanged, ops)
                 .await
                 .map_err(|why| not_written(&held.to, why))?
@@ -1047,7 +1049,7 @@ impl Collections<'_> {
             held.failure = why.into();
             if let Ok(value) = to_json(&held)
                 && let Err(e) = self
-                    .etcd
+                    .kept
                     .txn(&[(&key, revision)], vec![Op::Put(key.clone(), value)])
                     .await
             {
@@ -1065,7 +1067,7 @@ impl Collections<'_> {
             return Ok(person);
         }
         let admitted = self
-            .etcd
+            .kept
             .get(&format!("/admitted/{did}"))
             .await?
             .ok_or_else(|| {
@@ -1087,9 +1089,9 @@ impl Collections<'_> {
     /// the label it was admitted under; else the person whose key it is, by
     /// their name; its DID only when laye knows none of these.
     pub async fn called(&self, did: &str) -> Result<String, String> {
-        if let Some(named) = self.etcd.get(&format!("/named/{did}")).await? {
+        if let Some(named) = self.kept.get(&format!("/named/{did}")).await? {
             let at = String::from_utf8_lossy(&named.value).into_owned();
-            if let Some(held) = self.etcd.get(&at).await? {
+            if let Some(held) = self.kept.get(&at).await? {
                 let name = serde_json::from_slice::<Value>(&held.value)
                     .ok()
                     .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string))
@@ -1099,7 +1101,7 @@ impl Collections<'_> {
                 }
             }
         }
-        if let Some(admitted) = self.etcd.get(&format!("/admitted/{did}")).await? {
+        if let Some(admitted) = self.kept.get(&format!("/admitted/{did}")).await? {
             let label = serde_json::from_slice::<Value>(&admitted.value)
                 .ok()
                 .and_then(|v| v.get("label").and_then(Value::as_str).map(str::to_string))
@@ -1109,20 +1111,23 @@ impl Collections<'_> {
             }
         }
         if let Some(person) = self.person_of_key(did).await?
-            && let Some(shown) = crate::passkeys::shown_of(self.etcd, &person).await?
-            && !shown.name.is_empty()
+            && let Some(shown) = self.kept.get(&format!("{PEOPLE}{person}")).await?
+            && let Some(name) = serde_json::from_slice::<Value>(&shown.value)
+                .ok()
+                .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string))
+                .filter(|n| !n.is_empty())
         {
-            return Ok(shown.name);
+            return Ok(name);
         }
         Ok(did.to_string())
     }
 
     /// The person a key is: said yes to itself, or admitted by a key that was.
     pub async fn person_of_key(&self, did: &str) -> Result<Option<String>, String> {
-        if let Some(yes) = devices::whose(self.etcd, did).await? {
+        if let Some(yes) = devices::whose(self.kept, did).await? {
             return Ok(Some(yes.person));
         }
-        let Some(admitted) = self.etcd.get(&format!("/admitted/{did}")).await? else {
+        let Some(admitted) = self.kept.get(&format!("/admitted/{did}")).await? else {
             return Ok(None);
         };
         let Some(by) = serde_json::from_slice::<Value>(&admitted.value)
@@ -1131,13 +1136,13 @@ impl Collections<'_> {
         else {
             return Ok(None);
         };
-        Ok(devices::whose(self.etcd, &by).await?.map(|y| y.person))
+        Ok(devices::whose(self.kept, &by).await?.map(|y| y.person))
     }
 
     /// What stands on a person's row now, as the row draws it.
     pub async fn row(&self, person: &str, now: u64) -> Result<Vec<Value>, String> {
         let mut items = Vec::new();
-        for (key, kv) in self.etcd.under(NEWS).await? {
+        for (key, kv) in self.kept.under(NEWS).await? {
             let news: News = serde_json::from_slice(&kv.value)
                 .map_err(|e| format!("{key} does not read: {e}"))?;
             if news.for_person == person && news.until > now {
@@ -1159,7 +1164,7 @@ impl Collections<'_> {
         person: Option<&str>,
     ) -> Result<Option<Value>, String> {
         let key = format!("{NEWS}{id}");
-        let Some(kv) = self.etcd.get(&key).await? else {
+        let Some(kv) = self.kept.get(&key).await? else {
             return Ok(None);
         };
         let news: News =
@@ -1196,7 +1201,7 @@ impl Collections<'_> {
                     .await?,
                 );
             }
-            self.etcd.txn(&[(&key, kv.mod_revision)], ops).await?;
+            self.kept.txn(&[(&key, kv.mod_revision)], ops).await?;
         }
         Ok(Some(detail))
     }

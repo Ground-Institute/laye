@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::apns::{Apns, Said};
 use crate::collected::{Collected, Collections};
-use crate::etcd::Op;
+use crate::etcd::{Etcd, Op};
 
 /// The tokens a person's phones start Live Activities by: `/island/phones/<person>/<token>`.
 pub const PHONES: &str = "/island/phones/";
@@ -89,7 +89,7 @@ pub fn a_token(said: &str) -> bool {
 
 /// Keeps what the app handed for `person`.
 pub async fn keep(
-    held: &Collections<'_>,
+    held: &Collections<'_, Etcd>,
     person: &str,
     handed: &Handed,
     now: u64,
@@ -120,7 +120,7 @@ pub async fn keep(
             Op::Put(key, serde_json::to_vec(&stands).map_err(|e| e.to_string())?)
         }
     };
-    held.etcd.txn(&[], vec![op]).await.map(|_| ())
+    held.kept.txn(&[], vec![op]).await.map(|_| ())
 }
 
 /// 「[Opus 5.5] What was said, as one line: its words, cut at `at_most` characters.」
@@ -392,7 +392,7 @@ pub fn people_shown(roots: &[String], person: Option<String>) -> Vec<String> {
 ///
 /// 「[Opus 5.5] Beside every failure, the row of each thing done to an activity (told).」
 pub async fn show(
-    held: &Collections<'_>,
+    held: &Collections<'_, Etcd>,
     apns: &Apns,
     roots: &[String],
     now: u64,
@@ -403,7 +403,7 @@ pub async fn show(
         Ok(all) => all,
         Err(why) => return (vec![why], done),
     };
-    let stands: Vec<(String, Stands)> = match held.etcd.under(STANDS).await {
+    let stands: Vec<(String, Stands)> = match held.kept.under(STANDS).await {
         Ok(kvs) => kvs
             .into_iter()
             .filter_map(|(key, kv)| {
@@ -431,7 +431,7 @@ pub async fn show(
         let Some(state) = shown(waiting) else {
             continue;
         };
-        let phones = match held.etcd.under(&format!("{PHONES}{person}/")).await {
+        let phones = match held.kept.under(&format!("{PHONES}{person}/")).await {
             Ok(kvs) => kvs,
             Err(why) => {
                 failed.push(why);
@@ -452,7 +452,7 @@ pub async fn show(
             // 「[Opus 5.5] Started once, until the app hands back the activity's own token,」
             // 「[Opus 5.5] or until it is the next one's time.」
             let started = format!("{STARTED}{phone}/{person}");
-            if let Ok(Some(kv)) = held.etcd.get(&started).await
+            if let Ok(Some(kv)) = held.kept.get(&started).await
                 && let Ok(at) = String::from_utf8_lossy(&kv.value).parse::<u64>()
                 && !renewed(at, now)
             {
@@ -486,7 +486,7 @@ pub async fn show(
             match apns.say(&said).await {
                 Ok(_) => {
                     if let Err(why) = held
-                        .etcd
+                        .kept
                         .txn(&[], vec![Op::Put(started, now.to_string().into_bytes())])
                         .await
                     {
@@ -496,7 +496,7 @@ pub async fn show(
                     done.extend(told("start", person, waiting, now));
                 }
                 Err(Ok(refused)) if refused.gone() => {
-                    if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                    if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                         failed.push(why);
                     }
                 }
@@ -560,7 +560,7 @@ pub async fn show(
         match apns.say(&said).await {
             Ok(_) if event == "end" => {
                 done.extend(told("end", &person, &[], now));
-                if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                     failed.push(why);
                 }
             }
@@ -573,7 +573,7 @@ pub async fn show(
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
                     Ok(v) => {
-                        if let Err(why) = held.etcd.txn(&[], vec![Op::Put(key, v)]).await {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v)]).await {
                             failed.push(why);
                         }
                     }
@@ -581,7 +581,7 @@ pub async fn show(
                 }
             }
             Err(Ok(refused)) if refused.gone() => {
-                if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                     failed.push(why);
                 }
             }
