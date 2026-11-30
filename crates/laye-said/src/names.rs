@@ -35,8 +35,8 @@ const ROOT_NAME: &str = "root";
 const GIVERS: [&str; 3] = ["user", "itself", "harness"];
 
 pub struct Names<K: Store> {
-    /// Where admissions and names are kept: etcd for laye-front, C's Durable
-    /// Object for C.
+    /// 「[Opus 5.5] Where admissions and names are kept: etcd for laye-front, C's Durable」
+    /// 「[Opus 5.5] Object for C.」
     pub kept: K,
     /// The keys whose signature admits a session's key: the key the person
     /// said yes to, ~/.qntx/key, on each machine.
