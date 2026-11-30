@@ -41,7 +41,8 @@ and i (sbvh) can kick anyone off for whatever reason
 my did is one of the did's that is allowed to hold authority over invites, 
 because its part of laye deployment code.
 ##### P2P2A2A_Q_012
-the whole thing, the way i see it now, is to be managed, the same way i manage ground controls, or rituals, in ground's pbt language
+the whole thing, the way i see it now, is to be managed, 
+the same way i manage ground controls, or rituals, in ground's pbt language
 ##### P2P2A2A_Q_013
 and everyone also has their own pbt
 ##### P2P2A2A_Q_014
@@ -57,7 +58,8 @@ the story of Bob being OK with Alice looking at the transcripts of its named Age
 ##### P2P2A2A_Q_019
 the story of of Alice knowing it's ok to read transcripts of Robert by Bob and actually doing it.
 ##### P2P2A2A_Q_020
-the story of trusting Robert's historical record somehow by running check we provide or using your own checks or simply reading the transcripts
+the story of trusting Robert's historical record 
+somehow by running check we provide or using your own checks or simply reading the transcripts
 ##### P2P2A2A_Q_021
 Stories 3,4,5, but for Bob looking into Allister
 ##### P2P2A2A_Q_022
