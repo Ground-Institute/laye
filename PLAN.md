@@ -2,11 +2,11 @@
 
 Each slice says what exists when it is done, then what proves it.
 
-## P2P2A2A_007 C holds what GitHub says
+## 「[Opus 5.5] P2P2A2A_007 C holds what GitHub says」
 
-Owner: Keeper.
+「[Opus 5.5] Owner: Keeper.」
 
-Of what was said on 2026-11-30, while k had no way out and q's front door answered 502 to everyone:
+「[Opus 5.5] Of what was said on 2026-11-30, while k had no way out and q's front door answered 502 to everyone:」
 
 "and, another wish i have is to like, be more okay with outages like these"
 
@@ -20,19 +20,19 @@ Of what was said on 2026-11-30, while k had no way out and q's front door answer
 
 "it has its own deployment repo"
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
-- [ ] `P2P2A2A_A_007_01` GitHub's webhooks are delivered to laye's address on C, for every repository and org under management, and to no node. On 2026-11-30 they went to `api.q.sbvh.nl`; while q's front door hung (11:00 UTC on), GitHub's deliveries failed there and GitHub tried none of them again.
-  Proof: each managed repository's and org's webhook names C; GitHub's delivery log shows them answered by C while q is stopped.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_007_01` GitHub's webhooks are delivered to laye's address on C, for every repository and org under management, and to no node. On 2026-11-30 they went to `api.q.sbvh.nl`; while q's front door hung (11:00 UTC on), GitHub's deliveries failed there and GitHub tried none of them again.」
+  「[Opus 5.5] Proof: each managed repository's and org's webhook names C; GitHub's delivery log shows them answered by C while q is stopped.」
 
-- [ ] `P2P2A2A_A_007_02` C checks each delivery's signature itself, with the webhook secret Ground-Institute/laye.ground.institute deploys it with, and keeps the delivery in its Durable Object's storage before it answers GitHub. Nothing of it waits on q, k, l, their etcd or QNTX.
-  Proof: with q and k stopped, a push to a managed repository is answered 2xx by C and kept there; a delivery signed with any other secret is refused.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_007_02` C checks each delivery's signature itself, with the webhook secret Ground-Institute/laye.ground.institute deploys it with, and keeps the delivery in its Durable Object's storage before it answers GitHub. Nothing of it waits on q, k, l, their etcd or QNTX.」
+  「[Opus 5.5] Proof: with q and k stopped, a push to a managed repository is answered 2xx by C and kept there; a delivery signed with any other secret is refused.」
 
-- [ ] `P2P2A2A_A_007_03` A node reads what GitHub said from C when it is up, and C holds each delivery until every node it is for has taken it. q's forwarding to k (QNTX `server/github_forward.go`) is no longer the way k hears GitHub.
-  Proof: k is stopped while a pull request is opened, merged and commented on; started again, k receives each of them from C, in order, and C then holds none of them for k.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_007_03` A node reads what GitHub said from C when it is up, and C holds each delivery until every node it is for has taken it. q's forwarding to k (QNTX `server/github_forward.go`) is no longer the way k hears GitHub.」
+  「[Opus 5.5] Proof: k is stopped while a pull request is opened, merged and commented on; started again, k receives each of them from C, in order, and C then holds none of them for k.」
 
-- [ ] `P2P2A2A_A_007_04` What waits for a node at C can be seen: how many deliveries, since when, for which node. On 2026-11-30 the 519 that q held for k were found only by reading q's job table by hand.
-  Proof: with k stopped, laye shows the deliveries waiting for k and their oldest time; once k has taken them, none.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_007_04` What waits for a node at C can be seen: how many deliveries, since when, for which node. On 2026-11-30 the 519 that q held for k were found only by reading q's job table by hand.」
+  「[Opus 5.5] Proof: with k stopped, laye shows the deliveries waiting for k and their oldest time; once k has taken them, none.」
 
 ## P2P2A2A_006 C holds what is said
 
@@ -56,7 +56,7 @@ Of what was said on 2026-11-30, while q's front door answered 502 to everyone:
 
 "fully"
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [ ] `P2P2A2A_A_006_01` What is said has laye's own address: a session says something to a name at laye.ground.institute, and `ground say` sends there, never to a node. On 2026-11-30 every `ground say` went to `https://api.q.sbvh.nl/a2a/<Name>/message:send`, and stopped when q's front door did.
   Proof: `ground say` on l reaches its receiver with no request to api.q.sbvh.nl.
@@ -88,7 +88,7 @@ Of what was said on 2026-11-26:
 
 "ok, so i want C to be the one"
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [x] `P2P2A2A_A_005_01` C says who administers laye.ground.institute, as the pbt it is deployed with says (Ground-Institute/laye.ground.institute `controls/laye.pbt`), and nothing else about anyone.
   Proof: on 2026-11-26 08:29 UTC `https://c.sbvh.nl/laye/administrator/teranos` answered `{"administers":true,"administrator":"teranos"}` and `/laye/administrator/nobody` answered `{"administers":false,"administrator":"nobody"}`.
@@ -135,7 +135,7 @@ Of what was said on 2026-11-22:
 
 "ok, just note it, and do it manuyally for now, but what we want of course is for ag to be handling these kinds of session specific things."
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [x] `P2P2A2A_A_004_01` What is collected reaches the person as it changes, not on the next time they ask.
   Proof: laye#22 (on q since 2026-11-22 08:33:51 UTC) and mycelia#3. A `ground say` at 09:35:18 was in mycelia's `collected`, which ag draws, at 09:35:19.
@@ -174,7 +174,7 @@ BUT LAYE DOES NOT REALLY OWN USER, THE QNTX WAY
 
 No grants, no other people, no Eve.
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [ ] `P2P2A2A_A_001_01` With QNTX stopped, one session says something to another session and it arrives, through laye.
   Proof: QNTX on the machine is stopped. One session says a sentence to another by name. The other session receives that sentence. QNTX is started again afterwards and was down the whole time.
@@ -231,7 +231,7 @@ Of what was said on 2026-11-16:
 
 "hm... i guess QNTX hosts them, but isnt exclusive host"
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [ ] `P2P2A2A_A_003_01` Apple holds what laye is, said once in code: laye's CI registers its App IDs and turns their capabilities on through the App Store Connect API (teranos/ios-common `apple/apple.py`, reading `app/apple.json`). Nothing is clicked in the developer console. Creating the app in App Store Connect is the one step by hand: the API lists, reads and modifies apps, and creates none.
   - `laye.ground.institute`: AutoFill Credential Provider, Associated Domains, App Attest, App Groups, Data Protection, Push Notifications, Time Sensitive Notifications, Sign in with Apple, ID Verifier – Display Only, Location Push Service Extension, Trust Insights.
