@@ -1227,6 +1227,91 @@ impl<K: Store> Collections<'_, K> {
     }
 }
 
+// "and as a human i can dial it"
+impl<K: Store> Collections<'_, K> {
+    /// Whether `person`, at `level`, sees and acts on what waits for `did`: the
+    /// agent is theirs, or they are a root.
+    pub async fn theirs(&self, did: &str, person: &str, level: &str) -> bool {
+        level == crate::sessions::ROOT
+            || self
+                .person_of_agent(did)
+                .await
+                .is_ok_and(|whose| whose == person)
+    }
+
+    /// What waits for the agents a person sees.
+    pub async fn shown_to(&self, person: &str, level: &str) -> Result<Vec<Collected>, String> {
+        let mut seen = Vec::new();
+        for one in self.all().await? {
+            if (!one.waiting.is_empty() || !one.held_until.is_empty())
+                && self.theirs(&one.did, person, level).await
+            {
+                seen.push(one);
+            }
+        }
+        Ok(seen)
+    }
+}
+
+/// A person's press on what waits for an agent, read: the agent, the one
+/// collection it is of when it names one, and the act. Else the status to
+/// refuse it with, and why.
+///
+/// {"did", "act": release|hold|later|cancel|edit, "collection", "ids", "says",
+/// "until", "id"}. An act the path names stands for the body's, and `to` for
+/// `did`, as ag asks the node (QNTX server/collected.go).
+pub fn press(named: Option<&str>, body: &[u8]) -> Result<(String, Option<String>, Act), (u16, String)> {
+    #[derive(Deserialize)]
+    struct Asked {
+        #[serde(alias = "to")]
+        did: String,
+        #[serde(default)]
+        act: String,
+        #[serde(default)]
+        collection: Option<String>,
+        #[serde(default)]
+        ids: Vec<String>,
+        #[serde(default)]
+        says: Option<String>,
+        #[serde(default)]
+        until: Option<String>,
+        #[serde(default)]
+        id: Option<String>,
+    }
+    let asked: Asked = serde_json::from_slice(body)
+        .map_err(|e| (400, format!("an act is {{\"did\", \"act\"}}: {e}")))?;
+    let says = asked.says.filter(|s| !s.trim().is_empty());
+    let act = match named.unwrap_or(asked.act.as_str()) {
+        // One thing approved by its id, as ag and the island press it.
+        "release" => Act::Release {
+            ids: if asked.ids.is_empty() {
+                asked.id.clone().into_iter().collect()
+            } else {
+                asked.ids
+            },
+            says,
+        },
+        "later" => Act::Later,
+        "cancel" => Act::Cancel { id: asked.id },
+        "hold" => match asked.until.as_deref().map(secs) {
+            Some(until) if until > 0 => Act::Hold { until },
+            _ => return Err((400, "hold takes until, as RFC 3339".into())),
+        },
+        "edit" => match (asked.id, says) {
+            (Some(id), Some(says)) => Act::Edit { id, says },
+            _ => return Err((400, "edit takes the id and what it says".into())),
+        },
+        other => {
+            return Err((
+                400,
+                format!("{other:?} is no act: release, hold, later, cancel, edit"),
+            ));
+        }
+    };
+    let collection = asked.collection.filter(|c| !c.is_empty());
+    Ok((asked.did, collection, act))
+}
+
 fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     serde_json::to_vec(value).map_err(|e| e.to_string())
 }

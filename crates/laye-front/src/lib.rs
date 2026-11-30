@@ -1039,35 +1039,16 @@ async fn as_person(
     Some(resp)
 }
 
-/// Whether `person`, at `level`, sees and acts on what waits for `did`: the
-/// agent is theirs, or they are a root.
-async fn theirs(held: &collected::Collections<'_, etcd::Etcd>, did: &str, person: &str, level: &str) -> bool {
-    level == issuer::ROOT
-        || held
-            .person_of_agent(did)
-            .await
-            .is_ok_and(|whose| whose == person)
-}
-
-/// What waits for the agents a person sees.
+/// What waits for the agents a person sees: laye-said's, as C shows it too.
 async fn collected_for(
     held: &collected::Collections<'_, etcd::Etcd>,
     person: &str,
     level: &str,
 ) -> (u16, serde_json::Value) {
-    let all = match held.all().await {
-        Ok(all) => all,
-        Err(why) => return (503, serde_json::json!({ "error": why })),
-    };
-    let mut seen = Vec::new();
-    for one in all {
-        if (!one.waiting.is_empty() || !one.held_until.is_empty())
-            && theirs(held, &one.did, person, level).await
-        {
-            seen.push(one);
-        }
+    match held.shown_to(person, level).await {
+        Ok(seen) => (200, serde_json::json!({ "collected": seen })),
+        Err(why) => (503, serde_json::json!({ "error": why })),
     }
-    (200, serde_json::json!({ "collected": seen }))
 }
 
 /// Where laye hands QNTX what a person released, or what came due, for
@@ -1429,79 +1410,33 @@ async fn act_on(
     named: Option<&str>,
     body: &[u8],
 ) -> (u16, serde_json::Value) {
-    #[derive(Deserialize)]
-    struct Asked {
-        #[serde(alias = "to")]
-        did: String,
-        #[serde(default)]
-        act: String,
-        #[serde(default)]
-        collection: Option<String>,
-        #[serde(default)]
-        ids: Vec<String>,
-        #[serde(default)]
-        says: Option<String>,
-        #[serde(default)]
-        until: Option<String>,
-        #[serde(default)]
-        id: Option<String>,
-    }
     let refused = |status: u16, why: String| shown(status, why);
-    let asked: Asked = match serde_json::from_slice(body) {
-        Ok(asked) => asked,
-        Err(e) => return refused(400, format!("an act is {{\"did\", \"act\"}}: {e}")),
+    // 「[Opus 5.5] The press, read as C reads it (laye-said collected::press).」
+    let (did, collection, act) = match collected::press(named, body) {
+        Ok(pressed) => pressed,
+        Err((status, why)) => return refused(status, why),
     };
-    if !theirs(held, &asked.did, person, level).await {
+    if !held.theirs(&did, person, level).await {
         return refused(
             403,
-            format!("what waits for {} is not {person}'s to act on", asked.did),
+            format!("what waits for {did} is not {person}'s to act on"),
         );
     }
-    let says = asked.says.filter(|s| !s.trim().is_empty());
-    let act = match named.unwrap_or(asked.act.as_str()) {
-        // One thing approved by its id, as ag and the island press it.
-        "release" => collected::Act::Release {
-            ids: if asked.ids.is_empty() {
-                asked.id.clone().into_iter().collect()
-            } else {
-                asked.ids
-            },
-            says,
-        },
-        "later" => collected::Act::Later,
-        "cancel" => collected::Act::Cancel { id: asked.id },
-        "hold" => match asked.until.as_deref().map(collected::secs) {
-            Some(until) if until > 0 => collected::Act::Hold { until },
-            _ => return refused(400, "hold takes until, as RFC 3339".into()),
-        },
-        "edit" => match (asked.id, says) {
-            (Some(id), Some(says)) => collected::Act::Edit { id, says },
-            _ => return refused(400, "edit takes the id and what it says".into()),
-        },
-        other => {
-            return refused(
-                400,
-                format!("{other:?} is no act: release, hold, later, cancel, edit"),
-            );
-        }
-    };
     // A reach line asked for is written before what waits is released: the
     // asker hears that it was written, or nothing is released.
     if let collected::Act::Release { ids, .. } = &act
-        && let Err((status, failure)) = reach_approved(inner, held, &asked.did, ids, person).await
+        && let Err((status, failure)) = reach_approved(inner, held, &did, ids, person).await
     {
         return (status, answer_of(&failure));
     }
-    let collection = asked.collection.as_deref().filter(|c| !c.is_empty());
-    match held.act(&asked.did, collection, &act, person, now()).await {
+    match held.act(&did, collection.as_deref(), &act, person, now()).await {
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
         Err(failure) => (
             409,
             answer_of(&failure.pass(format!(
-                "laye did what {person} asked of what waits for {}",
-                asked.did
+                "laye did what {person} asked of what waits for {did}"
             ))),
         ),
     }
