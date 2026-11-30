@@ -368,8 +368,15 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         // 「[Opus 5.5] The ticking ends with the answering.」
         let _ticker = AbortOnDrop(ticker);
         loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                continue;
+            // 「[Opus 5.5] An accept that fails is said, and the next waits a moment: with no」
+            // 「[Opus 5.5] descriptor left, accept fails at once, and asking again at once spins.」
+            let stream = match listener.accept().await {
+                Ok((stream, _)) => stream,
+                Err(e) => {
+                    eprintln!("laye-front: a connection was not accepted: {e}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
             };
             let inner = inner.clone();
             tokio::spawn(async move {
