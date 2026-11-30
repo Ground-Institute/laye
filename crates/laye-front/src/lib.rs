@@ -15,9 +15,9 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
-// What is said, whose key speaks for whom, who holds which name, and the
-// signature a request carries: laye-said's, kept in etcd here and in C's
-// Durable Object there.
+// 「[Opus 5.5] What is said, whose key speaks for whom, who holds which name, and the」
+// 「[Opus 5.5] signature a request carries: laye-said's, kept in etcd here and in C's」
+// 「[Opus 5.5] Durable Object there.」
 pub use laye_said::{collected, devices, jwt, names, wire};
 mod connectors;
 pub mod door;
