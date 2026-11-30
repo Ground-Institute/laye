@@ -301,67 +301,103 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         asked += 1;
         tokio::time::sleep(RETRY).await;
     }
-    let run = tokio::spawn(async move {
+    // "so the idea was always for laye to keep working even when QNTX is down"
+    //
+    // 「[Opus 5.5] What laye does on its own each second runs beside what it answers, never」
+    // 「[Opus 5.5] before it. On q, 2026-11-30, k's tunnel stopped and laye waited on telling」
+    // 「[Opus 5.5] k's Provenance, so nobody was answered: q's front door said 502 to all.」
+    let ticking = inner.clone();
+    let ticker = tokio::spawn(async move {
+        let inner = ticking;
         let mut tick = tokio::time::interval(RETRY);
         let mut ticks: u64 = 0;
         loop {
-            tokio::select! {
-                accepted = listener.accept() => {
-                    let Ok((stream, _)) = accepted else { continue };
-                    let inner = inner.clone();
-                    tokio::spawn(async move {
-                        let service = hyper::service::service_fn(move |req| {
-                            let inner = inner.clone();
-                            async move { Ok::<_, Infallible>(answer(&inner, req).await) }
-                        });
-                        // HTTP/1, and HTTP/2 without TLS: gRPC is HTTP/2, and
-                        // arrives from the front door that ended TLS without it,
-                        // as QNTX takes it (server/lifecycle.go).
-                        if let Err(e) = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
-                            .serve_connection_with_upgrades(TokioIo::new(stream), service)
-                            .await
-                        {
-                            eprintln!("laye-front: a connection ended: {e}");
-                        }
-                    });
+            tick.tick().await;
+            hand_over(&inner).await;
+            ticks += 1;
+            // What was released for QNTX's own agent goes to QNTX.
+            if ticks.is_multiple_of(5) {
+                roots_read(&inner).await;
+            }
+            if ticks.is_multiple_of(5)
+                && let Some(keys) = &inner.passkeys
+            {
+                for why in hand_to_node(&inner, &keys.etcd).await {
+                    eprintln!(
+                        "laye-front: what was released for QNTX's agent was not handed to QNTX: {why}"
+                    );
                 }
-                _ = tick.tick() => {
-                    hand_over(&inner).await;
-                    ticks += 1;
-                    // What was released for QNTX's own agent goes to QNTX.
-                    if ticks.is_multiple_of(5) {
-                        roots_read(&inner).await;
-                    }
-                    if ticks.is_multiple_of(5) && let Some(keys) = &inner.passkeys {
-                        for why in hand_to_node(&inner, &keys.etcd).await {
-                            eprintln!("laye-front: what was released for QNTX's agent was not handed to QNTX: {why}");
-                        }
-                    }
-                    // "laye should get it's own island as well"
-                    if ticks.is_multiple_of(15) && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns) {
-                        let held = collected::Collections { etcd: &keys.etcd, laye: &inner.did };
-                        let (failed, done) = island::show(&held, apns, &inner.roots.all(), now()).await;
-                        for why in failed {
-                            eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
-                        }
-                        for why in tell_provenance(&inner, &done).await {
-                            eprintln!("laye-front: what was done to a Live Activity was not told to Provenance: {why}");
-                        }
-                    }
-                    if ticks.is_multiple_of(60) && let Some(keys) = &inner.passkeys {
-                        let held = collected::Collections { etcd: &keys.etcd, laye: &inner.did };
-                        for why in held.deliver_due(now()).await {
-                            eprintln!("laye-front: what was collected and due was not delivered: {why}");
-                        }
-                        for why in connectors::sweep(&keys.etcd, now()).await {
-                            eprintln!("laye-front: a connector's ended code or token was not swept: {why}");
-                        }
-                    }
+            }
+            // "laye should get it's own island as well"
+            if ticks.is_multiple_of(15)
+                && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns)
+            {
+                let held = collected::Collections {
+                    etcd: &keys.etcd,
+                    laye: &inner.did,
+                };
+                let (failed, done) = island::show(&held, apns, &inner.roots.all(), now()).await;
+                for why in failed {
+                    eprintln!(
+                        "laye-front: what waits was not shown on the island as it stands: {why}"
+                    );
+                }
+                for why in tell_provenance(&inner, &done).await {
+                    eprintln!(
+                        "laye-front: what was done to a Live Activity was not told to Provenance: {why}"
+                    );
+                }
+            }
+            if ticks.is_multiple_of(60)
+                && let Some(keys) = &inner.passkeys
+            {
+                let held = collected::Collections {
+                    etcd: &keys.etcd,
+                    laye: &inner.did,
+                };
+                for why in held.deliver_due(now()).await {
+                    eprintln!("laye-front: what was collected and due was not delivered: {why}");
+                }
+                for why in connectors::sweep(&keys.etcd, now()).await {
+                    eprintln!("laye-front: a connector's ended code or token was not swept: {why}");
                 }
             }
         }
     });
+    let run = tokio::spawn(async move {
+        // 「[Opus 5.5] The ticking ends with the answering.」
+        let _ticker = AbortOnDrop(ticker);
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let inner = inner.clone();
+            tokio::spawn(async move {
+                let service = hyper::service::service_fn(move |req| {
+                    let inner = inner.clone();
+                    async move { Ok::<_, Infallible>(answer(&inner, req).await) }
+                });
+                // HTTP/1, and HTTP/2 without TLS: gRPC is HTTP/2, and
+                // arrives from the front door that ended TLS without it,
+                // as QNTX takes it (server/lifecycle.go).
+                if let Err(e) = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
+                    .serve_connection_with_upgrades(TokioIo::new(stream), service)
+                    .await
+                {
+                    eprintln!("laye-front: a connection ended: {e}");
+                }
+            });
+        }
+    });
     Ok((Front { addr, did }, run))
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 fn now() -> u64 {
