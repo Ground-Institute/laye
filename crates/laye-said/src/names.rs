@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::etcd::{Etcd, Op};
+use crate::{Op, Store};
 
 /// Where a session's admission is kept: `/admitted/<did>`.
 const ADMITTED: &str = "/admitted/";
@@ -34,8 +34,10 @@ const ROOT_NAME: &str = "root";
 /// Who gives a session its name, as QNTX takes it (`nameGivers`).
 const GIVERS: [&str; 3] = ["user", "itself", "harness"];
 
-pub struct Names {
-    pub etcd: Etcd,
+pub struct Names<K: Store> {
+    /// Where admissions and names are kept: etcd for laye-front, C's Durable
+    /// Object for C.
+    pub kept: K,
     /// The keys whose signature admits a session's key: the key the person
     /// said yes to, ~/.qntx/key, on each machine.
     pub admitters: Vec<String>,
@@ -60,11 +62,11 @@ struct Held {
 /// What laye answers: a status and its words.
 pub type Answer = (u16, String);
 
-impl Names {
+impl<K: Store> Names<K> {
     /// `signer` admits `did`, called `label`. 200 admitted now; 409 already.
     pub async fn admit(&self, signer: &str, did: &str, label: &str, now: u64) -> Answer {
         // A key laye's settings name, or a key a person said yes to at laye.
-        let said_yes_to = match crate::devices::whose(&self.etcd, signer).await {
+        let said_yes_to = match crate::devices::whose(&self.kept, signer).await {
             Ok(yes) => yes.is_some(),
             Err(e) => return (503, e),
         };
@@ -98,7 +100,7 @@ impl Names {
         };
         // Written only where nothing is kept yet: the first admission stands.
         match self
-            .etcd
+            .kept
             .txn(&[(&key, 0)], vec![Op::Put(key.clone(), record)])
             .await
         {
@@ -126,7 +128,7 @@ impl Names {
                 format!("{given:?} is not who gives a name: {}", GIVERS.join(", ")),
             );
         }
-        match self.etcd.get(&format!("{ADMITTED}{did}")).await {
+        match self.kept.get(&format!("{ADMITTED}{did}")).await {
             Ok(Some(_)) => {}
             Ok(None) => {
                 return (
@@ -141,7 +143,7 @@ impl Names {
         let at = format!("{NAMES}{}", name.to_ascii_lowercase());
         let mine = format!("{NAMED}{did}");
         for _ in 0..TRIES {
-            let held = match self.etcd.get(&at).await {
+            let held = match self.kept.get(&at).await {
                 Ok(held) => held,
                 Err(e) => return (503, e),
             };
@@ -166,7 +168,7 @@ impl Names {
                     return (200, named(name, did));
                 }
             }
-            let left = match self.etcd.get(&mine).await {
+            let left = match self.kept.get(&mine).await {
                 Ok(left) => left,
                 Err(e) => return (503, e),
             };
@@ -193,7 +195,7 @@ impl Names {
                 .and_then(|kv| String::from_utf8(kv.value.clone()).ok())
                 .filter(|was| *was != at);
             let was_held = match &was {
-                Some(was) => match self.etcd.get(was).await {
+                Some(was) => match self.kept.get(was).await {
                     Ok(kv) => kv,
                     Err(e) => return (503, e),
                 },
@@ -205,7 +207,7 @@ impl Names {
                 ops.push(Op::Delete(was.clone()));
                 unchanged.push((was.as_str(), kv.mod_revision));
             }
-            match self.etcd.txn(&unchanged, ops).await {
+            match self.kept.txn(&unchanged, ops).await {
                 Ok(true) => return (200, named(name, did)),
                 // Another laye wrote between the reading and the writing.
                 Ok(false) => continue,
