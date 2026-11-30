@@ -2397,22 +2397,9 @@ async fn named(etcd: &etcd::Etcd, name: &str) -> Result<Option<(String, String)>
     }))
 }
 
-/// A Task laye answers with, in A2A 1.0's ProtoJSON.
+/// A Task laye answers with, in A2A 1.0's ProtoJSON: laye-said's, as C answers too.
 fn task_json(t: &collected::Tasked) -> serde_json::Value {
-    serde_json::json!({
-        "id": t.id,
-        "contextId": t.context,
-        "status": {
-            "state": t.state,
-            "message": {
-                "messageId": format!("{}-said", t.id),
-                "contextId": t.context,
-                "taskId": t.id,
-                "role": "ROLE_AGENT",
-                "parts": [{ "text": t.says }],
-            },
-        },
-    })
+    t.a2a()
 }
 
 /// Where laye's app is given a session for its key (app/web/laye.js).
