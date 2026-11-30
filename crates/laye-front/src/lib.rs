@@ -15,6 +15,7 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
+pub mod c_first;
 // 「[Opus 5.5] What is said, whose key speaks for whom, who holds which name, and the」
 // 「[Opus 5.5] signature a request carries: laye-said's, kept in etcd here and in C's」
 // 「[Opus 5.5] Durable Object there.」
@@ -112,6 +113,10 @@ pub struct Config {
     /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what laye does to each Live」
     /// 「[Opus 5.5] Activity (island::told). None tells nobody.」
     pub provenance: Option<ProvenanceAt>,
+    // "so comms stay online, even when working on a QNTX heavily"
+    /// 「[Opus 5.5] C at its own name, https://c.sbvh.nl: what a key says of names and to a」
+    /// 「[Opus 5.5] name is asked of C first (c_first.rs). None answers all of it here.」
+    pub c: Option<String>,
 }
 
 /// "yes, i want the live activity, its the point, an agent could know this"
@@ -211,6 +216,8 @@ struct Inner {
     journeys: mycelia_door::Journeys,
     /// laye's sender to Apple, for its island.
     apns: Option<apns::Apns>,
+    /// 「[Opus 5.5] C, asked first of names and what is said to them.」
+    c: Option<c_first::C>,
 }
 
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
@@ -266,7 +273,15 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         ),
         None => None,
     };
+    let c = match config.c.as_deref() {
+        Some(origin) => Some(
+            c_first::C::new(origin)
+                .map_err(|why| laye_peer::error("c", "laye does not reach C", why))?,
+        ),
+        None => None,
+    };
     let inner = Arc::new(Inner {
+        c,
         roots: roots::Roots::governed(
             config.root_identities.clone(),
             config.governed.as_ref().map(|g| g.administrator.clone()),
@@ -2092,6 +2107,10 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         }
     };
 
+    if let Some(answered) = asked_of_c(inner, &parts, &body).await {
+        return answered;
+    }
+
     if let Some(answered) = as_person(inner, &parts, &body).await {
         return answered;
     }
@@ -2309,6 +2328,60 @@ async fn at_names(
     } else {
         said(status, words)
     }
+}
+
+// "so comms stay online, even when working on a QNTX heavily"
+/// 「[Opus 5.5] What a key says of names, or to a name, answered by C when C holds it.」
+/// 「[Opus 5.5] An admission or a name C gave is told to QNTX as one given here is.」
+async fn asked_of_c(
+    inner: &Inner,
+    parts: &hyper::http::request::Parts,
+    body: &Bytes,
+) -> Option<Response<Body>> {
+    let c = inner.c.as_ref()?;
+    let path = parts.uri.path();
+    let signed = parts
+        .headers
+        .get(hyper::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with(SIGNED));
+    if !signed || !c_first::asked_of_c(&parts.method, path) {
+        return None;
+    }
+    let full = parts.uri.path_and_query().map_or(path, |p| p.as_str());
+    let answered = match c.ask(&parts.method, full, &parts.headers, body.clone()).await {
+        Ok(Some(answered)) => answered,
+        Ok(None) => return None,
+        Err(why) => {
+            eprintln!("laye-front: C was not asked {path}, laye answers it: {why}");
+            return None;
+        }
+    };
+    if answered.status == StatusCode::OK && matches!(path, ADMIT_PATH | NAME_PATH) {
+        match signer_of(inner, parts) {
+            Ok(Some(subject)) => {
+                let told = Held {
+                    path: path.to_string(),
+                    headers: passed_on(parts),
+                    body: B64.encode(body),
+                    subject,
+                };
+                if let Err(why) = hold(inner, told) {
+                    eprintln!("laye-front: QNTX will not be told of {path}: {why}");
+                }
+            }
+            Ok(None) => {}
+            Err(why) => eprintln!("laye-front: QNTX will not be told of {path}: {why}"),
+        }
+    }
+    let mut resp = Response::new(whole(answered.body));
+    *resp.status_mut() = answered.status;
+    if let Some(kind) = answered.content_type
+        && let Ok(kind) = hyper::header::HeaderValue::from_str(&kind)
+    {
+        resp.headers_mut().insert(hyper::header::CONTENT_TYPE, kind);
+    }
+    Some(resp)
 }
 
 /// A2A 1.0 over HTTP+JSON, beneath a tenant: `/a2a/<Name>/<rest>`.
