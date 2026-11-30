@@ -46,6 +46,11 @@ struct File {
     /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what is done to each Live Activity.」
     #[serde(default)]
     provenance: Option<laye_front::ProvenanceAt>,
+    // "so comms stay online, even when working on a QNTX heavily"
+    /// 「[Opus 5.5] C at its own name, https://c.sbvh.nl, asked first of names and what is」
+    /// 「[Opus 5.5] said to them. None answers all of it here.」
+    #[serde(default)]
+    c: Option<String>,
 }
 
 /// What ground's pbt says of this laye, read whole from the file ground wrote;
@@ -165,6 +170,7 @@ async fn main() {
                 origin: at.origin.trim_end_matches('/').to_string(),
                 audience: at.audience,
             }),
+            c: file.c,
         },
         key,
     )
