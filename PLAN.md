@@ -2,6 +2,38 @@
 
 Each slice says what exists when it is done, then what proves it.
 
+## P2P2A2A_007 C holds what GitHub says
+
+Owner: Keeper.
+
+Of what was said on 2026-11-30, while k had no way out and q's front door answered 502 to everyone:
+
+"and, another wish i have is to like, be more okay with outages like these"
+
+"ah, but for this I was also really thinking about the architecture and why its wrongly owned"
+
+"lke, this should also be laye owned, by the laye on C"
+
+"you would say we should use cloudflare's free tier infra for dealing with webhooks in a way that is more reliable than we do now, and then it is no longer QNTX homed as an inputroute to the distributed system as a whole."
+
+"we dont have that many, i think the free tier would give enough for me and my agent fleet. and orgs i have under management"
+
+"it has its own deployment repo"
+
+The lines below are not quotes. Each is an interpretation and carries its id.
+
+- [ ] `P2P2A2A_A_007_01` GitHub's webhooks are delivered to laye's address on C, for every repository and org under management, and to no node. On 2026-11-30 they went to `api.q.sbvh.nl`; while q's front door hung (11:00 UTC on), GitHub's deliveries failed there and GitHub tried none of them again.
+  Proof: each managed repository's and org's webhook names C; GitHub's delivery log shows them answered by C while q is stopped.
+
+- [ ] `P2P2A2A_A_007_02` C checks each delivery's signature itself, with the webhook secret Ground-Institute/laye.ground.institute deploys it with, and keeps the delivery in its Durable Object's storage before it answers GitHub. Nothing of it waits on q, k, l, their etcd or QNTX.
+  Proof: with q and k stopped, a push to a managed repository is answered 2xx by C and kept there; a delivery signed with any other secret is refused.
+
+- [ ] `P2P2A2A_A_007_03` A node reads what GitHub said from C when it is up, and C holds each delivery until every node it is for has taken it. q's forwarding to k (QNTX `server/github_forward.go`) is no longer the way k hears GitHub.
+  Proof: k is stopped while a pull request is opened, merged and commented on; started again, k receives each of them from C, in order, and C then holds none of them for k.
+
+- [ ] `P2P2A2A_A_007_04` What waits for a node at C can be seen: how many deliveries, since when, for which node. On 2026-11-30 the 519 that q held for k were found only by reading q's job table by hand.
+  Proof: with k stopped, laye shows the deliveries waiting for k and their oldest time; once k has taken them, none.
+
 ## P2P2A2A_006 C holds what is said
 
 Owner: Window.
