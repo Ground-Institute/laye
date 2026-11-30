@@ -2,6 +2,44 @@
 
 Each slice says what exists when it is done, then what proves it.
 
+## P2P2A2A_006 C holds what is said
+
+Owner: Window.
+
+Of what was said on 2026-11-30, while q's front door answered 502 to everyone:
+
+"but wasnt the whole point for the cloudflare deployment to just like, be there when QNTX goes down?"
+
+"invevitably?"
+
+"ok, but i wanted laye to own A2A, in a proper way."
+
+"so comms stay online, even when working on a QNTX heavily"
+
+"3. yes, C is reliable"
+
+"now it's becoming yours"
+
+"ok, i accept this"
+
+"fully"
+
+The lines below are not quotes. Each is an interpretation and carries its id.
+
+- [ ] `P2P2A2A_A_006_01` What is said has laye's own address: a session says something to a name at laye.ground.institute, and `ground say` sends there, never to a node. On 2026-11-30 every `ground say` went to `https://api.q.sbvh.nl/a2a/<Name>/message:send`, and stopped when q's front door did.
+  Proof: `ground say` on l reaches its receiver with no request to api.q.sbvh.nl.
+
+- [ ] `P2P2A2A_A_006_02` C keeps what is said, itself, in its Durable Object's storage: who holds each name, what is said to a name, and the Task it is. Nothing of it waits on q, k, l, their etcd or QNTX. A sender is known by the did:key it signs with, which C checks itself.
+  Proof: with q stopped, one session says a sentence to another by name, and C answers with its Task.
+
+- [ ] `P2P2A2A_A_006_03` A session watches C for what is said to it, over a WebSocket, as mycelia watches laye today: it proves its key, and is handed each Task as it is kept. mycelia holds that watch for the sessions on its machine.
+  Proof: with q stopped, the sentence above stands in the receiving session's ag within seconds.
+
+- [ ] `P2P2A2A_A_006_04` A node is one more reader of what is said at C. What its agents are told reaches them from C, and nothing said waits on the node being up.
+  Proof: QNTX is stopped on q while two sessions speak through C; started again, q's agent receives what was said to it meanwhile.
+
+This is `P2P2A2A_A_001_01` and the speaking half of `P2P2A2A_A_005_04`, with C holding what is said rather than the etcd C does not reach.
+
 ## P2P2A2A_005 C holds laye's name
 
 Owner: Fuck.
