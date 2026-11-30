@@ -1229,8 +1229,8 @@ impl<K: Store> Collections<'_, K> {
 
 // "and as a human i can dial it"
 impl<K: Store> Collections<'_, K> {
-    /// Whether `person`, at `level`, sees and acts on what waits for `did`: the
-    /// agent is theirs, or they are a root.
+    /// 「[Opus 5.5] Whether `person`, at `level`, sees and acts on what waits for `did`: the」
+    /// 「[Opus 5.5] agent is theirs, or they are a root.」
     pub async fn theirs(&self, did: &str, person: &str, level: &str) -> bool {
         level == crate::sessions::ROOT
             || self
@@ -1239,7 +1239,7 @@ impl<K: Store> Collections<'_, K> {
                 .is_ok_and(|whose| whose == person)
     }
 
-    /// What waits for the agents a person sees.
+    /// 「[Opus 5.5] What waits for the agents a person sees.」
     pub async fn shown_to(&self, person: &str, level: &str) -> Result<Vec<Collected>, String> {
         let mut seen = Vec::new();
         for one in self.all().await? {
@@ -1253,13 +1253,13 @@ impl<K: Store> Collections<'_, K> {
     }
 }
 
-/// A person's press on what waits for an agent, read: the agent, the one
-/// collection it is of when it names one, and the act. Else the status to
-/// refuse it with, and why.
+/// 「[Opus 5.5] A person's press on what waits for an agent, read: the agent, the one」
+/// 「[Opus 5.5] collection it is of when it names one, and the act. Else the status to」
+/// 「[Opus 5.5] refuse it with, and why.」
 ///
-/// {"did", "act": release|hold|later|cancel|edit, "collection", "ids", "says",
+/// 「[Opus 5.5] {"did", "act": release|hold|later|cancel|edit, "collection", "ids", "says",」
 /// "until", "id"}. An act the path names stands for the body's, and `to` for
-/// `did`, as ag asks the node (QNTX server/collected.go).
+/// 「[Opus 5.5] `did`, as ag asks the node (QNTX server/collected.go).」
 pub fn press(named: Option<&str>, body: &[u8]) -> Result<(String, Option<String>, Act), (u16, String)> {
     #[derive(Deserialize)]
     struct Asked {
@@ -1282,7 +1282,7 @@ pub fn press(named: Option<&str>, body: &[u8]) -> Result<(String, Option<String>
         .map_err(|e| (400, format!("an act is {{\"did\", \"act\"}}: {e}")))?;
     let says = asked.says.filter(|s| !s.trim().is_empty());
     let act = match named.unwrap_or(asked.act.as_str()) {
-        // One thing approved by its id, as ag and the island press it.
+        // 「[Opus 5.5] One thing approved by its id, as ag and the island press it.」
         "release" => Act::Release {
             ids: if asked.ids.is_empty() {
                 asked.id.clone().into_iter().collect()
