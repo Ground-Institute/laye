@@ -1,6 +1,6 @@
-//! What is said to a name at laye, and whose key speaks for whom: kept in
-//! whatever store holds it. laye-front keeps it in the etcd q, k and l share;
-//! C keeps it in its Durable Object, so what is said stays when they are down.
+//! 「[Opus 5.5] What is said to a name at laye, and whose key speaks for whom: kept in」
+//! 「[Opus 5.5] whatever store holds it. laye-front keeps it in the etcd q, k and l share;」
+//! 「[Opus 5.5] C keeps it in its Durable Object, so what is said stays when they are down.」
 
 // "so comms stay online, even when working on a QNTX heavily"
 // "can't we have it work in a way that we dont need to build the same parser twice?"
@@ -23,27 +23,27 @@ fn clock() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// A key's value, and the revision it was last written at.
+/// 「[Opus 5.5] A key's value, and the revision it was last written at.」
 pub struct Kv {
     pub value: Vec<u8>,
     pub mod_revision: i64,
 }
 
-/// One thing a transaction does when every comparison holds.
+/// 「[Opus 5.5] One thing a transaction does when every comparison holds.」
 pub enum Op {
     Put(String, Vec<u8>),
     Delete(String),
 }
 
-/// Where what is said is kept: keys and their values, each at the revision it
-/// was last written at, as etcd keeps them.
+/// 「[Opus 5.5] Where what is said is kept: keys and their values, each at the revision it」
+/// 「[Opus 5.5] was last written at, as etcd keeps them.」
 #[allow(async_fn_in_trait)]
 pub trait Store {
-    /// One key's value; None when nothing is kept under it.
+    /// 「[Opus 5.5] One key's value; None when nothing is kept under it.」
     async fn get(&self, key: &str) -> Result<Option<Kv>, String>;
-    /// Every key under prefix, with its value.
+    /// 「[Opus 5.5] Every key under prefix, with its value.」
     async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>, String>;
-    /// Does ops when each key in unchanged is still at the revision named (0
-    /// for a key not kept); false when one moved, and then nothing was done.
+    /// 「[Opus 5.5] Does ops when each key in unchanged is still at the revision named (0」
+    /// 「[Opus 5.5] for a key not kept); false when one moved, and then nothing was done.」
     async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool, String>;
 }
