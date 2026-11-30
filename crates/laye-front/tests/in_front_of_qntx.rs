@@ -337,3 +337,72 @@ async fn qntx_can_go_down_while_laye_is_still_there() {
     })
     .await;
 }
+
+/// A QNTX that takes the connection and never answers: as k's was from q,
+/// 2026-11-30, while k's tunnel was down.
+async fn silent_qntx_at(addr: SocketAddr) -> tokio::task::JoinHandle<()> {
+    let listener = TcpListener::bind(addr).await.unwrap();
+    tokio::spawn(async move {
+        let mut kept = Vec::new();
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            kept.push(stream);
+        }
+    })
+}
+
+// "so the idea was always for laye to keep working even when QNTX is down"
+//
+// 「[Opus 5.5] laye answers what it answers itself while what it hands over is not answered.」
+#[tokio::test(flavor = "multi_thread")]
+async fn laye_answers_while_what_it_hands_over_is_never_answered() {
+    let qntx = free_addr().await;
+    let held = held_at("silent");
+    let laye_key = laye_me::fresh();
+
+    // Said while QNTX is down, so laye keeps it to hand over.
+    let (front, run) = laye_front::start(config(qntx, held.clone()), laye_key.clone())
+        .await
+        .unwrap();
+    let (status, body) = say(
+        front.addr,
+        &format!("Signed {}", session_signs(&laye_me::fresh())),
+        SAID_WHILE_DOWN,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    run.abort();
+
+    // QNTX takes connections and answers nothing; laye starts and hands over.
+    let _qntx = silent_qntx_at(qntx).await;
+    let (front, _run) = laye_front::start(config(qntx, held.clone()), laye_key)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let asked = async {
+        let stream = tokio::net::TcpStream::connect(front.addr).await.unwrap();
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .unwrap();
+        tokio::spawn(conn);
+        let req = Request::get("/.well-known/oauth-authorization-server")
+            .header("host", "laye.example")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        sender.send_request(req).await.unwrap().status().as_u16()
+    };
+    let status = tokio::time::timeout(Duration::from_secs(5), asked)
+        .await
+        .expect("laye answered nobody while QNTX answered nothing");
+    assert_eq!(status, 200);
+    assert!(
+        !std::fs::read_to_string(&held)
+            .unwrap_or_default()
+            .trim()
+            .is_empty(),
+        "what was never handed over is still kept"
+    );
+}
