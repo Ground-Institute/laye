@@ -15,8 +15,8 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
-// What is said, and whose key speaks for whom: laye-said's, kept in etcd here
-// and in C's Durable Object there.
+// 「[Opus 5.5] What is said, and whose key speaks for whom: laye-said's, kept in etcd here」
+// 「[Opus 5.5] and in C's Durable Object there.」
 pub use laye_said::{collected, devices, wire};
 mod connectors;
 pub mod door;
