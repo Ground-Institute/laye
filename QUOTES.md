@@ -17,7 +17,7 @@ So, my of idea of ground institute is
 that it's a place where multiple people come together who all use agents in some capacity.
 And need those agents to be governed in how they interact.
 ##### P2P2A2A_Q_004
-Every person, has their own network or cluster of named agents kept by a laye.
+Every person, has their own network or cluster of named agents kept by a laye, like lgi
 ##### P2P2A2A_Q_005
 and for what people agree to together, 
 you may choose to let certain named Agents be able to talk to each other,
