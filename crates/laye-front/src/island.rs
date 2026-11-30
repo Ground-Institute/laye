@@ -67,6 +67,17 @@ pub fn renewed(since: u64, now: u64) -> bool {
     now.saturating_sub(since) >= RENEW
 }
 
+/// 「[Opus 5.5] How long laye waits for the app to hand back the token of an activity it」
+/// 「[Opus 5.5] started, before it takes it that none stands and starts one again. On q, on」
+/// 「[Opus 5.5] 2026-11-30, a start the app never answered held off every start for 5.8」
+/// 「[Opus 5.5] hours while four things waited on the person and nothing stood.」
+pub const ANSWERED: u64 = 3600;
+
+/// 「[Opus 5.5] Whether a start made at `at` went unanswered for so long that it is made again.」
+pub fn unanswered(at: u64, now: u64) -> bool {
+    now.saturating_sub(at) >= ANSWERED
+}
+
 /// What the app hands laye: a phone's token, or an activity's own with what it is of.
 #[derive(Deserialize)]
 pub struct Handed {
@@ -450,11 +461,11 @@ pub async fn show(
                 continue;
             }
             // 「[Opus 5.5] Started once, until the app hands back the activity's own token,」
-            // 「[Opus 5.5] or until it is the next one's time.」
+            // 「[Opus 5.5] or until that start went unanswered for ANSWERED.」
             let started = format!("{STARTED}{phone}/{person}");
             if let Ok(Some(kv)) = held.kept.get(&started).await
                 && let Ok(at) = String::from_utf8_lossy(&kv.value).parse::<u64>()
-                && !renewed(at, now)
+                && !unanswered(at, now)
             {
                 continue;
             }
@@ -842,6 +853,17 @@ mod tests {
         assert!(!renewed(1_000, 1_000 + RENEW - 1));
         assert!(renewed(1_000, 1_000 + RENEW));
         const { assert!(RENEW < 8 * 3600) };
+    }
+
+    // 「[Opus 5.5] A start the app never answered holds off the next for ANSWERED, not for」
+    // 「[Opus 5.5] RENEW: on q it held off every start for 5.8 hours while nothing stood.」
+    #[test]
+    fn a_start_never_answered_is_made_again_within_the_hour() {
+        let started = 1_796_006_518;
+        assert!(!unanswered(started, started + ANSWERED - 1));
+        assert!(unanswered(started, started + ANSWERED));
+        assert!(unanswered(started, 1_796_027_405), "5.8 hours, as on q");
+        const { assert!(ANSWERED < RENEW) };
     }
 
     // "yes, i want the live activity, its the point, an agent could know this"
