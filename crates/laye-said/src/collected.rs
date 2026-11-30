@@ -34,7 +34,7 @@ pub const COLLECTED: &str = "/collected/";
 pub const NEWS: &str = "/news/";
 /// The Tasks laye answered with: `/tasks/<id>`.
 pub const TASKS: &str = "/tasks/";
-/// Who a person is shown as: `/people/<person>`, as laye-front's passkeys keeps it.
+/// 「[Opus 5.5] Who a person is shown as: `/people/<person>`, as laye-front's passkeys keeps it.」
 const PEOPLE: &str = "/people/";
 /// How long what is collected waits: the longest QNTX names (waitOf), as laye
 /// holds no agent's model.
