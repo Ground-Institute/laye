@@ -311,7 +311,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             tick.tick().await;
             hand_over(&inner).await;
             ticks += 1;
-            // What was released for QNTX's own agent goes to QNTX.
+            // 「[Opus 5.5] What was released for QNTX's own agent goes to QNTX.」
             if ticks.is_multiple_of(5) {
                 roots_read(&inner).await;
             }
@@ -380,9 +380,9 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     let inner = inner.clone();
                     async move { Ok::<_, Infallible>(answer(&inner, req).await) }
                 });
-                // HTTP/1, and HTTP/2 without TLS: gRPC is HTTP/2, and
-                // arrives from the front door that ended TLS without it,
-                // as QNTX takes it (server/lifecycle.go).
+                // 「[Opus 5.5] HTTP/1, and HTTP/2 without TLS: gRPC is HTTP/2, and」
+                // 「[Opus 5.5] arrives from the front door that ended TLS without it,」
+                // 「[Opus 5.5] as QNTX takes it (server/lifecycle.go).」
                 if let Err(e) = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new())
                     .serve_connection_with_upgrades(TokioIo::new(stream), service)
                     .await
