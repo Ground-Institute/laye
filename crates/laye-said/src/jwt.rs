@@ -119,14 +119,14 @@ fn decode<T: for<'de> Deserialize<'de>>(what: &'static str, part: &str) -> Resul
     serde_json::from_slice(&bytes).map_err(|e| JwtError::Unreadable(what, e.to_string()))
 }
 
-/// How long a signature a request carries may last, in seconds.
+/// 「[Opus 5.5] How long a signature a request carries may last, in seconds.」
 pub const MAX_LIFE: u64 = 300;
 
-/// The claims of a signature a request carries, when it is one laye takes: its
-/// issuer's, for itself, for one of `origins`, still lasting at `now` and for
-/// no longer than MAX_LIFE, with a jti of 16 bytes in hex. Whether its jti was
-/// presented before is the reader's to keep and ask: laye-front keeps it in
-/// memory, C in its Durable Object.
+/// 「[Opus 5.5] The claims of a signature a request carries, when it is one laye takes: its」
+/// 「[Opus 5.5] issuer's, for itself, for one of `origins`, still lasting at `now` and for」
+/// 「[Opus 5.5] no longer than MAX_LIFE, with a jti of 16 bytes in hex. Whether its jti was」
+/// 「[Opus 5.5] presented before is the reader's to keep and ask: laye-front keeps it in」
+/// 「[Opus 5.5] memory, C in its Durable Object.」
 pub fn signer(token: &str, origins: &[String], now: u64) -> Result<Claims, String> {
     let claims = read(token).map_err(|e| format!("the signature does not verify: {e}"))?;
     if claims.sub != claims.iss {
