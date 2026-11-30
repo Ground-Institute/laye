@@ -11,14 +11,14 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.143"
 sha2 = "=0.10.9"
 laye-me = { path = "../laye-me" }
-# The clock: wasmbind reads it from JavaScript's Date on wasm32, as C runs.
+# 「[Opus 5.5] The clock: wasmbind reads it from JavaScript's Date on wasm32, as C runs.」
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock", "wasmbind"] }
 
 rand = "=0.8.5"
 chrono-tz = { version = "=0.10.4", default-features = false }
 
-# rand 0.8 draws from getrandom 0.2, which reaches crypto.getRandomValues on
-# wasm32 only by its js feature, as laye-scene takes it.
+# 「[Opus 5.5] rand 0.8 draws from getrandom 0.2, which reaches crypto.getRandomValues on」
+# 「[Opus 5.5] wasm32 only by its js feature, as laye-scene takes it.」
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom_v02 = { package = "getrandom", version = "=0.2.17", features = ["js"] }
 
