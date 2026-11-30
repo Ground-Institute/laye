@@ -24,16 +24,22 @@ pub struct Etcd {
     token: std::sync::Mutex<Option<String>>,
 }
 
-/// A key's value, and the revision it was last written at.
-pub struct Kv {
-    pub value: Vec<u8>,
-    pub mod_revision: i64,
-}
+pub use laye_said::{Kv, Op};
 
-/// One thing a transaction does when every comparison holds.
-pub enum Op {
-    Put(String, Vec<u8>),
-    Delete(String),
+/// 「[Opus 5.5] etcd keeps what is said, for laye-front: the store laye-said's collections」
+/// 「[Opus 5.5] are kept in here, as a Durable Object is in C.」
+impl laye_said::Store for Etcd {
+    async fn get(&self, key: &str) -> Result<Option<Kv>, String> {
+        Etcd::get(self, key).await
+    }
+
+    async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>, String> {
+        Etcd::under(self, prefix).await
+    }
+
+    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool, String> {
+        Etcd::txn(self, unchanged, ops).await
+    }
 }
 
 impl Etcd {

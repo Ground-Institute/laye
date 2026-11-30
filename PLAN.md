@@ -2,11 +2,11 @@
 
 Each slice says what exists when it is done, then what proves it.
 
-## P2P2A2A_006 C holds what is said
+## 「[Opus 5.5] P2P2A2A_006 C holds what is said」
 
-Owner: Window.
+「[Opus 5.5] Owner: Window.」
 
-Of what was said on 2026-11-30, while q's front door answered 502 to everyone:
+「[Opus 5.5] Of what was said on 2026-11-30, while q's front door answered 502 to everyone:」
 
 "but wasnt the whole point for the cloudflare deployment to just like, be there when QNTX goes down?"
 
@@ -24,21 +24,21 @@ Of what was said on 2026-11-30, while q's front door answered 502 to everyone:
 
 "fully"
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
-- [ ] `P2P2A2A_A_006_01` What is said has laye's own address: a session says something to a name at laye.ground.institute, and `ground say` sends there, never to a node. On 2026-11-30 every `ground say` went to `https://api.q.sbvh.nl/a2a/<Name>/message:send`, and stopped when q's front door did.
-  Proof: `ground say` on l reaches its receiver with no request to api.q.sbvh.nl.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_006_01` What is said has laye's own address: a session says something to a name at laye.ground.institute, and `ground say` sends there, never to a node. On 2026-11-30 every `ground say` went to `https://api.q.sbvh.nl/a2a/<Name>/message:send`, and stopped when q's front door did.」
+  「[Opus 5.5] Proof: `ground say` on l reaches its receiver with no request to api.q.sbvh.nl.」
 
-- [ ] `P2P2A2A_A_006_02` C keeps what is said, itself, in its Durable Object's storage: who holds each name, what is said to a name, and the Task it is. Nothing of it waits on q, k, l, their etcd or QNTX. A sender is known by the did:key it signs with, which C checks itself.
-  Proof: with q stopped, one session says a sentence to another by name, and C answers with its Task.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_006_02` C keeps what is said, itself, in its Durable Object's storage: who holds each name, what is said to a name, and the Task it is. Nothing of it waits on q, k, l, their etcd or QNTX. A sender is known by the did:key it signs with, which C checks itself.」
+  「[Opus 5.5] Proof: with q stopped, one session says a sentence to another by name, and C answers with its Task.」
 
-- [ ] `P2P2A2A_A_006_03` A session watches C for what is said to it, over a WebSocket, as mycelia watches laye today: it proves its key, and is handed each Task as it is kept. mycelia holds that watch for the sessions on its machine.
-  Proof: with q stopped, the sentence above stands in the receiving session's ag within seconds.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_006_03` A session watches C for what is said to it, over a WebSocket, as mycelia watches laye today: it proves its key, and is handed each Task as it is kept. mycelia holds that watch for the sessions on its machine.」
+  「[Opus 5.5] Proof: with q stopped, the sentence above stands in the receiving session's ag within seconds.」
 
-- [ ] `P2P2A2A_A_006_04` A node is one more reader of what is said at C. What its agents are told reaches them from C, and nothing said waits on the node being up.
-  Proof: QNTX is stopped on q while two sessions speak through C; started again, q's agent receives what was said to it meanwhile.
+- [ ] 「[Opus 5.5] `P2P2A2A_A_006_04` A node is one more reader of what is said at C. What its agents are told reaches them from C, and nothing said waits on the node being up.」
+  「[Opus 5.5] Proof: QNTX is stopped on q while two sessions speak through C; started again, q's agent receives what was said to it meanwhile.」
 
-This is `P2P2A2A_A_001_01` and the speaking half of `P2P2A2A_A_005_04`, with C holding what is said rather than the etcd C does not reach.
+「[Opus 5.5] This is `P2P2A2A_A_001_01` and the speaking half of `P2P2A2A_A_005_04`, with C holding what is said rather than the etcd C does not reach.」
 
 ## P2P2A2A_005 C holds laye's name
 
@@ -56,7 +56,7 @@ Of what was said on 2026-11-26:
 
 "ok, so i want C to be the one"
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [x] `P2P2A2A_A_005_01` C says who administers laye.ground.institute, as the pbt it is deployed with says (Ground-Institute/laye.ground.institute `controls/laye.pbt`), and nothing else about anyone.
   Proof: on 2026-11-26 08:29 UTC `https://c.sbvh.nl/laye/administrator/teranos` answered `{"administers":true,"administrator":"teranos"}` and `/laye/administrator/nobody` answered `{"administers":false,"administrator":"nobody"}`.
@@ -103,7 +103,7 @@ Of what was said on 2026-11-22:
 
 "ok, just note it, and do it manuyally for now, but what we want of course is for ag to be handling these kinds of session specific things."
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [x] `P2P2A2A_A_004_01` What is collected reaches the person as it changes, not on the next time they ask.
   Proof: laye#22 (on q since 2026-11-22 08:33:51 UTC) and mycelia#3. A `ground say` at 09:35:18 was in mycelia's `collected`, which ag draws, at 09:35:19.
@@ -142,7 +142,7 @@ BUT LAYE DOES NOT REALLY OWN USER, THE QNTX WAY
 
 No grants, no other people, no Eve.
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [ ] `P2P2A2A_A_001_01` With QNTX stopped, one session says something to another session and it arrives, through laye.
   Proof: QNTX on the machine is stopped. One session says a sentence to another by name. The other session receives that sentence. QNTX is started again afterwards and was down the whole time.
@@ -199,7 +199,7 @@ Of what was said on 2026-11-16:
 
 "hm... i guess QNTX hosts them, but isnt exclusive host"
 
-The lines below are not quotes. Each is an interpretation and carries its id.
+「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
 - [ ] `P2P2A2A_A_003_01` Apple holds what laye is, said once in code: laye's CI registers its App IDs and turns their capabilities on through the App Store Connect API (teranos/ios-common `apple/apple.py`, reading `app/apple.json`). Nothing is clicked in the developer console. Creating the app in App Store Connect is the one step by hand: the API lists, reads and modifies apps, and creates none.
   - `laye.ground.institute`: AutoFill Credential Provider, Associated Domains, App Attest, App Groups, Data Protection, Push Notifications, Time Sensitive Notifications, Sign in with Apple, ID Verifier – Display Only, Location Push Service Extension, Trust Insights.

@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::apns::{Apns, Said};
 use crate::collected::{Collected, Collections};
-use crate::etcd::Op;
+use crate::etcd::{Etcd, Op};
 
 /// The tokens a person's phones start Live Activities by: `/island/phones/<person>/<token>`.
 pub const PHONES: &str = "/island/phones/";
@@ -67,6 +67,17 @@ pub fn renewed(since: u64, now: u64) -> bool {
     now.saturating_sub(since) >= RENEW
 }
 
+/// 「[Opus 5.5] How long laye waits for the app to hand back the token of an activity it」
+/// 「[Opus 5.5] started, before it takes it that none stands and starts one again. On q, on」
+/// 「[Opus 5.5] 2026-11-30, a start the app never answered held off every start for 5.8」
+/// 「[Opus 5.5] hours while four things waited on the person and nothing stood.」
+pub const ANSWERED: u64 = 3600;
+
+/// 「[Opus 5.5] Whether a start made at `at` went unanswered for so long that it is made again.」
+pub fn unanswered(at: u64, now: u64) -> bool {
+    now.saturating_sub(at) >= ANSWERED
+}
+
 /// What the app hands laye: a phone's token, or an activity's own with what it is of.
 #[derive(Deserialize)]
 pub struct Handed {
@@ -89,7 +100,7 @@ pub fn a_token(said: &str) -> bool {
 
 /// Keeps what the app handed for `person`.
 pub async fn keep(
-    held: &Collections<'_>,
+    held: &Collections<'_, Etcd>,
     person: &str,
     handed: &Handed,
     now: u64,
@@ -120,7 +131,7 @@ pub async fn keep(
             Op::Put(key, serde_json::to_vec(&stands).map_err(|e| e.to_string())?)
         }
     };
-    held.etcd.txn(&[], vec![op]).await.map(|_| ())
+    held.kept.txn(&[], vec![op]).await.map(|_| ())
 }
 
 /// 「[Opus 5.5] What was said, as one line: its words, cut at `at_most` characters.」
@@ -392,7 +403,7 @@ pub fn people_shown(roots: &[String], person: Option<String>) -> Vec<String> {
 ///
 /// 「[Opus 5.5] Beside every failure, the row of each thing done to an activity (told).」
 pub async fn show(
-    held: &Collections<'_>,
+    held: &Collections<'_, Etcd>,
     apns: &Apns,
     roots: &[String],
     now: u64,
@@ -403,7 +414,7 @@ pub async fn show(
         Ok(all) => all,
         Err(why) => return (vec![why], done),
     };
-    let stands: Vec<(String, Stands)> = match held.etcd.under(STANDS).await {
+    let stands: Vec<(String, Stands)> = match held.kept.under(STANDS).await {
         Ok(kvs) => kvs
             .into_iter()
             .filter_map(|(key, kv)| {
@@ -431,7 +442,7 @@ pub async fn show(
         let Some(state) = shown(waiting) else {
             continue;
         };
-        let phones = match held.etcd.under(&format!("{PHONES}{person}/")).await {
+        let phones = match held.kept.under(&format!("{PHONES}{person}/")).await {
             Ok(kvs) => kvs,
             Err(why) => {
                 failed.push(why);
@@ -450,11 +461,11 @@ pub async fn show(
                 continue;
             }
             // 「[Opus 5.5] Started once, until the app hands back the activity's own token,」
-            // 「[Opus 5.5] or until it is the next one's time.」
+            // 「[Opus 5.5] or until that start went unanswered for ANSWERED.」
             let started = format!("{STARTED}{phone}/{person}");
-            if let Ok(Some(kv)) = held.etcd.get(&started).await
+            if let Ok(Some(kv)) = held.kept.get(&started).await
                 && let Ok(at) = String::from_utf8_lossy(&kv.value).parse::<u64>()
-                && !renewed(at, now)
+                && !unanswered(at, now)
             {
                 continue;
             }
@@ -486,7 +497,7 @@ pub async fn show(
             match apns.say(&said).await {
                 Ok(_) => {
                     if let Err(why) = held
-                        .etcd
+                        .kept
                         .txn(&[], vec![Op::Put(started, now.to_string().into_bytes())])
                         .await
                     {
@@ -496,7 +507,7 @@ pub async fn show(
                     done.extend(told("start", person, waiting, now));
                 }
                 Err(Ok(refused)) if refused.gone() => {
-                    if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                    if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                         failed.push(why);
                     }
                 }
@@ -560,7 +571,7 @@ pub async fn show(
         match apns.say(&said).await {
             Ok(_) if event == "end" => {
                 done.extend(told("end", &person, &[], now));
-                if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                     failed.push(why);
                 }
             }
@@ -573,7 +584,7 @@ pub async fn show(
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
                     Ok(v) => {
-                        if let Err(why) = held.etcd.txn(&[], vec![Op::Put(key, v)]).await {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v)]).await {
                             failed.push(why);
                         }
                     }
@@ -581,7 +592,7 @@ pub async fn show(
                 }
             }
             Err(Ok(refused)) if refused.gone() => {
-                if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                     failed.push(why);
                 }
             }
@@ -842,6 +853,17 @@ mod tests {
         assert!(!renewed(1_000, 1_000 + RENEW - 1));
         assert!(renewed(1_000, 1_000 + RENEW));
         const { assert!(RENEW < 8 * 3600) };
+    }
+
+    // 「[Opus 5.5] A start the app never answered holds off the next for ANSWERED, not for」
+    // 「[Opus 5.5] RENEW: on q it held off every start for 5.8 hours while nothing stood.」
+    #[test]
+    fn a_start_never_answered_is_made_again_within_the_hour() {
+        let started = 1_796_006_518;
+        assert!(!unanswered(started, started + ANSWERED - 1));
+        assert!(unanswered(started, started + ANSWERED));
+        assert!(unanswered(started, 1_796_027_405), "5.8 hours, as on q");
+        const { assert!(ANSWERED < RENEW) };
     }
 
     // "yes, i want the live activity, its the point, an agent could know this"

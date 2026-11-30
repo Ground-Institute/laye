@@ -195,7 +195,7 @@ async fn the_same_ask_refused_at_once_is_kept_once() {
     let etcd = etcd("one-ask").await;
     let kv = store(&etcd.at);
     let held = Collections {
-        etcd: &kv,
+        kept: &kv,
         laye: LAYE,
     };
     for round in 0..10 {

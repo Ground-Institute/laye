@@ -151,21 +151,7 @@ impl Journeys {
 
 /// The person a door's session is, at this laye, and their level.
 pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String), String> {
-    let claims =
-        jwt::read(token).map_err(|e| format!("the door's session does not verify: {e}"))?;
-    if claims.iss != laye {
-        return Err(format!(
-            "the door's session is {}'s, and this laye is {laye}",
-            claims.iss
-        ));
-    }
-    if !claims.aud.iter().any(|a| a == AUD) {
-        return Err("the token is no door's session".into());
-    }
-    if claims.exp <= now {
-        return Err("the door's session is over".into());
-    }
-    Ok((claims.sub, claims.label))
+    laye_said::sessions::door_person_of(token, laye, now)
 }
 
 #[cfg(test)]

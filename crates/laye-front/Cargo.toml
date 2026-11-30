@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 laye-me = { path = "../laye-me" }
 laye-peer = { path = "../laye-peer" }
+laye-said = { path = "../laye-said" }
 libp2p-identity = { version = "=0.2.14", features = ["ed25519"] }
 sacred-error.workspace = true
 thiserror.workspace = true
