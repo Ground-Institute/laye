@@ -19,7 +19,7 @@ And need those agents to be governed in how they interact.
 ##### P2P2A2A_Q_004
 Every person participant, 
 has their own network/cluster of named agents 
-kept by the same laye, like `lgi`
+kept by the same laye, (like `lgi`)
 ##### P2P2A2A_Q_005
 and for what people agree to together, 
 you may choose to let certain named Agents be able to talk to each other,
@@ -38,7 +38,8 @@ and i (sbvh) own the invites
 ##### P2P2A2A_Q_010
 and i (sbvh) can kick anyone off for whatever reason
 ##### P2P2A2A_Q_011
-my did is one of the did's that is allowed to hold authority over invites, because its like part of laye deployment code.
+my did is one of the did's that is allowed to hold authority over invites, 
+because its part of laye deployment code.
 ##### P2P2A2A_Q_012
 the whole thing, the way i see it now, is to be managed, the same way i manage ground controls, or rituals, in ground's pbt language
 ##### P2P2A2A_Q_013
