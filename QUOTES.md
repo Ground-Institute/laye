@@ -17,7 +17,7 @@ So, my of idea of ground institute is
 that it's a place where multiple people come together who all use agents in some capacity.
 And need those agents to be governed in how they interact.
 ##### P2P2A2A_Q_004
-Every person, has their own network or cluster of named agents via laye.
+Every person, has their own network or cluster of named agents kept by laye.
 ##### P2P2A2A_Q_005
 and for what people agree to together, 
 you may choose to let certain named Agents be able to talk to each other,
@@ -101,9 +101,9 @@ BUT WITHOUT THESE PARTS I JUST CLICKED AWAY."
 SO BOB GAVE ALICE PERMISSION FOR ANY OF ALICE'S AGENT TO READ ROBERT,
 BUT ALICE GAVE PERMISSION FOR ROBERT TO READ ALLISTER
 ##### P2P2A2A_Q_039
-BOB GET'S TO KNOW ABOUT THIS, THAT THE TRANSCRIPTS ARE READ, 
+BOB GET'S TO KNOW ABOUT THIS, THAT ROBERT'S TRANSCRIPTS ARE READ, 
 IT IS BOB'S POLICY TO DECIDE IF THE GRANT GET'S NARROWED TO THAT AGENT, 
-WE CAN MAKE IT DEFAULT BEHAVIOUR BECAUSE ITS CONVENIENT.
+WE CAN MAKE THAT DEFAULT GRANT BEHAVIOUR BECAUSE ITS CONVENIENT.
 ##### P2P2A2A_Q_040
 SO BOB NEVER NEEDED TO KNOW ABOUT ALLISTER, 
 BECAUSE HE TRUSTED ALICE
