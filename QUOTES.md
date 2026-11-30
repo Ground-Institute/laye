@@ -59,7 +59,9 @@ the story of Bob being OK with Alice looking at the transcripts of its named Age
 the story of of Alice knowing it's ok to read transcripts of Robert by Bob and actually doing it.
 ##### P2P2A2A_Q_020
 the story of trusting Robert's historical record 
-somehow by running check we provide or using your own checks or simply reading the transcripts
+somehow by running check we provide 
+or using your own checks 
+or simply reading the transcripts
 ##### P2P2A2A_Q_021
 Stories 3,4,5, but for Bob looking into Allister
 ##### P2P2A2A_Q_022
