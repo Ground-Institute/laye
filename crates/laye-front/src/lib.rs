@@ -1039,7 +1039,7 @@ async fn as_person(
     Some(resp)
 }
 
-/// What waits for the agents a person sees: laye-said's, as C shows it too.
+/// 「[Opus 5.5] What waits for the agents a person sees: laye-said's, as C shows it too.」
 async fn collected_for(
     held: &collected::Collections<'_, etcd::Etcd>,
     person: &str,
