@@ -16,7 +16,7 @@ chrono = { version = "=0.4.45", default-features = false, features = ["std", "cl
 
 rand = "=0.8.5"
 chrono-tz = { version = "=0.10.4", default-features = false }
-# A signature a request carries (jwt.rs): EdDSA by the key its did:key names.
+# 「[Opus 5.5] A signature a request carries (jwt.rs): EdDSA by the key its did:key names.」
 base64 = "=0.22.1"
 libp2p-identity = { version = "=0.2.14", features = ["ed25519"] }
 thiserror.workspace = true
