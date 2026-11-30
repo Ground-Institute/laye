@@ -235,6 +235,26 @@ pub struct Tasked {
     pub did: String,
 }
 
+impl Tasked {
+    /// The Task, in A2A 1.0's ProtoJSON, as laye answers with it.
+    pub fn a2a(&self) -> Value {
+        json!({
+            "id": self.id,
+            "contextId": self.context,
+            "status": {
+                "state": self.state,
+                "message": {
+                    "messageId": format!("{}-said", self.id),
+                    "contextId": self.context,
+                    "taskId": self.id,
+                    "role": "ROLE_AGENT",
+                    "parts": [{ "text": self.says }],
+                },
+            },
+        })
+    }
+}
+
 /// A delivery, on a person's row until its agent takes it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct News {

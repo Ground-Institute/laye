@@ -15,16 +15,15 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
-// What is said, and whose key speaks for whom: laye-said's, kept in etcd here
-// and in C's Durable Object there.
-pub use laye_said::{collected, devices, wire};
+// What is said, whose key speaks for whom, and the signature a request carries:
+// laye-said's, kept in etcd here and in C's Durable Object there.
+pub use laye_said::{collected, devices, jwt, wire};
 mod connectors;
 pub mod door;
 pub mod etcd;
 pub mod invitations;
 pub mod island;
 mod issuer;
-pub mod jwt;
 mod mail;
 pub mod mycelia_door;
 pub mod names;
@@ -58,9 +57,6 @@ use tokio::task::JoinHandle;
 
 /// The scheme a signed request carries, as QNTX reads it.
 const SIGNED: &str = "Signed ";
-
-/// How long a session's signature may last, as QNTX allows (assertionMaxLife).
-const MAX_LIFE: u64 = 300;
 
 /// How long laye's own signature for one carried request lasts, as QNTX's
 /// primary signs (carriedLife).
@@ -2408,22 +2404,9 @@ async fn named(etcd: &etcd::Etcd, name: &str) -> Result<Option<(String, String)>
     }))
 }
 
-/// A Task laye answers with, in A2A 1.0's ProtoJSON.
+/// A Task laye answers with, in A2A 1.0's ProtoJSON: laye-said's, as C answers too.
 fn task_json(t: &collected::Tasked) -> serde_json::Value {
-    serde_json::json!({
-        "id": t.id,
-        "contextId": t.context,
-        "status": {
-            "state": t.state,
-            "message": {
-                "messageId": format!("{}-said", t.id),
-                "contextId": t.context,
-                "taskId": t.id,
-                "role": "ROLE_AGENT",
-                "parts": [{ "text": t.says }],
-            },
-        },
-    })
+    t.a2a()
 }
 
 /// Where laye's app is given a session for its key (app/web/laye.js).
@@ -3010,39 +2993,8 @@ async fn carry_upgrade(
 /// The session a signature is: its own key, for this origin, short-lived, and
 /// presented once. Else why not.
 fn who_signed(inner: &Inner, token: &str) -> Result<String, String> {
-    let claims = jwt::read(token).map_err(|e| format!("the signature does not verify: {e}"))?;
-    if claims.sub != claims.iss {
-        return Err(format!(
-            "{} signed for {}, and laye takes a key signing as itself",
-            claims.iss, claims.sub
-        ));
-    }
-    let for_here = claims
-        .aud
-        .iter()
-        .any(|aud| inner.config.public_origins.contains(aud));
-    if !for_here {
-        return Err(format!(
-            "the signature is for {:?}, and this is {:?}",
-            claims.aud, inner.config.public_origins
-        ));
-    }
     let now = now();
-    if claims.exp <= now {
-        return Err(format!("the signature ended at {}", claims.exp));
-    }
-    if claims.exp > now + MAX_LIFE {
-        return Err(format!(
-            "the signature lasts past the {MAX_LIFE} seconds one may"
-        ));
-    }
-    let id_ok = claims.jti.len() == 32 && claims.jti.bytes().all(|b| b.is_ascii_hexdigit());
-    if !id_ok {
-        return Err(format!(
-            "the signature's jti {:?} is not 16 bytes in hex",
-            claims.jti
-        ));
-    }
+    let claims = jwt::signer(token, &inner.config.public_origins, now)?;
     let mut seen = inner.seen.lock().unwrap_or_else(|p| p.into_inner());
     seen.retain(|_, until| *until > now);
     if seen.insert(claims.jti.clone(), claims.exp).is_some() {
