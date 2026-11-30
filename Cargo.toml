@@ -8,6 +8,7 @@ members = [
     "crates/laye-p2p",
     "crates/laye-peer",
     "crates/laye-protocol",
+    "crates/laye-said",
     "crates/laye-scene",
 ]
 # The app builds on its own: Tauri, and the targets a phone is.

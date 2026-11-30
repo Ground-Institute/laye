@@ -15,9 +15,10 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
-pub mod collected;
+// What is said, and whose key speaks for whom: laye-said's, kept in etcd here
+// and in C's Durable Object there.
+pub use laye_said::{collected, devices, wire};
 mod connectors;
-pub mod devices;
 pub mod door;
 pub mod etcd;
 pub mod invitations;
@@ -31,7 +32,6 @@ pub mod passkeys;
 pub mod roots;
 pub mod users;
 pub mod watched;
-pub mod wire;
 
 pub use issuer::Node;
 
@@ -333,7 +333,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns)
             {
                 let held = collected::Collections {
-                    etcd: &keys.etcd,
+                    kept: &keys.etcd,
                     laye: &inner.did,
                 };
                 let (failed, done) = island::show(&held, apns, &inner.roots.all(), now()).await;
@@ -352,7 +352,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 && let Some(keys) = &inner.passkeys
             {
                 let held = collected::Collections {
-                    etcd: &keys.etcd,
+                    kept: &keys.etcd,
                     laye: &inner.did,
                 };
                 for why in held.deliver_due(now()).await {
@@ -868,7 +868,7 @@ async fn as_person(
                 }
             };
             let held = collected::Collections {
-                etcd: &keys.etcd,
+                kept: &keys.etcd,
                 laye: &inner.did,
             };
             let (status, body) = act_on(inner, &held, &person, &level, Some(act), body).await;
@@ -919,7 +919,7 @@ async fn as_person(
                 }
             };
             let held = collected::Collections {
-                etcd: &keys.etcd,
+                kept: &keys.etcd,
                 laye: &inner.did,
             };
             let (status, answered) = act_on(
@@ -965,7 +965,7 @@ async fn as_person(
                 }
             };
             let held = collected::Collections {
-                etcd: &keys.etcd,
+                kept: &keys.etcd,
                 laye: &inner.did,
             };
             return Some(match island::keep(&held, &person, &handed, now()).await {
@@ -988,7 +988,7 @@ async fn as_person(
                 }
             };
             let held = collected::Collections {
-                etcd: &keys.etcd,
+                kept: &keys.etcd,
                 laye: &inner.did,
             };
             let (status, body) = if path == "/laye/collected" && get {
@@ -1038,7 +1038,7 @@ async fn as_person(
 
 /// Whether `person`, at `level`, sees and acts on what waits for `did`: the
 /// agent is theirs, or they are a root.
-async fn theirs(held: &collected::Collections<'_>, did: &str, person: &str, level: &str) -> bool {
+async fn theirs(held: &collected::Collections<'_, etcd::Etcd>, did: &str, person: &str, level: &str) -> bool {
     level == issuer::ROOT
         || held
             .person_of_agent(did)
@@ -1048,7 +1048,7 @@ async fn theirs(held: &collected::Collections<'_>, did: &str, person: &str, leve
 
 /// What waits for the agents a person sees.
 async fn collected_for(
-    held: &collected::Collections<'_>,
+    held: &collected::Collections<'_, etcd::Etcd>,
     person: &str,
     level: &str,
 ) -> (u16, serde_json::Value) {
@@ -1230,7 +1230,7 @@ const ADMIT_ON_PEER: &str = "/auth/laye/admit";
 /// 「[Opus 5.5] Cloudflare puts its own page over, and the node's words were lost under it.」
 async fn reach_approved(
     inner: &Inner,
-    held: &collected::Collections<'_>,
+    held: &collected::Collections<'_, etcd::Etcd>,
     did: &str,
     ids: &[String],
     person: &str,
@@ -1420,7 +1420,7 @@ const ACTS: [&str; 5] = ["release", "hold", "later", "cancel", "edit"];
 /// asks the node (QNTX server/collected.go).
 async fn act_on(
     inner: &Inner,
-    held: &collected::Collections<'_>,
+    held: &collected::Collections<'_, etcd::Etcd>,
     person: &str,
     level: &str,
     named: Option<&str>,
@@ -1798,9 +1798,9 @@ async fn user_of(etcd: &etcd::Etcd, person: &str) -> Option<String> {
     }
 }
 
-fn devices_of<'a>(inner: &'a Inner, keys: &'a passkeys::Passkeys) -> devices::Devices<'a> {
+fn devices_of<'a>(inner: &'a Inner, keys: &'a passkeys::Passkeys) -> devices::Devices<'a, etcd::Etcd> {
     devices::Devices {
-        etcd: &keys.etcd,
+        kept: &keys.etcd,
         approve_at: keys.at.origins.first().map_or("", String::as_str),
         laye: &inner.did,
     }
@@ -2476,7 +2476,7 @@ async fn reach_lacked(
         );
     }
     let held = collected::Collections {
-        etcd: &keys.etcd,
+        kept: &keys.etcd,
         laye: &inner.did,
     };
     let node = if lacked.node.is_empty() {
@@ -2553,7 +2553,7 @@ async fn key_unknown(
         );
     }
     let held = collected::Collections {
-        etcd: &keys.etcd,
+        kept: &keys.etcd,
         laye: &inner.did,
     };
     let node = if unknown.node.is_empty() {
@@ -2616,7 +2616,7 @@ struct ConnectorSaid {
 /// Collects what a connector said to a name, and answers its Task.
 async fn connector_said(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
     let held = collected::Collections {
-        etcd: &keys.etcd,
+        kept: &keys.etcd,
         laye: &inner.did,
     };
     let asked = match serde_json::from_slice::<ConnectorSaid>(body) {
@@ -2692,7 +2692,7 @@ async fn as_collections(
     headers: &[(String, String)],
 ) -> Option<Response<Body>> {
     let held = collected::Collections {
-        etcd: &keys.etcd,
+        kept: &keys.etcd,
         laye: &inner.did,
     };
     let path = parts.uri.path();

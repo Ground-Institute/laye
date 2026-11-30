@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::etcd::{Etcd, Op};
+use crate::{Op, Store};
 
 /// Whose a key is: `/keys/<did>`.
 pub const KEYS: &str = "/keys/";
@@ -96,15 +96,15 @@ fn plain(code: &str) -> String {
     }
 }
 
-pub struct Devices<'a> {
-    pub etcd: &'a Etcd,
+pub struct Devices<'a, K: Store> {
+    pub kept: &'a K,
     /// Where the person says yes: laye's page, at its first passkey origin.
     pub approve_at: &'a str,
     /// This laye's did:key.
     pub laye: &'a str,
 }
 
-impl Devices<'_> {
+impl<K: Store> Devices<'_, K> {
     /// A key asks to be signed in, naming its did:key and what it is called.
     pub async fn ask(&self, did: &str, label: &str, now: u64) -> Answer {
         let label = label.trim();
@@ -136,7 +136,7 @@ impl Devices<'_> {
         let at_user = format!("{BY_USER_CODE}{code}");
         let at_code = format!("{BY_DEVICE_CODE}{}", hashed(&device_code));
         match self
-            .etcd
+            .kept
             .txn(
                 &[(&at_user, 0)],
                 vec![Op::Put(at_user.clone(), record), Op::Put(at_code, pointer)],
@@ -164,7 +164,7 @@ impl Devices<'_> {
     async fn waiting(&self, user_code: &str, now: u64) -> Result<(Waiting, i64), Answer> {
         let at = format!("{BY_USER_CODE}{}", plain(user_code));
         let held = self
-            .etcd
+            .kept
             .get(&at)
             .await
             .map_err(|why| refused(503, "server_error", why))?
@@ -220,7 +220,7 @@ impl Devices<'_> {
             return refused(500, "server_error", "the yes was not written down");
         };
         match self
-            .etcd
+            .kept
             .txn(
                 &[(&at, revision)],
                 vec![Op::Put(at.clone(), record), Op::Put(key, kept)],
@@ -244,7 +244,7 @@ impl Devices<'_> {
     /// whose it now is, answered once.
     pub async fn token(&self, device_code: &str, now: u64) -> Answer {
         let at_code = format!("{BY_DEVICE_CODE}{}", hashed(device_code));
-        let pointer = match self.etcd.get(&at_code).await {
+        let pointer = match self.kept.get(&at_code).await {
             Ok(Some(held)) => held.value,
             Ok(None) => {
                 return refused(
@@ -271,7 +271,7 @@ impl Devices<'_> {
         };
         // Answered once: the sign-in goes, the key stays the person's.
         if let Err(why) = self
-            .etcd
+            .kept
             .txn(
                 &[],
                 vec![
@@ -291,8 +291,8 @@ impl Devices<'_> {
 }
 
 /// Whose a key is, when a person said yes to it at laye.
-pub async fn whose(etcd: &Etcd, did: &str) -> Result<Option<Yes>, String> {
-    match etcd.get(&format!("{KEYS}{did}")).await? {
+pub async fn whose<K: Store>(kept: &K, did: &str) -> Result<Option<Yes>, String> {
+    match kept.get(&format!("{KEYS}{did}")).await? {
         Some(held) => serde_json::from_slice(&held.value)
             .map(Some)
             .map_err(|e| format!("{KEYS}{did} does not read: {e}")),

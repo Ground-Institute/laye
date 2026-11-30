@@ -70,7 +70,7 @@ pub(crate) fn watch(inner: Arc<Inner>, person: String, level: String) -> Pushed 
             return;
         };
         let held = collected::Collections {
-            etcd: &keys.etcd,
+            kept: &keys.etcd,
             laye: &inner.did,
         };
         let prefix = format!("{}{}/", collected::COLLECTED, inner.did);
