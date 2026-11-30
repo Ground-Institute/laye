@@ -26,8 +26,8 @@ pub struct Etcd {
 
 pub use laye_said::{Kv, Op};
 
-/// etcd keeps what is said, for laye-front: the store laye-said's collections
-/// are kept in here, as a Durable Object is in C.
+/// 「[Opus 5.5] etcd keeps what is said, for laye-front: the store laye-said's collections」
+/// 「[Opus 5.5] are kept in here, as a Durable Object is in C.」
 impl laye_said::Store for Etcd {
     async fn get(&self, key: &str) -> Result<Option<Kv>, String> {
         Etcd::get(self, key).await
