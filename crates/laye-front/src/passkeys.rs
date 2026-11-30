@@ -737,18 +737,5 @@ pub async fn shown_of(etcd: &Etcd, person: &str) -> Result<Option<Shown>, String
 /// The person a session is, when it is this laye's and still lasts: who,
 /// their level, and until when.
 pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String, u64), String> {
-    let claims = jwt::read(token).map_err(|e| format!("the session does not verify: {e}"))?;
-    if claims.iss != laye {
-        return Err(format!(
-            "the session is {}'s, and this laye is {laye}",
-            claims.iss
-        ));
-    }
-    if !claims.aud.iter().any(|a| a == SESSION_AUD) {
-        return Err("the token is no person's session".into());
-    }
-    if claims.exp <= now {
-        return Err("the session is over".into());
-    }
-    Ok((claims.sub, claims.label, claims.exp))
+    laye_said::sessions::person_of(token, laye, now)
 }

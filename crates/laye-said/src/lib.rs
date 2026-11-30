@@ -9,6 +9,7 @@ pub mod collected;
 pub mod devices;
 pub mod jwt;
 pub mod names;
+pub mod sessions;
 pub mod wire;
 
 // "and what get's sent to sentry or anything else , is the user experience of an error,"
