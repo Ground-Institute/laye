@@ -1,6 +1,6 @@
 # laye, the app
 
-> think of laye like an authentication app
+> think of laye as an authentication app
 
 > auth and identity
 
