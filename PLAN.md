@@ -25,7 +25,6 @@ Of what was said on 2026-11-22:
 
 "yeah, this is what needs to be happening anyways."
 
-"mycelia jusk asked for my finger twice in a row"
 
 "YOU, not me, but YOU, its DECIDED, WE WANT THIS"
 
