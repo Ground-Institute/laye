@@ -23,14 +23,6 @@ Of what was said on 2026-11-22:
 
 "like a place where i can interact per collection, and move things around so i can set the chronological order, or exact timing if i want."
 
-"yeah, this is what needs to be happening anyways."
-
-
-"YOU, not me, but YOU, its DECIDED, WE WANT THIS"
-
-"but why am i not the one to admit, through ag ?"
-
-"ok, just note it, and do it manuyally for now, but what we want of course is for ag to be handling these kinds of session specific things."
 
 「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
