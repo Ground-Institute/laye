@@ -78,3 +78,38 @@ Still done by a person:
   - `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_CONTENT`
 
 The provisioning profile is made by CI (ios-common's `apple/apple.py`) against the certificate in `IOS_CERTIFICATE`.
+
+## P2P2A2A_003 laye, the app
+
+Of what was said on 2026-11-16:
+
+"think of laye like an authentication app"
+"auth and identity"
+
+"i have an idea, lets just use the ground institute unicode symbol as symbol of laye, but, its the sphere turning into it in 3d and locking into place, as to signnify,"
+
+"you are connected to laye"
+
+"i want to"
+"spend some time now"
+"really underrstaning what we need"
+
+
+"and i want laye to have this."
+
+"i want laye to also be tht A2A layer collections get placed into and be added or removed from and be released."
+
+"i want it. so i can signal to other people if i am near my agent fleet"
+"If i am near my laptop and have connectivity, i can be considered near"
+"near is within 20m"
+"between 20 and 200 is close"
+
+"i think that the magic island should in a sense be responsibility of laye"
+"well, like, even collections and the idea of approval packs, it would also move to laye"
+
+"i really like having the island be available to both the existing QNTX App and laye now as well,"
+"i feel like there is a good argument to put the island into its own repo, and a generalised thing all other projects of mine use that would be using it, and the same really goes for everything else that laye app would be using from QNTX-App"
+
+"it means the agents, interacting with them"
+"so laye would not be owning llm gateway type stuff or other of that kind of automation i guess"
+"hm... i guess QNTX hosts them, but isnt exclusive host"
