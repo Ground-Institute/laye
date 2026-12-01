@@ -12,7 +12,7 @@ Each slice says what exists when it is done, then what proves it.
 
 "invevitably?"
 
-"ok, but i wanted laye to own A2A, in a proper way."
+
 
 "so comms stay online, even when working on a QNTX heavily"
 
