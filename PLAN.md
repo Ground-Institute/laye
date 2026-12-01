@@ -14,11 +14,9 @@ Of what was said on 2026-11-22:
 "another issue is, that when i press it, it doesnt make me go to the actual collection, which is a real ux error"
 
 "it would be cool right? the combination of ag and the live activity seems powerful."
-
 "but what i also miss is, seeing the ones that are here right now, on my own machine, why those dont show up in the live activity."
 
 "what if i could have an interface, where i see all collections waiting for me, so not just one."
-
 "like a place where i can interact per collection, and move things around so i can set the chronological order, or exact timing if i want."
 
 
@@ -44,10 +42,6 @@ Of what was said on 2026-11-22:
 
 - [ ] `P2P2A2A_A_004_07` What is particular to one session is the person's to do in ag, in their session: admitting an agent laye does not know is one. A release to an agent not admitted at laye shows on its line in ag as a press to admit it; the press admits it in the person's session, and the release goes on. A key admits sessions as ground does now, and is never the only way.
   Proof: a session whose key laye has not admitted is said to; releasing it in ag offers to admit it; one press admits it and the other session receives what was said. On 2026-11-22 Window was admitted by hand instead (`/auth/admit` signed by the key the person said yes to), because there was no such press.
-
-## P2P2A2A_002 Laye in front of QNTX
-
-This is first. Of P2P2A2A_Q_001 and P2P2A2A_Q_002, and of what was said on 2026-11-15:
 
 ## P2P2A2A_001 One person's agent reads another person's agent
 
