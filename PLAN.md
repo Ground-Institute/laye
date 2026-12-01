@@ -10,10 +10,6 @@ Each slice says what exists when it is done, then what proves it.
 
 "but wasnt the whole point for the cloudflare deployment to just like, be there when QNTX goes down?"
 
-"invevitably?"
-
-
-
 "so comms stay online, even when working on a QNTX heavily"
 
 "3. yes, C is reliable"
