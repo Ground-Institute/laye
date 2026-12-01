@@ -82,7 +82,6 @@ No grants, no other people, no Eve.
 Of what was said on 2026-11-16:
 
 "think of laye like an authentication app"
-
 "auth and identity"
 
 "i have an idea, lets just use the ground institute unicode symbol as symbol of laye, but, its the sphere turning into it in 3d and locking into place, as to signnify,"
