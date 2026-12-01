@@ -1,3 +1,3 @@
 # laye
 
-A2A
+Distributed A2A over different machines, networks, providers and part
