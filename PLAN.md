@@ -92,18 +92,12 @@ Of what was said on 2026-11-16:
 "spend some time now"
 "really underrstaning what we need"
 
-"and not have to go back to this many times over"
 
 "and i want laye to have this."
 
 "i want laye to also be tht A2A layer collections get placed into and be added or removed from and be released."
 
-"but not approval packs, the packs are QNTX"
-
-"which i want it to."
-
 "i want it. so i can signal to other people if i am near my agent fleet"
-
 "If i am near my laptop and have connectivity, i can be considered near"
 
 "near is within 20m"
