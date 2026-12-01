@@ -8,17 +8,10 @@ Each slice says what exists when it is done, then what proves it.
 
 「[Opus 5.5] Of what was said on 2026-11-30, while q's front door answered 502 to everyone:」
 
-"but wasnt the whole point for the cloudflare deployment to just like, be there when QNTX goes down?"
-
+"The whole point for the cloudflare deployment to just like, be there when QNTX goes down?"
 "so comms stay online, even when working on a QNTX heavily"
+"C is reliable"
 
-"3. yes, C is reliable"
-
-"now it's becoming yours"
-
-"ok, i accept this"
-
-"fully"
 
 「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
 
