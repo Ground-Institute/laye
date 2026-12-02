@@ -1,7 +1,6 @@
 # Plan
 
-Each slice says what exists when it is done, then what proves it.
-
+- [ ] 
 
 ## P2P2A2A_004 Every collection waiting on a person, in one place
 
