@@ -1,7 +1,5 @@
 # Plan
 
-- [ ] 
-"another issue is, that when i press it, it doesnt make me go to the actual collection, which is a real ux error"
 
 ## P2P2A2A_004 Every collection waiting on a person, in one place
 
