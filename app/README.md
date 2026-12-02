@@ -1,11 +1,5 @@
 # laye, the app
 
-> think of laye as an authentication app
-
-> auth and identity
-
-> laye is calm
-
 The key you are is made in the app and never leaves it. An account proves
 itself once, in the provider ceremony, and the binding the ceremony signs is
 held beside the key. A node's login page at `laye.ground.institute` hands its
