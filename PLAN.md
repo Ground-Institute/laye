@@ -15,30 +15,6 @@ Of what was said on 2026-11-22:
 "what if i could have an interface, where i see all collections waiting for me, so not just one."
 "like a place where i can interact per collection, and move things around so i can set the chronological order, or exact timing if i want."
 
-
-「[Opus 5.5] The lines below are not quotes. Each is an interpretation and carries its id.」
-
-- [x] `P2P2A2A_A_004_01` What is collected reaches the person as it changes, not on the next time they ask.
-  Proof: laye#22 (on q since 2026-11-22 08:33:51 UTC) and mycelia#3. A `ground say` at 09:35:18 was in mycelia's `collected`, which ag draws, at 09:35:19.
-
-- [ ] `P2P2A2A_A_004_02` One collection: what a node collects for an agent is placed into laye, as `_003_06` says. QNTX keeps none of its own (`server/collected.go`); a GitHub or room wake for an agent is collected at laye like anything an agent says.
-  Proof: a merge GitHub tells Lamplighter of stands in ag and at `/laye/collected`; QNTX's `collected list` is empty.
-
-- [ ] `P2P2A2A_A_004_03` Each thing said has its own time and its own place in the order. What waits for an agent is no longer one due for all of it: the person moves one before another, or sets one to a moment, and it is delivered then, in that order.
-  Proof: three things wait for one agent; the person puts the last first and sets one to 14:00; the agent receives them in that order, the one set at 14:00.
-
-- [ ] `P2P2A2A_A_004_04` One page with every collection waiting on the person, at laye: each agent's, what it holds, and every act on it (release, hold, later, cancel, edit, move, set a time), held up to date by `/laye/collected/watch`.
-  Proof: with things waiting for three agents, the page shows all three; an act on one shows on the page, in ag and on the phone within seconds.
-
-- [ ] `P2P2A2A_A_004_05` The phone reads laye: the Live Activity stands for what waits at laye, the ones from this machine too. A tap opens that collection on the page. A delay shows until when before it leaves.
-  Proof: a `ground say` on l stands on the phone; tapping it opens its collection; delaying it shows its new time and the node holds it until then.
-
-- [ ] `P2P2A2A_A_004_06` A mycelia restart costs no finger: what ag was paired with outlives mycelia, and is still given to nothing but a press in ag.
-  Proof: mycelia is installed again; the next press in each session's ag asks no finger; a process that is not ag asking mycelia's socket is still refused.
-
-- [ ] `P2P2A2A_A_004_07` What is particular to one session is the person's to do in ag, in their session: admitting an agent laye does not know is one. A release to an agent not admitted at laye shows on its line in ag as a press to admit it; the press admits it in the person's session, and the release goes on. A key admits sessions as ground does now, and is never the only way.
-  Proof: a session whose key laye has not admitted is said to; releasing it in ag offers to admit it; one press admits it and the other session receives what was said. On 2026-11-22 Window was admitted by hand instead (`/auth/admit` signed by the key the person said yes to), because there was no such press.
-
 ## P2P2A2A_001 One person's agent reads another person's agent
 
 Of P2P2A2A_Q_018, P2P2A2A_Q_019, P2P2A2A_Q_021, and P2P2A2A_Q_025 to P2P2A2A_Q_040.
