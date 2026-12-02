@@ -113,3 +113,8 @@ Of what was said on 2026-11-16:
 "it means the agents, interacting with them"
 "so laye would not be owning llm gateway type stuff or other of that kind of automation i guess"
 "hm... i guess QNTX hosts them, but isnt exclusive host"
+
+---
+
+
+- [ ] "another island issue is, that when i press it, it doesnt make me go to the actual collection, which is a real ux error"
