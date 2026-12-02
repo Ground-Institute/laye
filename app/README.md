@@ -85,11 +85,6 @@ Of what was said on 2026-11-16:
 "you are connected to laye"
 
 
-"i want it. so i can signal to other people if i am near my agent fleet"
-"If i am near my laptop and have connectivity, i can be considered near"
-"near is within 20m"
-"between 20 and 200 is close"
-
 "i think that the magic island should in a sense be responsibility of laye"
 "well, like, even collections and the idea of approval packs, it would also move to laye"
 
