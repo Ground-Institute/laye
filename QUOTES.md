@@ -76,11 +76,9 @@ The intended act of speaking happening
 and the release of the word 
 being controlled by a human 
 who's agent would be impacted (inbound).
-##### P2P2A2A_Q_025-0
+##### P2P2A2A_Q_025-027
 SUPPOSE I AM ALICE
-##### P2P2A2A_Q_026
 I WANT ALLISTER TO SPEAK TO ROBERT
-##### P2P2A2A_Q_027
 HOW DO I KNOW ROBERT?
 ##### P2P2A2A_Q_028
 IT MEANS ALICE READS ROBERT'S TRANSCRIPTS,
