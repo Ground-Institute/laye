@@ -9,7 +9,6 @@ Of what was said on 2026-11-22:
 
 "i see, so it's workable now, but isn't spectacular to demo or be a daily driver, this is very much an early prototype of the core idea."
 
-
 "it would be cool right? the combination of ag and the live activity seems powerful."
 "but what i also miss is, seeing the ones that are here right now, on my own machine, why those dont show up in the live activity."
 
