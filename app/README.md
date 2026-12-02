@@ -87,8 +87,7 @@ Of what was said on 2026-11-16:
 "The magic island should be responsibility of laye"
 "Even collections and approval packs, it's laye's"
 
-"i really like having the island be available to both the existing QNTX App and laye now as well,"
-"i feel like there is a good argument to put the island into its own repo, and a generalised thing all other projects of mine use that would be using it, and the same really goes for everything else that laye app would be using from QNTX-App"
+
 
 "it means the agents, interacting with them"
 "so laye would not be owning llm gateway type stuff or other of that kind of automation i guess"
