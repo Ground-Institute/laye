@@ -1,8 +1,8 @@
 # laye
 
-Distributed A2A over different machines, networks, providers and participants.
+Distributed over different machines, networks, providers and participants.
 
-"i want laye to also be the A2A layer collections get placed into and be added or removed from and be released."
+"i want laye to also be the A2A layer, collections get placed into and be added or removed from and be released."
 
 - "it means the agents, interacting with them (the collections)"
 - "so laye would not be owning llm gateway type stuff or other of that kind of automation"
