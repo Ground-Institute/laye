@@ -9,5 +9,6 @@ Distributed A2A over different machines, networks, providers and participants.
 
 
 "it means the agents, interacting with them (the collections)"
-"so laye would not be owning llm gateway type stuff or other of that kind of automation i guess"
+"so laye would not be owning llm gateway type stuff or other of that kind of automation"
 "hm... i guess QNTX hosts them, but isnt exclusive host"
+
