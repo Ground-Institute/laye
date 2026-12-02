@@ -84,8 +84,7 @@ Of what was said on 2026-11-16:
 
 "you are connected to laye"
 
-
-"i think that the magic island should in a sense be responsibility of laye"
+"i think that the magic island should be responsibility of laye"
 "well, like, even collections and the idea of approval packs, it would also move to laye"
 
 "i really like having the island be available to both the existing QNTX App and laye now as well,"
