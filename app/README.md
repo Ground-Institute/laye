@@ -85,7 +85,7 @@ Of what was said on 2026-11-16:
 "you are connected to laye"
 
 "i think that the magic island should be responsibility of laye"
-"well, like, even collections and the idea of approval packs, it would also move to laye"
+"well, like, even collections and the idea of approval packs, it's also laye's"
 
 "i really like having the island be available to both the existing QNTX App and laye now as well,"
 "i feel like there is a good argument to put the island into its own repo, and a generalised thing all other projects of mine use that would be using it, and the same really goes for everything else that laye app would be using from QNTX-App"
