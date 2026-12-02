@@ -8,4 +8,5 @@ Distributed over different machines, networks, compute, providers and participan
 - "so laye would not be owning llm gateway type stuff or other of that kind of automation"
 - "hm... i guess QNTX hosts them, but isn't exclusive host, herder-core would be another one."
 
-See [[QUOTES]]
+See [[QUOTES]] and [[PLAN]]
+
