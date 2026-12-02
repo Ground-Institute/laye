@@ -84,13 +84,6 @@ Of what was said on 2026-11-16:
 
 "you are connected to laye"
 
-"i want to"
-"spend some time now"
-"really underrstaning what we need"
-
-
-"and i want laye to have this."
-
 "i want laye to also be tht A2A layer collections get placed into and be added or removed from and be released."
 
 "i want it. so i can signal to other people if i am near my agent fleet"
