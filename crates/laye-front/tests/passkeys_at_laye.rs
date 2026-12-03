@@ -1602,6 +1602,56 @@ async fn two_routes_of_one_person_reach_one_user() {
     );
 }
 
+// "its the move of User from QNTX to laye bro, so laye truly owns identity"
+//
+/// 「[Opus 5.5] A person who proved their name and photo by one route is shown by them when」
+/// 「[Opus 5.5] they sign in by another, and nothing is written under the other.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_is_shown_the_same_by_whichever_route_they_sign_in() {
+    let etcd = etcd("shown-user").await;
+    let node = laye_me::fresh();
+    let by_key = laye_me::fresh();
+    let by_account = laye_me::fresh();
+    let account = "github:1";
+    let roots = vec![did(&by_key), account.to_string()];
+    let front = laye("shown-user", &etcd.at, roots, vec![hex(&public(&node))]).await;
+
+    let mut first = Authenticator::new();
+    assert_eq!(enrol(front, AT_RP, &by_key, &[], &first).await.status, 200);
+    let mut second = Authenticator::new();
+    let proof = binding(&node, &by_account, account);
+    let held = [proof];
+    let made = enrol(front, AT_RP, &by_account, &held, &second).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let session = sign_in(front, AT_RP, &mut second).await.cookie.unwrap();
+    let shown =
+        json!({ "name": "Brandon", "picture": "https://example.com/me.png", "account": "onf" });
+    let kept = ask(
+        front,
+        RP,
+        "POST",
+        "/laye/person",
+        &session,
+        &json!({ "binding": held[0], "shown": shown }).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.status, 200, "{}", kept.text);
+
+    let session = sign_in(front, AT_RP, &mut first).await.cookie.unwrap();
+    let me = ask(front, RP, "GET", "/laye/passkey/me", &session, "")
+        .await
+        .unwrap();
+    assert_eq!(me.body["person"], did(&by_key), "{}", me.text);
+    assert_eq!(me.body["name"], "Brandon", "{}", me.text);
+    assert_eq!(me.body["picture"], "https://example.com/me.png");
+    let under_the_key = kept_at(&etcd.at, &format!("/people/{}", did(&by_key))).await;
+    assert!(
+        under_the_key.is_none_or(|kept| !String::from_utf8_lossy(&kept).contains("Brandon")),
+        "what another route was told was kept under this one"
+    );
+}
+
 /// 「[Fable 5.2] A passkey made before laye kept Users gets its person a User the next time」
 /// 「[Fable 5.2] it signs in, and a sign-in after that writes nothing new.」
 #[tokio::test(flavor = "multi_thread")]

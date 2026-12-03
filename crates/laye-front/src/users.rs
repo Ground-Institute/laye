@@ -81,6 +81,15 @@ impl User {
             || self.accounts.iter().any(|a| a.canonical_id == route)
     }
 
+    /// 「[Opus 5.5] Every route that reaches this User: its accounts, then its keys.」
+    pub fn routes(&self) -> Vec<String> {
+        self.accounts
+            .iter()
+            .map(|a| a.canonical_id.clone())
+            .chain(self.keys.iter().map(|k| k.did.clone()))
+            .collect()
+    }
+
     /// 「[Fable 5.2] The route written onto the User as the key or the account it is, the」
     /// 「[Fable 5.2] newest binding over the last. Whether anything changed.」
     fn hold(&mut self, route: &str, origin: &str, binding: Option<&SignedBinding>) -> bool {
