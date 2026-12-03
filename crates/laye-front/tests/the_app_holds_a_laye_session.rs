@@ -283,6 +283,30 @@ async fn the_app_is_given_a_session_and_its_island_keeps_the_phone() {
     assert_eq!(kept.status, 200, "{}", kept.text);
 }
 
+// "My phone?"
+// "Like a week"
+#[tokio::test]
+async fn the_apps_session_lasts_a_week() {
+    let store = etcd("app-session-week").await;
+    let key = laye_me::fresh();
+    let at = laye("app-session-week", &store.at, vec![did(&key)], Vec::new()).await;
+
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    let until = given.body["until"].as_u64().unwrap();
+    let week = 7 * 24 * 3600;
+    assert!(
+        until >= before + week && until <= before + week + 60,
+        "the app's session lasts until {until}, not a week after {before}"
+    );
+}
+
 #[tokio::test]
 async fn a_key_laye_does_not_know_is_given_no_session() {
     let store = etcd("app-stranger").await;

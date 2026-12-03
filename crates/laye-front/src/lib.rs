@@ -586,12 +586,19 @@ async fn as_person(
                 }
             };
             let t = now();
-            match passkeys::session_of(&person, level, &inner.did, &inner.key, t) {
+            match passkeys::session_of(
+                &person,
+                level,
+                &inner.did,
+                &inner.key,
+                t,
+                passkeys::APP_SESSION_LIFE,
+            ) {
                 Ok(token) => passkeys::Answer {
                     status: 200,
                     body: serde_json::json!({
                         "person": person, "level": level, "session": token,
-                        "until": t + passkeys::SESSION_LIFE,
+                        "until": t + passkeys::APP_SESSION_LIFE,
                     }),
                     session: Some(token),
                 },
