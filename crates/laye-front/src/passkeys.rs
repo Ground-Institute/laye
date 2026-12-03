@@ -35,7 +35,7 @@ pub const PEOPLE: &str = "/people/";
 const CEREMONY_LIFE: u64 = 300;
 /// How long a person's session lasts.
 pub const SESSION_LIFE: u64 = 3600;
-/// How long the session laye's app is given for its key lasts: the phone's.
+/// 「[Opus 5.5] How long the session laye's app is given for its key lasts: the phone's.」
 /// "My phone?"
 /// "Like a week"
 pub const APP_SESSION_LIFE: u64 = 7 * 24 * 3600;
