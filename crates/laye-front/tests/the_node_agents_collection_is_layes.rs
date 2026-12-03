@@ -516,3 +516,81 @@ async fn what_is_due_goes_by_itself_and_the_rest_waits_the_wait_after_it() {
         now + laye_front::collected::WAIT
     );
 }
+
+// "its the move of User from QNTX to laye bro, so laye truly owns identity"
+// "they are all me."
+//
+/// 「[Opus 5.5] What waits on a person is theirs by any route of their User, and by its id:」
+/// 「[Opus 5.5] to see, to act on, and on their row. It is nobody else's, and a route no User」
+/// 「[Opus 5.5] holds is only itself.」
+#[tokio::test]
+async fn what_waits_is_a_persons_by_any_route_of_their_user() {
+    let etcd = etcd("one-human").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let put =
+        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec());
+    kv.txn(
+        &[],
+        vec![
+            put(&format!("/routes/{PERSON}"), "one"),
+            put("/routes/github:1", "one"),
+            put("/routes/github:2", "another"),
+        ],
+    )
+    .await
+    .unwrap();
+    let whose = Whose {
+        person: PERSON.into(),
+        node: true,
+        quiet: false,
+    };
+    held.collect(
+        LAMPLIGHTER,
+        "Lamplighter",
+        "did:key:z6MkAlder",
+        "Alder",
+        "the build is green",
+        &[],
+        "c1",
+        &whose,
+        1_795_000_000,
+    )
+    .await
+    .unwrap();
+    for theirs in [PERSON, "github:1", "one"] {
+        assert!(held.theirs(LAMPLIGHTER, theirs, "USER").await, "{theirs}");
+    }
+    for not in ["github:2", "another", "github:3", ""] {
+        assert!(!held.theirs(LAMPLIGHTER, not, "USER").await, "{not}");
+    }
+
+    held.act(
+        LAMPLIGHTER,
+        None,
+        &Act::Release {
+            ids: Vec::new(),
+            says: None,
+        },
+        "github:1",
+        1_795_000_060,
+    )
+    .await
+    .unwrap();
+    let now = 1_795_000_061;
+    for theirs in [PERSON, "github:1", "one"] {
+        let row = held.row(theirs, now).await.unwrap();
+        assert_eq!(row.len(), 1, "{theirs}");
+        let id = row[0]["id"].as_str().unwrap();
+        let seen = held.detail(id, "did:key:z6MkAsker", Some(theirs)).await;
+        assert!(seen.unwrap().is_some(), "{theirs}");
+        let not = held.detail(id, "did:key:z6MkAsker", Some("github:2")).await;
+        assert!(not.unwrap().is_none());
+    }
+    for not in ["github:2", "github:3", ""] {
+        assert!(held.row(not, now).await.unwrap().is_empty(), "{not}");
+    }
+}
