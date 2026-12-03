@@ -9,6 +9,7 @@ pub mod collected;
 pub mod devices;
 pub mod jwt;
 pub mod names;
+pub mod people;
 pub mod sessions;
 pub mod wire;
 
