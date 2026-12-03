@@ -1465,6 +1465,50 @@ async fn act_on(
 /// a key they said yes to; kept, they show while the node is down too.
 /// Nothing here asks the person to do anything.
 async fn shown_for(inner: &Inner, keys: &passkeys::Passkeys, person: &str) -> passkeys::Shown {
+    let mut shown = shown_by_route(inner, keys, person).await;
+    // "its the move of User from QNTX to laye bro, so laye truly owns identity"
+    // 「[Opus 5.5] One human is shown as one: what this route was never told is what another」
+    // 「[Opus 5.5] route of their User was. It is not kept under this one, so it stays as it is」
+    // 「[Opus 5.5] there. A name that is only the account is none a person was told by.」
+    let unnamed = shown.name.is_empty() || shown.name == shown.account;
+    if !unnamed && !shown.picture.is_empty() {
+        return shown;
+    }
+    let routes = match users::reached(&keys.etcd, person).await {
+        Ok(Some(user)) => user.routes(),
+        Ok(None) => return shown,
+        Err(why) => {
+            eprintln!("laye-front: no User was read for {person}: {why}");
+            return shown;
+        }
+    };
+    let mut named = !unnamed;
+    for route in routes.iter().filter(|r| r.as_str() != person) {
+        let other = match passkeys::shown_of(&keys.etcd, route).await {
+            Ok(Some(other)) => other,
+            Ok(None) => continue,
+            Err(why) => {
+                eprintln!("laye-front: {why}");
+                continue;
+            }
+        };
+        if !named && !other.name.is_empty() && other.name != other.account {
+            shown.name = other.name;
+            named = true;
+        }
+        if shown.picture.is_empty() {
+            shown.picture = other.picture;
+        }
+    }
+    shown
+}
+
+/// 「[Opus 5.5] What a person is shown as by the one route that admitted them.」
+async fn shown_by_route(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    person: &str,
+) -> passkeys::Shown {
     let mut shown = passkeys::shown_of(&keys.etcd, person)
         .await
         .ok()
@@ -1533,13 +1577,21 @@ async fn record_of(
     person: &str,
 ) -> Option<serde_json::Value> {
     let theirs = keys.etcd.under(devices::KEYS).await.ok()?;
-    let key = theirs.iter().find_map(|(at, kv)| {
-        let yes: devices::Yes = serde_json::from_slice(&kv.value).ok()?;
-        if yes.person != person {
-            return None;
+    let mut key = None;
+    for (at, kv) in &theirs {
+        let Ok(yes) = serde_json::from_slice::<devices::Yes>(&kv.value) else {
+            continue;
+        };
+        match laye_said::people::same(&keys.etcd, &yes.person, person).await {
+            Ok(true) => {
+                key = at.strip_prefix(devices::KEYS).map(str::to_string);
+                break;
+            }
+            Ok(false) => {}
+            Err(why) => eprintln!("laye-front: whether {at} is {person}'s was not read: {why}"),
         }
-        at.strip_prefix(devices::KEYS).map(str::to_string)
-    })?;
+    }
+    let key = key?;
     let resp = forward(
         inner,
         hyper::Version::HTTP_11,
