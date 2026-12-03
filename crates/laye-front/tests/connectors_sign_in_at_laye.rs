@@ -381,6 +381,7 @@ async fn introspected(at: &At, token: &str) -> Answer {
             iat: now,
             jti: laye_front::jwt::fresh_jti(),
             label: String::new(),
+            ..Default::default()
         },
     )
     .unwrap();

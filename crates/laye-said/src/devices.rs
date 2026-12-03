@@ -39,6 +39,21 @@ pub struct Yes {
     pub at: u64,
     /// The laye the person said yes at.
     pub by: String,
+    /// 「[Opus 5.5] The route they came in by when they said it: `person` is who they are.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub route: String,
+}
+
+impl Yes {
+    /// 「[Opus 5.5] What they are shown as is kept by the route they came in by. A yes said」
+    /// 「[Opus 5.5] before it named one has it as its person.」
+    pub fn shown_by(&self) -> &str {
+        if self.route.is_empty() {
+            &self.person
+        } else {
+            &self.route
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -197,7 +212,14 @@ impl<K: Store> Devices<'_, K> {
     }
 
     /// The person, in their passkey session, says yes: the key is theirs.
-    pub async fn approve(&self, user_code: &str, person: &str, level: &str, now: u64) -> Answer {
+    pub async fn approve(
+        &self,
+        user_code: &str,
+        person: &str,
+        route: &str,
+        level: &str,
+        now: u64,
+    ) -> Answer {
         let (mut waiting, revision) = match self.waiting(user_code, now).await {
             Ok(w) => w,
             Err(answer) => return answer,
@@ -211,6 +233,11 @@ impl<K: Store> Devices<'_, K> {
             label: format!("{} {}", waiting.label, waiting.user_code),
             at: now,
             by: self.laye.into(),
+            route: if route == person {
+                String::new()
+            } else {
+                route.into()
+            },
         };
         waiting.yes = Some(yes.clone());
         let at = format!("{BY_USER_CODE}{}", waiting.user_code);

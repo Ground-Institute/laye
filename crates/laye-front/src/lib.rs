@@ -51,6 +51,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use laye_me::Keypair;
+use laye_said::sessions::Who;
 use sacred_error::Error;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
@@ -453,19 +454,10 @@ fn named_by(origin: &str, host: &str) -> bool {
         .is_some_and(|(_, name)| name.trim_end_matches('/') == host)
 }
 
-/// The person a request's session cookie is, at this laye.
-fn person_asking(
-    inner: &Inner,
-    parts: &hyper::http::request::Parts,
-) -> Result<(String, String), String> {
-    session_asking(inner, parts).map(|(person, level, _)| (person, level))
-}
-
-/// The person a request's session cookie is, their level, and until when.
-fn session_asking(
-    inner: &Inner,
-    parts: &hyper::http::request::Parts,
-) -> Result<(String, String, u64), String> {
+// "laye decides who a person is, by one id"
+/// 「[Opus 5.5] Who a request's session cookie is, at this laye: their one id, and the route」
+/// 「[Opus 5.5] they came in by.」
+fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who, String> {
     let token = parts
         .headers
         .get_all(hyper::header::COOKIE)
@@ -478,7 +470,7 @@ fn session_asking(
                 .and_then(|rest| rest.strip_prefix('='))
         })
         .ok_or("no person's session is presented")?;
-    passkeys::person_of(token, &inner.did, now())
+    laye_said::sessions::who(token, &inner.did, now())
 }
 
 /// A cookie the request carries, by name.
@@ -497,7 +489,7 @@ fn cookie_of<'a>(parts: &'a hyper::http::request::Parts, name: &str) -> Option<&
 fn collecting_for(
     inner: &Inner,
     parts: &hyper::http::request::Parts,
-) -> Result<(String, String), String> {
+) -> Result<Who, String> {
     let bearer = parts
         .headers
         .get(hyper::header::AUTHORIZATION)
@@ -506,12 +498,13 @@ fn collecting_for(
     // A bearer is mycelia's door ticket, or the session laye's app holds and
     // its island presents (APP_SESSION).
     match bearer {
-        Some(token) => mycelia_door::person_of(token.trim(), &inner.did, now()).or_else(|door| {
-            passkeys::person_of(token.trim(), &inner.did, now())
-                .map(|(person, level, _)| (person, level))
-                .map_err(|session| format!("{door}; {session}"))
-        }),
-        None => person_asking(inner, parts),
+        Some(token) => {
+            laye_said::sessions::door_who(token.trim(), &inner.did, now()).or_else(|door| {
+                laye_said::sessions::who(token.trim(), &inner.did, now())
+                    .map_err(|session| format!("{door}; {session}"))
+            })
+        }
+        None => session_asking(inner, parts),
     }
 }
 
@@ -586,7 +579,11 @@ async fn as_person(
                 }
             };
             let t = now();
+            let who = user_of(&keys.etcd, &person)
+                .await
+                .unwrap_or_else(|| person.clone());
             match passkeys::session_of(
+                &who,
                 &person,
                 level,
                 &inner.did,
@@ -617,7 +614,12 @@ async fn as_person(
             ));
         }
         "/laye/passkey/me" if get => match session_asking(inner, parts) {
-            Ok((person, level, until)) => {
+            Ok(Who {
+                route: person,
+                level,
+                until,
+                ..
+            }) => {
                 let shown = shown_for(inner, keys, &person).await;
                 let (user, goes_by) = user_and_name_of(&keys.etcd, &person).await;
                 passkeys::Answer {
@@ -640,7 +642,7 @@ async fn as_person(
         // 「[Fable 5.2] root in their passkey session: what is to be the same before a laye's」
         // 「[Fable 5.2] settings stop listing roots.」
         "/laye/passkey/roots" if get => match session_asking(inner, parts) {
-            Ok((_, level, _)) if level == issuer::ROOT => {
+            Ok(Who { level, .. }) if level == issuer::ROOT => {
                 roots_read(inner).await;
                 let differ = inner.roots.differ();
                 passkeys::Answer {
@@ -669,7 +671,7 @@ async fn as_person(
         // "it means  person would have to be unique in laye as well"
         // 「[Fable 5.2] The person signed in says the name they go by at laye, once.」
         "/laye/passkey/name" if post => match session_asking(inner, parts) {
-            Ok((person, _, _)) => {
+            Ok(Who { route: person, .. }) => {
                 #[derive(serde::Deserialize)]
                 struct Said {
                     name: String,
@@ -721,7 +723,7 @@ async fn as_person(
         "/laye/passkey/enrol/finish" if post => {
             let (answer, kept) = keys.enrol_finish(body, &inner.did, &inner.key, now()).await;
             match &kept {
-                Some(kept) => saying_user(answer, user_kept(inner, keys, kept).await),
+                Some(kept) => going_by_user(inner, answer, kept, user_kept(inner, keys, kept).await),
                 None => answer,
             }
         }
@@ -738,7 +740,7 @@ async fn as_person(
                 )
                 .await;
             match &kept {
-                Some(kept) => saying_user(answer, user_kept(inner, keys, kept).await),
+                Some(kept) => going_by_user(inner, answer, kept, user_kept(inner, keys, kept).await),
                 None => answer,
             }
         }
@@ -758,7 +760,12 @@ async fn as_person(
         }
         "/laye/device/shown" | "/laye/device/approve" => {
             // A key never says yes for a person: only their passkey session does.
-            let (person, level) = match person_asking(inner, parts) {
+            let Who {
+                person,
+                route,
+                level,
+                ..
+            } = match session_asking(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     return Some(json(
@@ -780,7 +787,7 @@ async fn as_person(
                 match serde_json::from_slice::<Asked>(body) {
                     Ok(asked) => {
                         devices
-                            .approve(&asked.user_code, &person, &level, now())
+                            .approve(&asked.user_code, &person, &route, &level, now())
                             .await
                     }
                     Err(e) => (
@@ -820,7 +827,7 @@ async fn as_person(
             return Some(resp);
         }
         "/laye/door/send" if post => {
-            let (person, level) = match person_asking(inner, parts) {
+            let who = match session_asking(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     return Some(json(
@@ -833,7 +840,7 @@ async fn as_person(
             let (status, body) =
                 match inner
                     .journeys
-                    .send(ticket, &person, &level, &inner.did, &inner.key, now())
+                    .send(ticket, &who, &inner.did, &inner.key, now())
                 {
                     Ok(to) => (200, serde_json::json!({ "to": to })),
                     Err((status, why)) => (status, serde_json::json!({ "error": why })),
@@ -883,7 +890,7 @@ async fn as_person(
                 .unwrap_or(path)
                 .strip_prefix("/laye/collected/")
                 .unwrap_or_default();
-            let (person, level) = match collecting_for(inner, parts) {
+            let who = match collecting_for(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     return Some(json(
@@ -896,7 +903,7 @@ async fn as_person(
                 kept: &keys.etcd,
                 laye: &inner.did,
             };
-            let (status, body) = act_on(inner, &held, &person, &level, Some(act), body).await;
+            let (status, body) = act_on(inner, &held, &who, Some(act), body).await;
             return Some(json(code(status), body.to_string()));
         }
         // "and it should be A2UI native as well"
@@ -908,7 +915,7 @@ async fn as_person(
             // "i want A2UI typed sacred error throught the call chain from where it starts to whre it ends"
             // 「[Opus 5.5] What a press did not do is laye's Error, made where it broke and passed on with」
             // 「[Opus 5.5] each hop's one line, answered whole: the island receives it as it was made.」
-            let (person, level) = match collecting_for(inner, parts) {
+            let who = match collecting_for(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     let failure = made(
@@ -950,8 +957,7 @@ async fn as_person(
             let (status, answered) = act_on(
                 inner,
                 &held,
-                &person,
-                &level,
+                &who,
                 Some(act),
                 asked.to_string().as_bytes(),
             )
@@ -962,14 +968,14 @@ async fn as_person(
             let failure = received_and_passed(
                 "laye's act on what waits",
                 &answered.to_string(),
-                format!("laye took {person}'s {act} on {surface} from the island"),
+                format!("laye took {}'s {act} on {surface} from the island", who.route),
             );
             return Some(json(code(status), answer_of(&failure).to_string()));
         }
         "/api/phones" if post => {
             // The tokens Apple gave laye's app, handed in the person's session,
             // where every island hands them (ios-common island/app/WaitsTokens.swift).
-            let (person, _) = match collecting_for(inner, parts) {
+            let Who { route: person, .. } = match collecting_for(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     return Some(json(
@@ -1003,7 +1009,7 @@ async fn as_person(
             // What waits is the person's to see and to act on, in their
             // passkey session or the one mycelia's door collected for them:
             // no key does either.
-            let (person, level) = match collecting_for(inner, parts) {
+            let who = match collecting_for(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     return Some(json(
@@ -1017,9 +1023,9 @@ async fn as_person(
                 laye: &inner.did,
             };
             let (status, body) = if path == "/laye/collected" && get {
-                collected_for(&held, &person, &level).await
+                collected_for(&held, &who.person, &who.level).await
             } else if path == "/laye/collected/act" && post {
-                act_on(inner, &held, &person, &level, None, body).await
+                act_on(inner, &held, &who, None, body).await
             } else {
                 return None;
             };
@@ -1028,7 +1034,7 @@ async fn as_person(
         "/laye/person" if post => {
             // A person's name and photo, as the provider showed them: taken
             // only with a binding that is theirs, signed by a key laye trusts.
-            let (person, _) = match person_asking(inner, parts) {
+            let Who { route: person, .. } = match session_asking(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     return Some(json(
@@ -1095,6 +1101,7 @@ fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
             iat: t,
             jti: jwt::fresh_jti(),
             label: "laye".into(),
+            ..Default::default()
         },
     )
     .map(|signed| format!("Signed {signed}"))
@@ -1240,6 +1247,7 @@ async fn reach_approved(
     did: &str,
     ids: &[String],
     person: &str,
+    by: &str,
 ) -> Result<(), (u16, Error)> {
     let all = held
         .all()
@@ -1285,6 +1293,7 @@ async fn reach_approved(
                 iat: t,
                 jti: jwt::fresh_jti(),
                 label: "laye".into(),
+                ..Default::default()
             },
         )
         .map_err(|e| {
@@ -1324,19 +1333,19 @@ async fn reach_approved(
                 received_and_passed(
                     &format!("QNTX {path}"),
                     &answered,
-                    format!("laye asked QNTX to do what {person} approved: {line}"),
+                    format!("laye asked QNTX to do what {by} approved: {line}"),
                 ),
             ));
         }
-        eprintln!("laye-front: {person} approved {line} on {peer}, and it is done");
+        eprintln!("laye-front: {by} approved {line} on {peer}, and it is done");
         held.act(
             did,
             None,
             &collected::Act::Edit {
                 id: one.id.clone(),
-                says: format!("{person} approved, and it is done on {peer}: {line}"),
+                says: format!("{by} approved, and it is done on {peer}: {line}"),
             },
-            person,
+            by,
             now(),
         )
         .await
@@ -1427,11 +1436,17 @@ const ACTS: [&str; 5] = ["release", "hold", "later", "cancel", "edit"];
 async fn act_on(
     inner: &Inner,
     held: &collected::Collections<'_, etcd::Etcd>,
-    person: &str,
-    level: &str,
+    who: &Who,
     named: Option<&str>,
     body: &[u8],
 ) -> (u16, serde_json::Value) {
+    // 「[Opus 5.5] Whose it is, and who approves at a node, goes by their id. What is said」
+    // 「[Opus 5.5] of them names the route they came in by, as it did.」
+    let (person, level, by) = (
+        who.person.as_str(),
+        who.level.as_str(),
+        who.route.as_str(),
+    );
     let refused = |status: u16, why: String| shown(status, why);
     // 「[Opus 5.5] The press, read as C reads it (laye-said collected::press).」
     let (did, collection, act) = match collected::press(named, body) {
@@ -1441,24 +1456,24 @@ async fn act_on(
     if !held.theirs(&did, person, level).await {
         return refused(
             403,
-            format!("what waits for {did} is not {person}'s to act on"),
+            format!("what waits for {did} is not {by}'s to act on"),
         );
     }
     // A reach line asked for is written before what waits is released: the
     // asker hears that it was written, or nothing is released.
     if let collected::Act::Release { ids, .. } = &act
-        && let Err((status, failure)) = reach_approved(inner, held, &did, ids, person).await
+        && let Err((status, failure)) = reach_approved(inner, held, &did, ids, person, by).await
     {
         return (status, answer_of(&failure));
     }
-    match held.act(&did, collection.as_deref(), &act, person, now()).await {
+    match held.act(&did, collection.as_deref(), &act, by, now()).await {
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
         Err(failure) => (
             409,
             answer_of(&failure.pass(format!(
-                "laye did what {person} asked of what waits for {did}"
+                "laye did what {by} asked of what waits for {did}"
             ))),
         ),
     }
@@ -1714,6 +1729,34 @@ async fn user_kept(
     }
 }
 
+// "laye decides who a person is, by one id"
+/// 「[Opus 5.5] The answer to a passkey, and its session by the id of the User the person is.」
+/// 「[Opus 5.5] Where no User could be kept, the session stands by the route, as before.」
+fn going_by_user(
+    inner: &Inner,
+    mut answer: passkeys::Answer,
+    kept: &passkeys::Passkey,
+    user: Option<String>,
+) -> passkeys::Answer {
+    if answer.session.is_some()
+        && let Some(id) = user.as_deref()
+    {
+        match passkeys::session_of(
+            id,
+            &kept.person,
+            &kept.level,
+            &inner.did,
+            &inner.key,
+            now(),
+            passkeys::SESSION_LIFE,
+        ) {
+            Ok(token) => answer.session = Some(token),
+            Err(why) => eprintln!("laye-front: a session by the User {id} was not signed: {why}"),
+        }
+    }
+    saying_user(answer, user)
+}
+
 /// 「[Fable 5.2] The answer to a passkey, with the User the person is said beside the string」
 /// 「[Fable 5.2] laye keys them by: `user`, null where laye keeps none.」
 fn saying_user(mut answer: passkeys::Answer, user: Option<String>) -> passkeys::Answer {
@@ -1911,7 +1954,7 @@ fn as_laye(
             // A root's own key, or a root in its passkey session at laye's page.
             let signer = match signer_of(inner, parts) {
                 Ok(Some(signer)) => Some(signer),
-                Ok(None) => person_asking(inner, parts).ok().map(|(person, _)| person),
+                Ok(None) => session_asking(inner, parts).ok().map(|who| who.route),
                 Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
             };
             match (parts.uri.path(), get, post) {
@@ -2084,7 +2127,7 @@ fn watch_collected(
     if !ours || parts.method != hyper::Method::GET || parts.uri.path() != "/laye/collected/watch" {
         return None;
     }
-    let (person, level) = match collecting_for(inner, parts) {
+    let Who { person, level, .. } = match collecting_for(inner, parts) {
         Ok(who) => who,
         Err(why) => {
             return Some(json(
@@ -3112,6 +3155,7 @@ fn carried(inner: &Inner, subject: &str) -> Result<String, String> {
             iat: now,
             jti: jwt::fresh_jti(),
             label: "laye".into(),
+            ..Default::default()
         },
     )
     .map(|signed| format!("{SIGNED}{signed}"))

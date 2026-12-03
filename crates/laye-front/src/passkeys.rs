@@ -701,13 +701,23 @@ fn session_for(kept: &Passkey, laye: &str, key: &Keypair, now: u64, how: &str) -
 
 /// A person's session: laye's signature naming them, for laye, short-lived.
 fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String, String> {
-    session_of(&kept.person, &kept.level, laye, key, now, SESSION_LIFE)
+    session_of(
+        &kept.person,
+        &kept.person,
+        &kept.level,
+        laye,
+        key,
+        now,
+        SESSION_LIFE,
+    )
 }
 
 /// A session for person at level: what a passkey's yes gets, and what laye's
 /// app gets for its key and the account it is bound to (lib.rs, APP_SESSION).
+/// 「[Opus 5.5] `person` is the id of their User, and `route` is what they came in by.」
 pub fn session_of(
     person: &str,
+    route: &str,
     level: &str,
     laye: &str,
     key: &Keypair,
@@ -724,6 +734,7 @@ pub fn session_of(
             iat: now,
             jti: jwt::fresh_jti(),
             label: level.to_string(),
+            route: route.to_string(),
         },
     )
     .map_err(|e| e.to_string())

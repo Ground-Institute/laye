@@ -1130,8 +1130,8 @@ impl<K: Store> Collections<'_, K> {
                 return Ok(label);
             }
         }
-        if let Some(person) = self.person_of_key(did).await?
-            && let Some(shown) = self.kept.get(&format!("{PEOPLE}{person}")).await?
+        if let Some(yes) = self.yes_of(did).await?
+            && let Some(shown) = self.kept.get(&format!("{PEOPLE}{}", yes.shown_by())).await?
             && let Some(name) = serde_json::from_slice::<Value>(&shown.value)
                 .ok()
                 .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string))
@@ -1144,8 +1144,13 @@ impl<K: Store> Collections<'_, K> {
 
     /// The person a key is: said yes to itself, or admitted by a key that was.
     pub async fn person_of_key(&self, did: &str) -> Result<Option<String>, String> {
+        Ok(self.yes_of(did).await?.map(|yes| yes.person))
+    }
+
+    /// 「[Opus 5.5] The yes a key stands on: said to itself, or to the key that admitted it.」
+    async fn yes_of(&self, did: &str) -> Result<Option<devices::Yes>, String> {
         if let Some(yes) = devices::whose(self.kept, did).await? {
-            return Ok(Some(yes.person));
+            return Ok(Some(yes));
         }
         let Some(admitted) = self.kept.get(&format!("/admitted/{did}")).await? else {
             return Ok(None);
@@ -1156,7 +1161,7 @@ impl<K: Store> Collections<'_, K> {
         else {
             return Ok(None);
         };
-        Ok(devices::whose(self.kept, &by).await?.map(|y| y.person))
+        devices::whose(self.kept, &by).await
     }
 
     /// What stands on a person's row now, as the row draws it.

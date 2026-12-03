@@ -122,6 +122,7 @@ fn session_of(w: &World, person: &str, level: &str) -> String {
             iat: now(),
             jti: jwt::fresh_jti(),
             label: level.into(),
+            ..Default::default()
         },
     )
     .unwrap();

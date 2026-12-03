@@ -21,6 +21,9 @@ pub struct Claims {
     pub jti: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// 「[Opus 5.5] In a person's session, the route they came in by: `sub` is who they are.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub route: String,
 }
 
 fn is_zero(n: &u64) -> bool {

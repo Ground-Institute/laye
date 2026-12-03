@@ -13,6 +13,45 @@ pub const DOOR_AUD: &str = "laye-door";
 /// 「[Opus 5.5] A person's level that sees and acts on what waits for every agent.」
 pub const ROOT: &str = "ROOT";
 
+// "laye decides who a person is, by one id"
+/// 「[Opus 5.5] Who a session is: the id of their User, the route they came in by, their」
+/// 「[Opus 5.5] level, and until when. A session issued before it named an id, or of somebody」
+/// 「[Opus 5.5] laye keeps no User for, is their route in both.」
+#[derive(Clone, Debug, PartialEq)]
+pub struct Who {
+    pub person: String,
+    pub route: String,
+    pub level: String,
+    pub until: u64,
+}
+
+/// 「[Opus 5.5] Who a passkey session is, when `laye` issued it and it still lasts.」
+pub fn who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
+    person_of(token, laye, now)?;
+    read_who(token)
+}
+
+/// 「[Opus 5.5] Who a door's session is, when `laye` issued it and it still lasts.」
+pub fn door_who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
+    door_person_of(token, laye, now)?;
+    read_who(token)
+}
+
+fn read_who(token: &str) -> Result<Who, String> {
+    let claims = jwt::read(token).map_err(|e| format!("the session does not verify: {e}"))?;
+    let route = if claims.route.is_empty() {
+        claims.sub.clone()
+    } else {
+        claims.route
+    };
+    Ok(Who {
+        person: claims.sub,
+        route,
+        level: claims.label,
+        until: claims.exp,
+    })
+}
+
 /// 「[Opus 5.5] The person a passkey session is, when `laye` issued it and it still lasts:」
 /// 「[Opus 5.5] who, their level, and until when.」
 pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String, u64), String> {
