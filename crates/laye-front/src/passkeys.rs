@@ -35,6 +35,10 @@ pub const PEOPLE: &str = "/people/";
 const CEREMONY_LIFE: u64 = 300;
 /// How long a person's session lasts.
 pub const SESSION_LIFE: u64 = 3600;
+/// 「[Opus 5.5] How long the session laye's app is given for its key lasts: the phone's.」
+/// "My phone?"
+/// "Like a week"
+pub const APP_SESSION_LIFE: u64 = 7 * 24 * 3600;
 /// The cookie a person's session is carried in.
 pub const SESSION_COOKIE: &str = "laye_person";
 /// Whom a person's session is for: laye, and no node.
@@ -697,7 +701,15 @@ fn session_for(kept: &Passkey, laye: &str, key: &Keypair, now: u64, how: &str) -
 
 /// A person's session: laye's signature naming them, for laye, short-lived.
 fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String, String> {
-    session_of(&kept.person, &kept.person, &kept.level, laye, key, now)
+    session_of(
+        &kept.person,
+        &kept.person,
+        &kept.level,
+        laye,
+        key,
+        now,
+        SESSION_LIFE,
+    )
 }
 
 /// A session for person at level: what a passkey's yes gets, and what laye's
@@ -710,6 +722,7 @@ pub fn session_of(
     laye: &str,
     key: &Keypair,
     now: u64,
+    life: u64,
 ) -> Result<String, String> {
     jwt::sign(
         key,
@@ -717,7 +730,7 @@ pub fn session_of(
             iss: laye.to_string(),
             sub: person.to_string(),
             aud: vec![SESSION_AUD.into()],
-            exp: now + SESSION_LIFE,
+            exp: now + life,
             iat: now,
             jti: jwt::fresh_jti(),
             label: level.to_string(),

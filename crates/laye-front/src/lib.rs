@@ -582,12 +582,20 @@ async fn as_person(
             let who = user_of(&keys.etcd, &person)
                 .await
                 .unwrap_or_else(|| person.clone());
-            match passkeys::session_of(&who, &person, level, &inner.did, &inner.key, t) {
+            match passkeys::session_of(
+                &who,
+                &person,
+                level,
+                &inner.did,
+                &inner.key,
+                t,
+                passkeys::APP_SESSION_LIFE,
+            ) {
                 Ok(token) => passkeys::Answer {
                     status: 200,
                     body: serde_json::json!({
                         "person": person, "level": level, "session": token,
-                        "until": t + passkeys::SESSION_LIFE,
+                        "until": t + passkeys::APP_SESSION_LIFE,
                     }),
                     session: Some(token),
                 },
@@ -1733,7 +1741,15 @@ fn going_by_user(
     if answer.session.is_some()
         && let Some(id) = user.as_deref()
     {
-        match passkeys::session_of(id, &kept.person, &kept.level, &inner.did, &inner.key, now()) {
+        match passkeys::session_of(
+            id,
+            &kept.person,
+            &kept.level,
+            &inner.did,
+            &inner.key,
+            now(),
+            passkeys::SESSION_LIFE,
+        ) {
             Ok(token) => answer.session = Some(token),
             Err(why) => eprintln!("laye-front: a session by the User {id} was not signed: {why}"),
         }
