@@ -147,6 +147,7 @@ async fn invites(w: &World, body: serde_json::Value) -> (u16, serde_json::Value)
             iat: now(),
             jti: jwt::fresh_jti(),
             label: "ROOT".into(),
+            ..Default::default()
         },
     )
     .unwrap();

@@ -820,7 +820,11 @@ async fn a_key_is_a_persons_once_they_say_yes_with_their_passkey() {
     )
     .await;
     assert_eq!(answered.status, 200, "{}", answered.text);
-    assert_eq!(answered.body["person"], did(&browser));
+    // 「[Opus 5.5] Whose it is, is the one id laye keeps for them.」
+    assert_eq!(
+        answered.body["person"].as_str().map(str::to_string),
+        user_reached_by(&etcd.at, &did(&browser)).await
+    );
     assert_eq!(answered.body["did"], did(&agent));
     let again = form(
         on_l,
@@ -1650,6 +1654,77 @@ async fn a_person_is_shown_the_same_by_whichever_route_they_sign_in() {
         under_the_key.is_none_or(|kept| !String::from_utf8_lossy(&kept).contains("Brandon")),
         "what another route was told was kept under this one"
     );
+}
+
+// "laye decides who a person is, by one id"
+//
+/// 「[Opus 5.5] One human signing in by a key and by an account is one id in the session laye」
+/// 「[Opus 5.5] signs, with the way they came in beside it. A key they say yes to is that id's.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_is_one_id_whichever_way_its_person_came_in() {
+    let etcd = etcd("one-id").await;
+    let node = laye_me::fresh();
+    let by_key = laye_me::fresh();
+    let by_account = laye_me::fresh();
+    let account = "github:1";
+    let roots = vec![did(&by_key), account.to_string()];
+    let front = laye("one-id", &etcd.at, roots, vec![hex(&public(&node))]).await;
+
+    let mut first = Authenticator::new();
+    let made = enrol(front, AT_RP, &by_key, &[], &first).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let mut second = Authenticator::new();
+    let held = [binding(&node, &by_account, account)];
+    let also = enrol(front, AT_RP, &by_account, &held, &second).await;
+    assert_eq!(also.status, 200, "{}", also.text);
+    let id = user_reached_by(&etcd.at, account).await.unwrap();
+
+    let said = |cookie: &str| {
+        let token = cookie.strip_prefix("laye_person=").unwrap();
+        laye_front::jwt::read(token.split(';').next().unwrap()).unwrap()
+    };
+    let in_by_key = sign_in(front, AT_RP, &mut first).await.cookie.unwrap();
+    let in_by_account = sign_in(front, AT_RP, &mut second).await.cookie.unwrap();
+    for cookie in [
+        &made.cookie.unwrap(),
+        &also.cookie.unwrap(),
+        &in_by_key,
+        &in_by_account,
+    ] {
+        assert_eq!(said(cookie).sub, id);
+        assert_eq!(said(cookie).label, "ROOT");
+    }
+    assert_eq!(said(&in_by_key).route, did(&by_key));
+    assert_eq!(said(&in_by_account).route, account);
+
+    // 「[Opus 5.5] A key said yes to is kept as that id's.」
+    let machine = laye_me::fresh();
+    let asked = form(
+        front,
+        "/laye/device",
+        "",
+        &format!("did={}&label=machine", did(&machine)),
+    )
+    .await;
+    let code = asked.body["user_code"].as_str().unwrap().to_string();
+    let yes = ask(
+        front,
+        RP,
+        "POST",
+        "/laye/device/approve",
+        &in_by_account,
+        &json!({ "user_code": code }).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(yes.status, 200, "{}", yes.text);
+    let kept: serde_json::Value = serde_json::from_slice(
+        &kept_at(&etcd.at, &format!("/keys/{}", did(&machine)))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(kept["person"], id);
 }
 
 /// 「[Fable 5.2] A passkey made before laye kept Users gets its person a User the next time」

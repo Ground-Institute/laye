@@ -77,6 +77,7 @@ pub(crate) async fn send(inner: &Inner, asked: serde_json::Value) -> Result<(), 
             iat: now,
             jti: jwt::fresh_jti(),
             label: "laye".into(),
+            ..Default::default()
         },
     )
     .map_err(|e| e.to_string())?;
