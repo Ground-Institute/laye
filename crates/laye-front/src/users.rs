@@ -24,7 +24,7 @@ use crate::etcd::{Etcd, Op};
 pub const USERS: &str = "/users/";
 /// 「[Fable 5.2] The id of the User a route reaches: `/routes/<route>`. A route is a did:key」
 /// 「[Fable 5.2] or an account as its provider names it.」
-pub const ROUTES: &str = "/routes/";
+pub use laye_said::people::ROUTES;
 
 /// 「[Fable 5.2] What made a key, as QNTX names it (access.OriginBrowser, OriginDevice): the」
 /// 「[Fable 5.2] key a browser's laye holds, or the key a passkey derives on one device.」
@@ -79,6 +79,15 @@ impl User {
     pub fn reached_by(&self, route: &str) -> bool {
         self.keys.iter().any(|k| k.did == route)
             || self.accounts.iter().any(|a| a.canonical_id == route)
+    }
+
+    /// 「[Opus 5.5] Every route that reaches this User: its accounts, then its keys.」
+    pub fn routes(&self) -> Vec<String> {
+        self.accounts
+            .iter()
+            .map(|a| a.canonical_id.clone())
+            .chain(self.keys.iter().map(|k| k.did.clone()))
+            .collect()
     }
 
     /// 「[Fable 5.2] The route written onto the User as the key or the account it is, the」

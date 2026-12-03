@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::devices;
 use crate::{Op, Store};
+use crate::{devices, people};
 use sacred_error::Error;
 
 /// Where what waits for each agent is kept: `/collected/<laye DID>/<agent DID>`.
@@ -1130,8 +1130,8 @@ impl<K: Store> Collections<'_, K> {
                 return Ok(label);
             }
         }
-        if let Some(person) = self.person_of_key(did).await?
-            && let Some(shown) = self.kept.get(&format!("{PEOPLE}{person}")).await?
+        if let Some(yes) = self.yes_of(did).await?
+            && let Some(shown) = self.kept.get(&format!("{PEOPLE}{}", yes.shown_by())).await?
             && let Some(name) = serde_json::from_slice::<Value>(&shown.value)
                 .ok()
                 .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string))
@@ -1144,8 +1144,13 @@ impl<K: Store> Collections<'_, K> {
 
     /// The person a key is: said yes to itself, or admitted by a key that was.
     pub async fn person_of_key(&self, did: &str) -> Result<Option<String>, String> {
+        Ok(self.yes_of(did).await?.map(|yes| yes.person))
+    }
+
+    /// 「[Opus 5.5] The yes a key stands on: said to itself, or to the key that admitted it.」
+    async fn yes_of(&self, did: &str) -> Result<Option<devices::Yes>, String> {
         if let Some(yes) = devices::whose(self.kept, did).await? {
-            return Ok(Some(yes.person));
+            return Ok(Some(yes));
         }
         let Some(admitted) = self.kept.get(&format!("/admitted/{did}")).await? else {
             return Ok(None);
@@ -1156,7 +1161,7 @@ impl<K: Store> Collections<'_, K> {
         else {
             return Ok(None);
         };
-        Ok(devices::whose(self.kept, &by).await?.map(|y| y.person))
+        devices::whose(self.kept, &by).await
     }
 
     /// What stands on a person's row now, as the row draws it.
@@ -1165,7 +1170,7 @@ impl<K: Store> Collections<'_, K> {
         for (key, kv) in self.kept.under(NEWS).await? {
             let news: News = serde_json::from_slice(&kv.value)
                 .map_err(|e| format!("{key} does not read: {e}"))?;
-            if news.for_person == person && news.until > now {
+            if news.until > now && people::same(self.kept, &news.for_person, person).await? {
                 items.push(
                     json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL }),
                 );
@@ -1190,8 +1195,14 @@ impl<K: Store> Collections<'_, K> {
         let news: News =
             serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
         let agent = asker == news.did;
-        if !agent && person != Some(news.for_person.as_str()) {
-            return Ok(None);
+        if !agent {
+            let theirs = match person {
+                Some(person) => people::same(self.kept, &news.for_person, person).await?,
+                None => false,
+            };
+            if !theirs {
+                return Ok(None);
+            }
         }
         let detail = json!({
             "id": news.id, "name": news.name, "note": news.note, "symbol": WELL,
@@ -1232,11 +1243,20 @@ impl<K: Store> Collections<'_, K> {
     /// 「[Opus 5.5] Whether `person`, at `level`, sees and acts on what waits for `did`: the」
     /// 「[Opus 5.5] agent is theirs, or they are a root.」
     pub async fn theirs(&self, did: &str, person: &str, level: &str) -> bool {
-        level == crate::sessions::ROOT
-            || self
-                .person_of_agent(did)
-                .await
-                .is_ok_and(|whose| whose == person)
+        if level == crate::sessions::ROOT {
+            return true;
+        }
+        let Ok(whose) = self.person_of_agent(did).await else {
+            return false;
+        };
+        match people::same(self.kept, &whose, person).await {
+            Ok(same) => same,
+            // 「[Opus 5.5] Whose it is was not read: it is shown to nobody, and why is said.」
+            Err(why) => {
+                eprintln!("laye: whether {did} is {person}'s was not read: {why}");
+                false
+            }
+        }
     }
 
     /// 「[Opus 5.5] What waits for the agents a person sees.」
@@ -1260,7 +1280,10 @@ impl<K: Store> Collections<'_, K> {
 /// 「[Opus 5.5] {"did", "act": release|hold|later|cancel|edit, "collection", "ids", "says",」
 /// "until", "id"}. An act the path names stands for the body's, and `to` for
 /// 「[Opus 5.5] `did`, as ag asks the node (QNTX server/collected.go).」
-pub fn press(named: Option<&str>, body: &[u8]) -> Result<(String, Option<String>, Act), (u16, String)> {
+pub fn press(
+    named: Option<&str>,
+    body: &[u8],
+) -> Result<(String, Option<String>, Act), (u16, String)> {
     #[derive(Deserialize)]
     struct Asked {
         #[serde(alias = "to")]
