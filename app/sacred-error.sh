@@ -21,4 +21,8 @@ for one in error element; do
     "https://raw.githubusercontent.com/teranos/sacred-error/$rev/src/$one.ts" \
     | "${node[@]}" --no-warnings "$here/strip-types.cjs" > "$here/web/sacred-error/$one.js"
 done
-echo "sacred-error.sh: web/sacred-error/{error,element}.js from teranos/sacred-error $rev"
+# "and that screenshot should be all the proof i need in order to continue"
+# 「[Opus 5.5] Which laye the page is, said on every Error it draws: its commit, and when it was built.」
+built=$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null || echo "no commit")
+printf "export default %s;\n" "$(printf '%s' "laye $built, built $(date -u +%Y-%m-%dT%H:%MZ)" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" > "$here/web/sacred-error/stamp.js"
+echo "sacred-error.sh: web/sacred-error/{error,element}.js from teranos/sacred-error $rev" "and stamp.js ($built)"
