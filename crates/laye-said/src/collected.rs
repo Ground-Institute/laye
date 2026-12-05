@@ -131,13 +131,17 @@ impl Admit {
         }
     }
 
-    /// 「[Opus 5.5] What admitting it reads as: who, by name, before any key. A key that」
-    /// 「[Opus 5.5] gave no name is said to have given none.」
+    // "like, approve what ?"
+    /// 「[Opus 5.5] What approving it does, said to the person asked: who, by the name laye」
+    /// 「[Opus 5.5] holds, acts as them. The key comes last, for whoever wants it.」
     pub fn line(&self) -> String {
         if self.label.trim().is_empty() {
-            format!("admit a key that gave no name ({})", self.did)
+            format!(
+                "an agent laye has no name for wants to act as you ({})",
+                self.did
+            )
         } else {
-            format!("admit {} ({})", self.label, self.did)
+            format!("{} wants to act as you ({})", self.label, self.did)
         }
     }
 }
@@ -727,7 +731,7 @@ impl<K: Store> Collections<'_, K> {
                 from: node.into(),
                 // 「[Opus 5.5] The node first, by name: a line cut short still says where it is from.」
                 says: match ask {
-                    Ask::Admit(_) => format!("{node}: {}", ask.line()),
+                    Ask::Admit(_) => format!("on {node}, {}", ask.line()),
                     Ask::Reach(_) => format!("{node}: {asker} asks {}", ask.line()),
                 },
                 at: stamp(now),
@@ -1435,14 +1439,14 @@ mod asks {
             did: "did:key:zRamen".into(),
             label: "ramen".into(),
         };
-        assert_eq!(admit.line(), "admit ramen (did:key:zRamen)");
+        assert_eq!(admit.line(), "ramen wants to act as you (did:key:zRamen)");
         let unnamed = Admit {
             label: String::new(),
             ..admit.clone()
         };
         assert_eq!(
             unnamed.line(),
-            "admit a key that gave no name (did:key:zRamen)"
+            "an agent laye has no name for wants to act as you (did:key:zRamen)"
         );
         let said = Said {
             admit: Some(admit.clone()),
