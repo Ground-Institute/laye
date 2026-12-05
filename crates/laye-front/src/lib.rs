@@ -386,6 +386,34 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     Err(why) => eprintln!("laye-front: routes were not read to bring to C: {why}"),
                 }
             }
+            // "the problem is simple comprehension, i dont have it the way its given to me"
+            // 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this」
+            // 「[Opus 5.5] laye keeps none yet, so an agent C admitted is known here by its name.」
+            if ticks.is_multiple_of(ROUTES_TO_C)
+                && let (Some(c), Some(names)) = (&inner.c, &inner.names)
+            {
+                match c.admitted(&inner.key, &inner.did, now()).await {
+                    Ok(handed) => {
+                        let (mut kept, mut already) = (0, 0);
+                        for (key, value) in handed {
+                            let put = etcd::Op::Put(key.clone(), value.into_bytes());
+                            match names.kept.txn(&[(&key, 0)], vec![put]).await {
+                                Ok(true) => kept += 1,
+                                Ok(false) => already += 1,
+                                Err(why) => {
+                                    eprintln!(
+                                        "laye-front: {key}, which C admitted, was not kept: {why}"
+                                    )
+                                }
+                            }
+                        }
+                        eprintln!(
+                            "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
+                        );
+                    }
+                    Err(why) => eprintln!("laye-front: what C admitted was not taken: {why}"),
+                }
+            }
             if ticks.is_multiple_of(60)
                 && let Some(keys) = &inner.passkeys
             {
@@ -2689,15 +2717,23 @@ async fn key_unknown(
     } else {
         unknown.node
     };
-    let asker = if unknown.label.is_empty() {
+    // "why isnt name laye's"
+    // 「[Opus 5.5] The key is named by laye, from what it holds of it; what the node handed」
+    // 「[Opus 5.5] stands only where laye holds no name.」
+    let label = match held.called(&unknown.did).await {
+        Ok(called) if called != unknown.did => called,
+        Ok(_) => unknown.label,
+        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
+    };
+    let asker = if label.is_empty() {
         unknown.did.clone()
     } else {
-        unknown.label.clone()
+        label.clone()
     };
     let admit = collected::Ask::Admit(collected::Admit {
         peer: unknown.node_did,
         did: unknown.did.clone(),
-        label: unknown.label,
+        label,
     });
     match held
         .lacked(&admit, &node, &unknown.did, &asker, &unknown.person, now())
