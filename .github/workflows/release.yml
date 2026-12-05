@@ -1,6 +1,7 @@
 {
   "jobs": {
     "laye-p2p": {
+      "if": "startsWith(github.ref, 'refs/tags/v')",
       "runs-on": "ubuntu-latest",
       "steps": [
         {
@@ -30,10 +31,90 @@
           }
         }
       ]
+    },
+    "laye-peer": {
+      "name": "laye-peer, for a person's own Linux machine",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "targets": "x86_64-unknown-linux-musl"
+          }
+        },
+        {
+          "name": "musl, so the binary carries what it needs",
+          "run": "sudo apt-get update && sudo apt-get install -y musl-tools"
+        },
+        {
+          "name": "Build laye-peer, linked to nothing",
+          "run": "cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl\ncp target/x86_64-unknown-linux-musl/release/laye-peer laye-peer-x86_64-linux\nstrip laye-peer-x86_64-linux\nfile laye-peer-x86_64-linux\n# \"nothing about ground or mycelia or laye or QNTX demands it to be custom compiled for their standard users\"\nif ldd laye-peer-x86_64-linux 2>&1 | grep -q '=>'; then\n  echo \"laye-peer-x86_64-linux is linked to libraries a person's machine may not have:\"\n  ldd laye-peer-x86_64-linux\n  exit 1\nfi\nif strings laye-peer-x86_64-linux | grep -q '/nix/store'; then\n  echo 'laye-peer-x86_64-linux names /nix/store'\n  exit 1\nfi\n"
+        },
+        {
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "laye-peer-x86_64-linux",
+            "path": "laye-peer-x86_64-linux"
+          }
+        },
+        {
+          "if": "startsWith(github.ref, 'refs/tags/v')",
+          "uses": "softprops/action-gh-release@v2",
+          "with": {
+            "files": "laye-peer-x86_64-linux"
+          }
+        }
+      ]
+    },
+    "laye-peer-starts": {
+      "name": "laye-peer starts where nothing was built",
+      "needs": "laye-peer",
+      "runs-on": "ubuntu-latest",
+      "container": "debian:bookworm-slim",
+      "steps": [
+        {
+          "name": "A machine with no Nix and no Rust",
+          "run": "test ! -e /nix\n! command -v cargo\napt-get update && apt-get install -y --no-install-recommends curl ca-certificates\n"
+        },
+        {
+          "if": "startsWith(github.ref, 'refs/tags/v')",
+          "name": "laye-peer, as a person downloads it from the release",
+          "run": "curl -fsSL -o laye-peer \"https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/laye-peer-x86_64-linux\"\n"
+        },
+        {
+          "if": "!startsWith(github.ref, 'refs/tags/v')",
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "name": "laye-peer-x86_64-linux"
+          }
+        },
+        {
+          "if": "!startsWith(github.ref, 'refs/tags/v')",
+          "name": "laye-peer, as it was built",
+          "run": "mv laye-peer-x86_64-linux laye-peer\n"
+        },
+        {
+          "name": "It starts, listens, and says where to dial it",
+          "run": "chmod +x laye-peer\nset +e\ntimeout 15 ./laye-peer --key ./key --listen /ip4/127.0.0.1/tcp/0/ws > said 2>&1\nstatus=$?\nset -e\ncat said\n# It runs until it is stopped: timeout stopping it is 124.\nif [ \"$status\" -ne 124 ]; then\n  echo \"laye-peer ended by itself, with $status\"\n  exit 1\nfi\ngrep -q '\"peer\"' said\ngrep -q '\"dial\"' said\n"
+        }
+      ]
     }
   },
   "name": "release",
   "on": {
+    "pull_request": {
+      "paths": [
+        ".github/workflows/release.yml",
+        "crates/laye-peer/**",
+        "crates/laye-net/**",
+        "crates/laye-me/**",
+        "crates/laye-protocol/**",
+        "Cargo.lock"
+      ]
+    },
     "push": {
       "tags": [
         "v*"
