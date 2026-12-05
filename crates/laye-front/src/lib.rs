@@ -66,6 +66,9 @@ const CARRIED_LIFE: u64 = 60;
 
 /// How often laye tries to hand over what it kept while QNTX was down.
 const RETRY: Duration = Duration::from_secs(1);
+
+/// 「[Opus 5.5] How many ticks between bringing C the routes: five minutes.」
+const ROUTES_TO_C: u64 = 300;
 /// 「[Fable 5.2] How often a laye that goes by the User asks again who is root as it starts,」
 /// 「[Fable 5.2] a second apart, while etcd does not answer.」
 const ROOT_READS_AT_START: u32 = 60;
@@ -358,6 +361,29 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     eprintln!(
                         "laye-front: what was done to a Live Activity was not told to Provenance: {why}"
                     );
+                }
+            }
+            // "laye decides who a person is, by one id"
+            // 「[Opus 5.5] Which User each route reaches is brought to C, so one human is one」
+            // 「[Opus 5.5] person there too. C keeps only what it holds none of yet.」
+            if ticks.is_multiple_of(ROUTES_TO_C)
+                && let (Some(c), Some(keys)) = (&inner.c, &inner.passkeys)
+            {
+                match keys.etcd.under(users::ROUTES).await {
+                    Ok(kvs) if !kvs.is_empty() => {
+                        let routes: std::collections::BTreeMap<String, String> = kvs
+                            .into_iter()
+                            .filter_map(|(key, kv)| Some((key, String::from_utf8(kv.value).ok()?)))
+                            .collect();
+                        match c.bring_routes(&inner.key, &inner.did, &routes, now()).await {
+                            Ok(said) => eprintln!("laye-front: routes brought to C: {said}"),
+                            Err(why) => {
+                                eprintln!("laye-front: routes were not brought to C: {why}")
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(why) => eprintln!("laye-front: routes were not read to bring to C: {why}"),
                 }
             }
             if ticks.is_multiple_of(60)
