@@ -1100,6 +1100,11 @@ impl<K: Store> Collections<'_, K> {
         }
     }
 
+    /// 「[Fable 5.2] Whether laye admitted `did`: a key laye takes admitted it, at /auth/admit.」
+    pub async fn admitted(&self, did: &str) -> Result<bool, String> {
+        Ok(self.kept.get(&format!("/admitted/{did}")).await?.is_some())
+    }
+
     /// The person an agent's key speaks for: the key that admitted it, which a
     /// person said yes to.
     pub async fn person_of_agent(&self, did: &str) -> Result<String, String> {

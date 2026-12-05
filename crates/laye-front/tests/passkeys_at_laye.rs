@@ -1149,6 +1149,97 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
     assert_eq!(row.body["items"], json!([]), "{}", row.text);
 }
 
+/// 「[Fable 5.2] A name laye holds for a key it never admitted is a node's own agent's, whose」
+/// 「[Fable 5.2] name is the node's to give. What an agent says to it is not collected here:」
+/// 「[Fable 5.2] it goes on to the node, which hands it back with whose it is. Collected here,」
+/// 「[Fable 5.2] it waited on a person laye could not name, and its release was refused.」
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_said_to_a_name_laye_never_admitted_goes_on_to_the_node() {
+    let etcd = etcd("goes-on").await;
+    let browser = laye_me::fresh();
+    let front = laye("goes-on-q", &etcd.at, vec![did(&browser)], Vec::new()).await;
+
+    let mut passkey = Authenticator::new();
+    assert_eq!(
+        enrol(front, AT_RP, &browser, &[], &passkey).await.status,
+        200
+    );
+    let session = sign_in(front, AT_RP, &mut passkey).await.cookie.unwrap();
+
+    let qntx_key = laye_me::fresh();
+    let asked = form(
+        front,
+        "/laye/device",
+        "",
+        &format!("label=laptop&did={}", did(&qntx_key).replace(':', "%3A")),
+    )
+    .await;
+    let yes = json!({ "user_code": asked.body["user_code"] }).to_string();
+    let said_yes = ask(front, RP, "POST", "/laye/device/approve", &session, &yes)
+        .await
+        .unwrap();
+    assert_eq!(said_yes.status, 200, "{}", said_yes.text);
+
+    let (alder, hearth) = (laye_me::fresh(), laye_me::fresh());
+    for (key, name) in [(&alder, "Alder"), (&hearth, "Hearth")] {
+        let admitted = form(
+            front,
+            "/auth/admit",
+            &signed(&qntx_key),
+            &format!("did={}&label={name}", did(key).replace(':', "%3A")),
+        )
+        .await;
+        assert_eq!(admitted.status, 200, "{}", admitted.text);
+        let named = signed_ask(
+            front,
+            "POST",
+            "/i/name",
+            key,
+            &json!({ "name": name, "given": "itself" }).to_string(),
+        )
+        .await;
+        assert_eq!(named.status, 200, "{}", named.text);
+    }
+
+    // 「[Fable 5.2] Hearth's name is all laye holds of it: no key laye takes admitted its key.」
+    forget(&etcd.at, &format!("/admitted/{}", did(&hearth))).await;
+
+    let send = json!({
+        "message": { "messageId": "ground-say-1", "role": "ROLE_USER", "parts": [{ "text": "the unit runs" }] },
+        "configuration": { "returnImmediately": true },
+    })
+    .to_string();
+    let sent = signed_ask(front, "POST", "/a2a/Hearth/message:send", &alder, &send).await;
+    // 「[Fable 5.2] Nothing stands behind this laye, so what goes on comes back as no Task.」
+    assert_ne!(sent.status, 200, "{}", sent.text);
+    assert!(sent.body.get("task").is_none(), "{}", sent.text);
+    let waits = ask(front, RP, "GET", "/laye/collected", &session, "")
+        .await
+        .unwrap();
+    assert_eq!(waits.status, 200, "{}", waits.text);
+    let for_hearth = waits.body["collected"]
+        .as_array()
+        .is_some_and(|all| all.iter().any(|c| c["to"] == "Hearth"));
+    assert!(!for_hearth, "{}", waits.text);
+
+    // 「[Fable 5.2] Admitted, the same words are laye's to collect.」
+    let admitted = form(
+        front,
+        "/auth/admit",
+        &signed(&qntx_key),
+        &format!("did={}&label=Hearth", did(&hearth).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+    let sent = signed_ask(front, "POST", "/a2a/Hearth/message:send", &alder, &send).await;
+    assert_eq!(sent.status, 200, "{}", sent.text);
+    assert_eq!(
+        sent.body["task"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+        "{}",
+        sent.text
+    );
+}
+
 /// The next event a watch says, within `within`.
 async fn next_event(
     body: &mut hyper::body::Incoming,
