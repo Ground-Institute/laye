@@ -163,11 +163,86 @@ impl C {
             body,
         }))
     }
+
+    /// 「[Opus 5.5] C's origin, as this laye reaches it.」
+    pub fn origin(&self) -> String {
+        format!("https://{}", self.host)
+    }
+
+    // "laye decides who a person is, by one id"
+    /// 「[Opus 5.5] Brings C which User each route reaches, signed by this laye's key. C keeps」
+    /// 「[Opus 5.5] each where it holds none yet (c/src/said.rs, Import).」
+    pub async fn bring_routes(
+        &self,
+        key: &laye_me::Keypair,
+        did: &str,
+        routes: &std::collections::BTreeMap<String, String>,
+        now: u64,
+    ) -> Result<String, String> {
+        let signed = signed_for(key, did, &self.origin(), now)?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::AUTHORIZATION,
+            format!("Signed {signed}")
+                .parse()
+                .map_err(|e| format!("the signature is no header: {e}"))?,
+        );
+        headers.insert(
+            hyper::header::CONTENT_TYPE,
+            hyper::header::HeaderValue::from_static("application/json"),
+        );
+        let body = serde_json::to_vec(routes).map_err(|e| e.to_string())?;
+        match self
+            .ask(&Method::POST, "/laye/kept/import", &headers, body.into())
+            .await?
+        {
+            Some(answered) if answered.status == StatusCode::OK => {
+                Ok(String::from_utf8_lossy(&answered.body).into_owned())
+            }
+            Some(answered) => Err(format!(
+                "C answered {}: {}",
+                answered.status,
+                String::from_utf8_lossy(&answered.body)
+            )),
+            None => Err("C took no routes: it handed them on".into()),
+        }
+    }
+}
+
+/// 「[Opus 5.5] A signature by `key`, as itself, for `origin`, for one request.」
+fn signed_for(key: &laye_me::Keypair, did: &str, origin: &str, now: u64) -> Result<String, String> {
+    let claims = laye_said::jwt::Claims {
+        iss: did.to_string(),
+        sub: did.to_string(),
+        aud: vec![origin.to_string()],
+        exp: now + 60,
+        iat: now,
+        jti: laye_said::jwt::fresh_jti(),
+        ..Default::default()
+    };
+    laye_said::jwt::sign(key, &claims).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // "laye decides who a person is, by one id"
+    #[test]
+    fn what_laye_brings_c_is_signed_as_c_reads_a_signature() -> Result<(), String> {
+        let key = laye_me::fresh();
+        let did = laye_peer::did_of(&key).ok_or("the key has no did")?;
+        let now = 1_795_000_000;
+        let signed = signed_for(&key, &did, "https://c.sbvh.nl", now)?;
+        let claims = laye_said::jwt::signer(&signed, &["https://c.sbvh.nl".to_string()], now)?;
+        assert_eq!(claims.iss, did, "C takes the signer as laye's own key");
+        let elsewhere = ["https://laye.ground.institute".to_string()];
+        assert!(
+            laye_said::jwt::signer(&signed, &elsewhere, now).is_err(),
+            "a signature for one origin is taken at another"
+        );
+        Ok(())
+    }
 
     #[test]
     fn what_is_said_to_a_name_is_asked_of_c_and_nothing_else_is() {
