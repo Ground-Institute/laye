@@ -401,7 +401,9 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                                 Ok(true) => kept += 1,
                                 Ok(false) => already += 1,
                                 Err(why) => {
-                                    eprintln!("laye-front: {key}, which C admitted, was not kept: {why}")
+                                    eprintln!(
+                                        "laye-front: {key}, which C admitted, was not kept: {why}"
+                                    )
                                 }
                             }
                         }
