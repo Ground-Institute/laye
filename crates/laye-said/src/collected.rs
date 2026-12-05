@@ -132,17 +132,30 @@ impl Admit {
     }
 
     // "like, approve what ?"
-    /// 「[Opus 5.5] What approving it does, said to the person asked: who, by the name laye」
-    /// 「[Opus 5.5] holds, acts as them. The key comes last, for whoever wants it.」
+    // "and want to act as you is vague and unclear"
+    /// 「[Opus 5.5] What approving it gives, said plainly: the key is held at the level of」
+    /// 「[Opus 5.5] the person who approved it, ROOT (QNTX server/auth/admit.go). The key」
+    /// 「[Opus 5.5] comes last, for whoever wants it.」
     pub fn line(&self) -> String {
-        if self.label.trim().is_empty() {
-            format!(
-                "an agent laye has no name for wants to act as you ({})",
-                self.did
-            )
+        let who = if self.label.trim().is_empty() {
+            "a key that gave no name"
         } else {
-            format!("{} wants to act as you ({})", self.label, self.did)
-        }
+            self.label.trim()
+        };
+        format!("{who} asks for ROOT ({})", self.did)
+    }
+
+    /// 「[Opus 5.5] The line, on `node`: what approving it lets it do there.」
+    pub fn asks_on(&self, node: &str) -> String {
+        let who = if self.label.trim().is_empty() {
+            "a key that gave no name"
+        } else {
+            self.label.trim()
+        };
+        format!(
+            "{who} asks for ROOT on {node}: everything you can do there ({})",
+            self.did
+        )
     }
 }
 
@@ -731,7 +744,7 @@ impl<K: Store> Collections<'_, K> {
                 from: node.into(),
                 // 「[Opus 5.5] The node first, by name: a line cut short still says where it is from.」
                 says: match ask {
-                    Ask::Admit(_) => format!("on {node}, {}", ask.line()),
+                    Ask::Admit(a) => a.asks_on(node),
                     Ask::Reach(_) => format!("{node}: {asker} asks {}", ask.line()),
                 },
                 at: stamp(now),
@@ -1439,14 +1452,18 @@ mod asks {
             did: "did:key:zRamen".into(),
             label: "ramen".into(),
         };
-        assert_eq!(admit.line(), "ramen wants to act as you (did:key:zRamen)");
+        assert_eq!(admit.line(), "ramen asks for ROOT (did:key:zRamen)");
+        assert_eq!(
+            admit.asks_on("q"),
+            "ramen asks for ROOT on q: everything you can do there (did:key:zRamen)"
+        );
         let unnamed = Admit {
             label: String::new(),
             ..admit.clone()
         };
         assert_eq!(
             unnamed.line(),
-            "an agent laye has no name for wants to act as you (did:key:zRamen)"
+            "a key that gave no name asks for ROOT (did:key:zRamen)"
         );
         let said = Said {
             admit: Some(admit.clone()),
