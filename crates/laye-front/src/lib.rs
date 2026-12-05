@@ -975,7 +975,9 @@ async fn as_person(
         "/api/phones" if post => {
             // The tokens Apple gave laye's app, handed in the person's session,
             // where every island hands them (ios-common island/app/WaitsTokens.swift).
-            let Who { route: person, .. } = match collecting_for(inner, parts) {
+            // "laye decides who a person is, by one id"
+            // 「[Opus 5.5] A phone is kept under the one id, whichever way its person signed in.」
+            let Who { person, .. } = match collecting_for(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
                     return Some(json(
