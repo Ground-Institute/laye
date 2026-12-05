@@ -207,6 +207,40 @@ impl C {
             None => Err("C took no routes: it handed them on".into()),
         }
     }
+
+    // "the problem is simple comprehension, i dont have it the way its given to me"
+    /// 「[Opus 5.5] Who C admitted and the names it holds, asked by this laye's key, which C」
+    /// 「[Opus 5.5] takes to admit (c/src/said.rs, Export).」
+    pub async fn admitted(
+        &self,
+        key: &laye_me::Keypair,
+        did: &str,
+        now: u64,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let signed = signed_for(key, did, &self.origin(), now)?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::AUTHORIZATION,
+            format!("Signed {signed}")
+                .parse()
+                .map_err(|e| format!("the signature is no header: {e}"))?,
+        );
+        match self
+            .ask(&Method::POST, "/laye/kept/export", &headers, Bytes::new())
+            .await?
+        {
+            Some(answered) if answered.status == StatusCode::OK => {
+                serde_json::from_slice(&answered.body)
+                    .map_err(|e| format!("what C handed is not what it admitted: {e}"))
+            }
+            Some(answered) => Err(format!(
+                "C answered {}: {}",
+                answered.status,
+                String::from_utf8_lossy(&answered.body)
+            )),
+            None => Err("C handed nothing of what it admitted: it handed the ask on".into()),
+        }
+    }
 }
 
 /// 「[Opus 5.5] A signature by `key`, as itself, for `origin`, for one request.」
