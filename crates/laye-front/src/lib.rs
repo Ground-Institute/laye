@@ -2672,6 +2672,23 @@ async fn reach_lacked(
 /// Where a node hands a key it holds nothing for (QNTX server/unknown_key.go).
 pub const KEY_UNKNOWN: &str = "/laye/pack/admit";
 
+// "and a name can always be given, no request needed for it"
+// "raw did sessions should be demanded to have a name before they can even think of spamming me"
+/// 「[Opus 5.5] The name a key to admit is put before a person by: what laye calls it, else」
+/// 「[Opus 5.5] what the node handed. A key that has given no name is put before nobody, and」
+/// 「[Opus 5.5] the node is told why, to say where the key's refusal is said.」
+fn asked_by(called: &str, did: &str, handed: &str) -> Result<String, String> {
+    if called != did && !called.trim().is_empty() {
+        return Ok(called.to_string());
+    }
+    if !handed.trim().is_empty() {
+        return Ok(handed.trim().to_string());
+    }
+    Err(format!(
+        "{did} gave no name, and laye holds none for it: a key says its name before it is put before anyone"
+    ))
+}
+
 /// A key a node holds nothing for, as the node says.
 #[derive(Deserialize)]
 struct Unknown {
@@ -2720,16 +2737,15 @@ async fn key_unknown(
     // "why isnt name laye's"
     // 「[Opus 5.5] The key is named by laye, from what it holds of it; what the node handed」
     // 「[Opus 5.5] stands only where laye holds no name.」
-    let label = match held.called(&unknown.did).await {
-        Ok(called) if called != unknown.did => called,
-        Ok(_) => unknown.label,
+    let called = match held.called(&unknown.did).await {
+        Ok(called) => called,
         Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
     };
-    let asker = if label.is_empty() {
-        unknown.did.clone()
-    } else {
-        label.clone()
+    let label = match asked_by(&called, &unknown.did, &unknown.label) {
+        Ok(label) => label,
+        Err(why) => return said(StatusCode::UNPROCESSABLE_ENTITY, why),
     };
+    let asker = label.clone();
     let admit = collected::Ask::Admit(collected::Admit {
         peer: unknown.node_did,
         did: unknown.did.clone(),
@@ -3410,6 +3426,27 @@ fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // "raw did sessions should be demanded to have a name before they can even think of spamming me"
+    #[test]
+    fn a_key_is_put_before_a_person_by_a_name_or_not_at_all() {
+        let did = "did:key:z6MkgZi4";
+        assert_eq!(asked_by("Deequ", did, ""), Ok("Deequ".to_string()));
+        assert_eq!(
+            asked_by(did, did, " Lamplighter "),
+            Ok("Lamplighter".to_string()),
+            "what the node handed stands where laye holds no name"
+        );
+        assert_eq!(
+            asked_by("Deequ", did, "dq-15"),
+            Ok("Deequ".to_string()),
+            "laye's name first"
+        );
+        assert!(
+            matches!(asked_by(did, did, ""), Err(why) if why.contains("gave no name")),
+            "a key that gave no name was put before a person"
+        );
+    }
 
     #[test]
     fn a_key_the_peer_already_holds_is_an_approve_done() {
