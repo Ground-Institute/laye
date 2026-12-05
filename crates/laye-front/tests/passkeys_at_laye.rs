@@ -1210,9 +1210,21 @@ async fn what_is_said_to_a_name_laye_never_admitted_goes_on_to_the_node() {
     })
     .to_string();
     let sent = signed_ask(front, "POST", "/a2a/Hearth/message:send", &alder, &send).await;
-    // 「[Fable 5.2] Nothing stands behind this laye, so what goes on comes back as no Task.」
-    assert_ne!(sent.status, 200, "{}", sent.text);
-    assert!(sent.body.get("task").is_none(), "{}", sent.text);
+    // 「[Fable 5.2] No QNTX answers behind this laye, so what goes on is held for it: the」
+    // 「[Fable 5.2] Task is one laye holds for the node, submitted, and none laye collected.」
+    assert_eq!(sent.status, 200, "{}", sent.text);
+    assert_eq!(
+        sent.body["task"]["status"]["state"], "TASK_STATE_SUBMITTED",
+        "{}",
+        sent.text
+    );
+    assert!(
+        sent.body["task"]["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("laye-held-")),
+        "{}",
+        sent.text
+    );
     let waits = ask(front, RP, "GET", "/laye/collected", &session, "")
         .await
         .unwrap();
