@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use crate::apns::{Apns, Said};
 use crate::collected::{Collected, Collections};
 use crate::etcd::{Etcd, Op};
+use laye_said::people;
 
 /// The tokens a person's phones start Live Activities by: `/island/phones/<person>/<token>`.
 pub const PHONES: &str = "/island/phones/";
@@ -425,30 +426,56 @@ pub async fn show(
         Err(why) => return (vec![why], done),
     };
 
-    // 「[Opus 5.5] Everything that waits on each person.」
-    let mut on: Vec<(String, Vec<&Collected>)> = Vec::new();
+    // "laye decides who a person is, by one id"
+    // 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
+    // 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
+    let mut on: Vec<(String, Vec<String>, Vec<&Collected>)> = Vec::new();
     for c in all.iter().filter(|c| !c.waiting.is_empty()) {
-        for person in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
-            match on.iter_mut().find(|(p, _)| *p == person) {
-                Some((_, waiting)) => waiting.push(c),
-                None => on.push((person, vec![c])),
+        for route in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
+            let person = match people::human(held.kept, &route).await {
+                Ok(id) => id,
+                Err(why) => {
+                    failed.push(why);
+                    route.clone()
+                }
+            };
+            match on.iter_mut().find(|(p, _, _)| *p == person) {
+                Some((_, routes, waiting)) => {
+                    if !routes.contains(&route) {
+                        routes.push(route);
+                    }
+                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
+                        waiting.push(c);
+                    }
+                }
+                None => on.push((person, vec![route], vec![c])),
             }
         }
     }
 
     // 「[Opus 5.5] Started on each of a person's phones where something waits on them and」
     // 「[Opus 5.5] their one activity does not stand.」
-    for (person, waiting) in &on {
+    for (person, routes, waiting) in &on {
         let Some(state) = shown(waiting) else {
             continue;
         };
-        let phones = match held.kept.under(&format!("{PHONES}{person}/")).await {
-            Ok(kvs) => kvs,
-            Err(why) => {
-                failed.push(why);
-                continue;
+        let mut phones = Vec::new();
+        for under in std::iter::once(person).chain(routes.iter().filter(|r| *r != person)) {
+            match held.kept.under(&format!("{PHONES}{under}/")).await {
+                Ok(kvs) => {
+                    for (key, kv) in kvs {
+                        let token = key.rsplit('/').next().unwrap_or_default();
+                        let seen = phones
+                            .iter()
+                            .any(|(k, _): &(String, _)| k.rsplit('/').next() == Some(token));
+                        if !seen {
+                            phones.push((key, kv));
+                        }
+                    }
+                }
+                Err(why) => failed.push(why),
             }
-        };
+        }
         let waits = waits_on(person);
         for (key, _) in phones {
             let Some(phone) = key.rsplit('/').next().map(str::to_string) else {
@@ -536,8 +563,8 @@ pub async fn show(
             .and_then(|()| stands.waits.strip_prefix(ON))
             .and_then(|person| {
                 on.iter()
-                    .find(|(p, _)| p == person)
-                    .and_then(|(_, waiting)| shown(waiting))
+                    .find(|(p, routes, _)| p == person || routes.iter().any(|r| r == person))
+                    .and_then(|(_, _, waiting)| shown(waiting))
             });
         let (event, state, stale, dismissal) = match now_shown {
             Some(state) => {
@@ -578,8 +605,8 @@ pub async fn show(
             Ok(_) => {
                 let waiting: &[&Collected] = on
                     .iter()
-                    .find(|(p, _)| *p == person)
-                    .map_or(&[], |(_, waiting)| waiting.as_slice());
+                    .find(|(p, routes, _)| *p == person || routes.contains(&person))
+                    .map_or(&[], |(_, _, waiting)| waiting.as_slice());
                 done.extend(told("update", &person, waiting, now));
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
