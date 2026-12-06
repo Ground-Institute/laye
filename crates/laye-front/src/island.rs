@@ -122,12 +122,26 @@ pub async fn keep(
         if handed.gone {
             Op::Delete(key)
         } else {
+            // "and it used to be the case" / "and now its not"
+            //
+            // 「[Fable 5.2] The app hands the token of an activity that stands each time it is」
+            // 「[Fable 5.2] started again (ios-common WaitsTokens.begin). It stands since it was」
+            // 「[Fable 5.2] first handed, not since then: on q, 2026-12-06, the one started at」
+            // 「[Fable 5.2] 11:13 was handed again at 12:45, its seven hours were counted from」
+            // 「[Fable 5.2] there, and Apple ended it at 19:13 with no next one standing.」
+            let before = match held.kept.get(&key).await? {
+                Some(kv) => serde_json::from_slice::<Stands>(&kv.value)
+                    .ok()
+                    .filter(|s| s.waits == handed.waits && s.since > 0),
+                None => None,
+            };
+            let (shows, since) = before.map_or((String::new(), now), |s| (s.shows, s.since));
             let stands = Stands {
                 person: person.into(),
                 waits: handed.waits.clone(),
                 phone: handed.phone.trim().to_ascii_lowercase(),
-                shows: String::new(),
-                since: now,
+                shows,
+                since,
             };
             Op::Put(key, serde_json::to_vec(&stands).map_err(|e| e.to_string())?)
         }
