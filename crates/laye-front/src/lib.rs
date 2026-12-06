@@ -449,7 +449,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             tokio::spawn(async move {
                 let service = hyper::service::service_fn(move |req| {
                     let inner = inner.clone();
-                    async move { Ok::<_, Infallible>(answer(&inner, req).await) }
+                    async move {
+                        let (method, path) = (req.method().clone(), req.uri().path().to_string());
+                        let answered = answer(&inner, req).await;
+                        reported(&method, &path, &answered);
+                        Ok::<_, Infallible>(answered)
+                    }
                 });
                 // 「[Opus 5.5] HTTP/1, and HTTP/2 without TLS: gRPC is HTTP/2, and」
                 // 「[Opus 5.5] arrives from the front door that ended TLS without it,」
@@ -2165,6 +2170,28 @@ fn signer_of(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Optio
     }
 }
 
+// "so everything goes to QNTX, we make nice errors to send to Sentry"
+/// 「[Opus 5.5] A failure laye answered with is reported as laye's Error: every 5xx laye said itself.」
+/// 「[Opus 5.5] One that carries X-QNTX-Error-Id is the node's answer passed on, and the node keeps it.」
+fn reported(method: &hyper::Method, path: &str, answered: &Response<Body>) {
+    let status = answered.status();
+    if !status.is_server_error() || answered.headers().contains_key("x-qntx-error-id") {
+        return;
+    }
+    let surface = path
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .filter(|first| !first.is_empty())
+        .unwrap_or("laye");
+    sacred_error::report::shown(&HERE.make(sacred_error::What::new(
+        sacred_error::Severity::Error,
+        surface,
+        format!("laye answered {status}"),
+        format!("{method} {path}"),
+    )));
+}
+
 fn said(status: StatusCode, words: impl Into<String>) -> Response<Body> {
     let mut resp = Response::new(whole(words.into()));
     *resp.status_mut() = status;
@@ -2378,6 +2405,17 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         && parts.uri.path() == TASK_ASKED
     {
         return task_asked(inner, keys, &body).await;
+    }
+
+    // 「[Opus 5.5] A person the node admitted holds the node's session, which laye does not」
+    // 「[Opus 5.5] read: the node asks what waits for them, and presses for them, signed as」
+    // 「[Opus 5.5] itself.」
+    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
+        && subject == inner.config.qntx_did
+        && parts.method == hyper::Method::POST
+        && let Some(act) = asked_for_a_person(parts.uri.path())
+    {
+        return for_a_person(inner, keys, act, &body).await;
     }
 
     // "SESSION CANT REACH, IT NEEDS REACH LINE(S), IT GETS IN FRONT OF MY VIA AG OR LIVE ACTIVITY AS SOMETHING TO APPROVE,"
@@ -2879,6 +2917,70 @@ struct ConnectorSaid {
 /// 「[Fable 5.2] Where a node asks after a Task laye collected for one of its agents (QNTX」
 /// 「[Fable 5.2] server/laye_task.go).」
 pub const TASK_ASKED: &str = "/laye/collected/task";
+
+/// 「[Opus 5.5] Where a node asks what waits for a person it admitted, and presses for them」
+/// 「[Opus 5.5] at COLLECTED_FOR/<act> (QNTX server/collected.go).」
+pub const COLLECTED_FOR: &str = "/laye/collected/for";
+
+/// 「[Opus 5.5] What a path under COLLECTED_FOR asks: what waits (None), or one of ACTS.」
+fn asked_for_a_person(path: &str) -> Option<Option<&str>> {
+    let rest = path.strip_prefix(COLLECTED_FOR)?;
+    if rest.is_empty() {
+        return Some(None);
+    }
+    let act = rest.strip_prefix('/')?;
+    ACTS.contains(&act).then_some(Some(act))
+}
+
+/// 「[Opus 5.5] Who the node asks for: the route they came in by. laye says their id, and」
+/// 「[Opus 5.5] whether they are root, as it does for a session it issued.」
+#[derive(Deserialize)]
+struct ForAPerson {
+    #[serde(default)]
+    person: String,
+}
+
+/// 「[Opus 5.5] What waits for the person the node names, or their press on it, as laye answers」
+/// 「[Opus 5.5] that person's own session at /laye/collected.」
+async fn for_a_person(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    act: Option<&str>,
+    body: &Bytes,
+) -> Response<Body> {
+    let route = match serde_json::from_slice::<ForAPerson>(body) {
+        Ok(asked) if !asked.person.is_empty() => asked.person,
+        Ok(_) => return said(StatusCode::BAD_REQUEST, "person names whom it is asked for"),
+        Err(e) => {
+            return said(
+                StatusCode::BAD_REQUEST,
+                format!("not what is asked for a person: {e}"),
+            );
+        }
+    };
+    let level = if inner.roots.holds(&route) {
+        laye_said::sessions::ROOT
+    } else {
+        ""
+    };
+    let who = Who {
+        person: user_of(&keys.etcd, &route)
+            .await
+            .unwrap_or_else(|| route.clone()),
+        route,
+        level: level.into(),
+        until: 0,
+    };
+    let held = collected::Collections {
+        kept: &keys.etcd,
+        laye: &inner.did,
+    };
+    let (status, answered) = match act {
+        None => collected_for(&held, &who.person, &who.level).await,
+        Some(act) => act_on(inner, &held, &who, Some(act), body).await,
+    };
+    json(code(status), answered.to_string())
+}
 
 /// 「[Fable 5.2] The Task a node asks after: its id, and the name it was said to.」
 #[derive(Deserialize)]

@@ -51,6 +51,20 @@ struct File {
     /// 「[Opus 5.5] said to them. None answers all of it here.」
     #[serde(default)]
     c: Option<String>,
+    // "no, im saying, it sits next to it, as a 2nd dsn, and we still send to sentry if we cant send to the node"
+    /// 「[Opus 5.5] Sentry's DSN, where laye's errors go when its node does not take them. None: the node alone.」
+    #[serde(default)]
+    sentry: Option<String>,
+}
+
+// "so what if that dsn is our own node, and it forwards?"
+/// 「[Opus 5.5] The node laye stands in front of, as the DSN laye's errors go to: laye is who sends.」
+fn errors_at(qntx: &str) -> String {
+    let qntx = qntx.trim_end_matches('/');
+    match qntx.split_once("://") {
+        Some((scheme, host)) => format!("{scheme}://laye{}{host}/ix/sentry/1", '\u{40}'),
+        None => String::new(),
+    }
 }
 
 /// What ground's pbt says of this laye, read whole from the file ground wrote;
@@ -118,6 +132,19 @@ fn settings() -> Result<File, Box<sacred_error::Error>> {
 #[tokio::main]
 async fn main() {
     let file = settings().unwrap_or_else(|e| fail(&e));
+    let _reporting = sacred_error::report::report(sacred_error::report::Reporting {
+        node: errors_at(&file.qntx.origin),
+        dsn: file.sentry.clone().unwrap_or_default(),
+        environment: Some("laye-front".into()),
+        ..Default::default()
+    })
+    .unwrap_or_else(|why| {
+        fail(&laye_peer::error(
+            "sentry",
+            "where laye's errors go is no DSN",
+            why,
+        ))
+    });
     let listen = file.listen.parse().unwrap_or_else(|e| {
         fail(&laye_peer::error(
             "settings",
@@ -182,5 +209,21 @@ async fn main() {
     );
     if let Err(e) = run.await {
         fail(&laye_peer::error("run", "laye stopped", e.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::errors_at;
+
+    // "so what if that dsn is our own node, and it forwards?"
+    /// 「[Opus 5.5] laye sends as laye, to the node it stands in front of.」
+    #[test]
+    fn laye_sends_as_laye_to_the_node_it_stands_in_front_of() {
+        assert_eq!(
+            errors_at("http://127.0.0.1:8770/"),
+            format!("http://laye{}127.0.0.1:8770/ix/sentry/1", '\u{40}')
+        );
+        assert_eq!(errors_at("no origin"), "");
     }
 }
