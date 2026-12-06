@@ -250,6 +250,76 @@ async fn what_is_released_for_the_nodes_agent_is_news_laye_hands_back() {
     assert!(news[0].note.contains("the build is green"));
 }
 
+// "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
+//
+// 「[Fable 5.2] Whoever said something to the node's agent asks after the one Task it was」
+// 「[Fable 5.2] answered with: it waits on a person, then it is the agent's turn, and when」
+// 「[Fable 5.2] the node says how the turn ended, that Task holds what the agent answered.」
+#[tokio::test]
+async fn the_task_of_a_released_say_holds_what_came_of_it() {
+    let etcd = etcd("turned").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let whose = Whose {
+        person: PERSON.into(),
+        node: true,
+        quiet: false,
+    };
+    let said = held
+        .collect(
+            LAMPLIGHTER,
+            "Lamplighter",
+            "did:key:z6MkAlder",
+            "Alder",
+            "how long has the box been up?",
+            &[],
+            "c1",
+            &whose,
+            1_795_000_000,
+        )
+        .await
+        .unwrap();
+    let waits = held.task(&said.id).await.unwrap().unwrap();
+    assert_eq!(waits.state, "TASK_STATE_INPUT_REQUIRED");
+
+    held.act(
+        LAMPLIGHTER,
+        None,
+        &Act::Release {
+            ids: Vec::new(),
+            says: None,
+        },
+        PERSON,
+        1_795_000_060,
+    )
+    .await
+    .unwrap();
+    let released = held.task(&said.id).await.unwrap().unwrap();
+    assert_eq!(released.state, "TASK_STATE_WORKING");
+
+    assert!(
+        held.turned(&said.id, "TASK_STATE_COMPLETED", "Up 3 days.")
+            .await
+            .unwrap()
+    );
+    let ended = held.task(&said.id).await.unwrap().unwrap();
+    assert_eq!(ended.state, "TASK_STATE_COMPLETED");
+    assert_eq!(ended.says, "Up 3 days.");
+    assert_eq!(ended.a2a()["status"]["message"]["parts"][0]["text"], "Up 3 days.");
+
+    // 「[Fable 5.2] A Task laye does not keep is none it writes.」
+    assert!(
+        !held
+            .turned("no-such-task", "TASK_STATE_COMPLETED", "x")
+            .await
+            .unwrap()
+    );
+    assert!(held.task("no-such-task").await.unwrap().is_none());
+}
+
 #[tokio::test]
 async fn what_wakes_nobody_is_never_due_by_itself() {
     let etcd = etcd("quiet").await;
