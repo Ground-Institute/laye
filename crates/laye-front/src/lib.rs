@@ -2368,6 +2368,18 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         return turned(inner, keys, &body).await;
     }
 
+    // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
+    // 「[Fable 5.2] Whoever said something through a connector asks the node after its Task, and」
+    // 「[Fable 5.2] the node, which keeps none of what laye collected, asks here, signed as」
+    // 「[Fable 5.2] itself. laye answers from what it keeps.」
+    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
+        && subject == inner.config.qntx_did
+        && parts.method == hyper::Method::POST
+        && parts.uri.path() == TASK_ASKED
+    {
+        return task_asked(inner, keys, &body).await;
+    }
+
     // "SESSION CANT REACH, IT NEEDS REACH LINE(S), IT GETS IN FRONT OF MY VIA AG OR LIVE ACTIVITY AS SOMETHING TO APPROVE,"
     // A node that refused a request for reach hands laye what it lacked,
     // signed as itself: it waits in the person's pack.
@@ -2862,6 +2874,49 @@ struct ConnectorSaid {
     says: String,
     #[serde(default)]
     context: String,
+}
+
+/// 「[Fable 5.2] Where a node asks after a Task laye collected for one of its agents (QNTX」
+/// 「[Fable 5.2] server/laye_task.go).」
+pub const TASK_ASKED: &str = "/laye/collected/task";
+
+/// 「[Fable 5.2] The Task a node asks after: its id, and the name it was said to.」
+#[derive(Deserialize)]
+struct TaskAsked {
+    id: String,
+    to: String,
+}
+
+/// 「[Fable 5.2] The Task the node asks after, as laye keeps it of what was said to that」
+/// 「[Fable 5.2] name, or that laye keeps none.」
+async fn task_asked(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
+    let held = collected::Collections {
+        kept: &keys.etcd,
+        laye: &inner.did,
+    };
+    let asked = match serde_json::from_slice::<TaskAsked>(body) {
+        Ok(a) if !a.id.is_empty() && !a.to.is_empty() => a,
+        Ok(_) => return said(StatusCode::BAD_REQUEST, "id and to are each named"),
+        Err(e) => {
+            return said(
+                StatusCode::BAD_REQUEST,
+                format!("not a Task asked after: {e}"),
+            );
+        }
+    };
+    match held.task(&asked.id).await {
+        Ok(Some(task)) if task.to.eq_ignore_ascii_case(&asked.to) => {
+            json(StatusCode::OK, task_json(&task).to_string())
+        }
+        Ok(_) => said(
+            StatusCode::NOT_FOUND,
+            format!(
+                "laye keeps no Task {} of what was said to {}",
+                asked.id, asked.to
+            ),
+        ),
+        Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
+    }
 }
 
 /// Collects what a connector said to a name, and answers its Task.
