@@ -23,7 +23,7 @@ use tokio::net::TcpListener;
 const PUBLIC: &str = "https://l.example";
 const QNTX_DID: &str = "did:key:z6MkqntxNodeStandsHere";
 
-/// A QNTX that says of itself what `says` is, at its did.json.
+/// A QNTX whose card is `says`.
 async fn qntx_saying(says: Value) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -35,7 +35,7 @@ async fn qntx_saying(says: Value) -> SocketAddr {
                 let service = hyper::service::service_fn(move |req: Request<_>| {
                     let says = says.clone();
                     async move {
-                        assert_eq!(req.uri().path(), "/.well-known/did.json");
+                        assert_eq!(req.uri().path(), "/.well-known/agent-card.json");
                         Ok::<_, Infallible>(Response::new(Full::new(says)))
                     }
                 });
@@ -90,14 +90,14 @@ fn config(qntx: SocketAddr, dir: &std::path::Path) -> Config {
     }
 }
 
-/// laye's did.json, asked at `l.example`.
-async fn asked(front: SocketAddr) -> Value {
+/// What laye answers at `path`, asked at `l.example`.
+async fn asked(front: SocketAddr, path: &str) -> Value {
     let stream = tokio::net::TcpStream::connect(front).await.unwrap();
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .unwrap();
     tokio::spawn(conn);
-    let req = Request::get("/.well-known/did.json")
+    let req = Request::get(path)
         .header("host", "l.example")
         .body(Full::new(Bytes::new()))
         .unwrap();
@@ -107,40 +107,67 @@ async fn asked(front: SocketAddr) -> Value {
     serde_json::from_slice(&body).unwrap()
 }
 
+const QNTX_NODE_URI: &str =
+    "https://github.com/teranos/QNTX/blob/main/docs/adr/ADR-039-sigils.md#the-node-extension-v1";
+
+/// What laye's card says of the node behind it.
+fn named_on(card: &Value) -> Value {
+    let extensions = card["capabilities"]["extensions"].as_array().unwrap();
+    let ours = extensions
+        .iter()
+        .find(|e| e["uri"] == laye_front::itself::IN_FRONT_OF_URI)
+        .expect("laye's card names no node behind it");
+    ours["params"]["in_front_of"].clone()
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn asked_at_its_address_laye_says_laye_and_names_l_behind_it() {
-    let l = json!({"id": QNTX_DID, "name": "l", "origin": "http://l.localhost:8780"});
+async fn asked_at_its_address_laye_s_card_says_laye_and_names_l_behind_it() {
+    let l = json!({
+        "name": "l",
+        "capabilities": {"extensions": [{
+            "uri": QNTX_NODE_URI,
+            "params": {"did": QNTX_DID, "origin": "http://l.localhost:8780"},
+        }]},
+    });
     let key = laye_me::fresh();
     let did = laye_peer::did_of(&key).unwrap();
     let (front, _run) = laye_front::start(config(qntx_saying(l).await, &dir("up")), key)
         .await
         .unwrap();
 
-    let doc = asked(front.addr).await;
-    assert_eq!(doc["id"], did.as_str(), "laye's own key, not the node's");
-    assert_eq!(doc["name"], "laye");
-    assert_eq!(doc["origin"], PUBLIC, "the origin laye was reached at");
+    let card = asked(front.addr, "/.well-known/agent-card.json").await;
+    assert_eq!(card["name"], "laye");
     assert_eq!(
-        doc["in_front_of"],
+        card["url"],
+        format!("{PUBLIC}/a2a/0.3"),
+        "where laye was reached"
+    );
+    assert_eq!(
+        named_on(&card),
         json!({"id": QNTX_DID, "name": "l", "origin": "http://l.localhost:8780"})
     );
+
+    let doc = asked(front.addr, "/.well-known/did.json").await;
+    assert_eq!(doc["id"], did.as_str(), "laye's own key, not the node's");
+    assert!(doc.get("name").is_none(), "did.json is the key alone");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_the_node_down_laye_still_says_itself_and_why_the_node_is_unnamed() {
+async fn with_the_node_down_laye_s_card_says_why_the_node_is_unnamed() {
     let (front, _run) = laye_front::start(config(nowhere().await, &dir("down")), laye_me::fresh())
         .await
         .unwrap();
 
-    let doc = asked(front.addr).await;
-    assert_eq!(doc["name"], "laye");
-    assert_eq!(doc["in_front_of"]["id"], QNTX_DID);
-    assert!(doc["in_front_of"].get("name").is_none());
+    let card = asked(front.addr, "/.well-known/agent-card.json").await;
+    assert_eq!(card["name"], "laye");
+    let node = named_on(&card);
+    assert_eq!(node["id"], QNTX_DID);
+    assert!(node.get("name").is_none());
     assert!(
-        doc["in_front_of"]["unanswered"]
+        node["unanswered"]
             .as_str()
             .unwrap()
             .contains("did not answer"),
-        "{doc}"
+        "{node}"
     );
 }
