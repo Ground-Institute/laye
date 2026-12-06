@@ -150,6 +150,60 @@ pub async fn keep(
 }
 
 /// 「[Opus 5.5] What was said, as one line: its words, cut at `at_most` characters.」
+// "anything affecting any session of mine, needs to be observable, denyable, delyablae, releasable"
+// "Make sure that nothing you create is a black box."
+//
+// 「[Fable 5.2] What laye keeps of a person's phones, said to that person beside what waits」
+// 「[Fable 5.2] on them: each phone laye starts their activity on, each activity laye takes」
+// 「[Fable 5.2] to stand and since when, and each start laye made. On q, 2026-12-06, no start」
+// 「[Fable 5.2] came when one was due and nothing said why: only laye reads these keys.」
+// 「[Fable 5.2] A token reaches a phone, so each is said by its first eight only.」
+pub async fn kept_for(
+    held: &Collections<'_, Etcd>,
+    person: &str,
+) -> Result<serde_json::Value, String> {
+    let short = |token: &str| token.chars().take(8).collect::<String>();
+    let phones: Vec<String> = held
+        .kept
+        .under(&format!("{PHONES}{person}/"))
+        .await?
+        .into_iter()
+        .map(|(key, _)| short(key.rsplit('/').next().unwrap_or_default()))
+        .collect();
+    let waits = waits_on(person);
+    let stands: Vec<serde_json::Value> = held
+        .kept
+        .under(STANDS)
+        .await?
+        .into_iter()
+        .filter_map(|(key, kv)| {
+            let s: Stands = serde_json::from_slice(&kv.value).ok()?;
+            (s.waits == waits).then(|| {
+                serde_json::json!({
+                    "activity": short(key.strip_prefix(STANDS).unwrap_or_default()),
+                    "phone": short(&s.phone),
+                    "since": s.since,
+                    "renewed": s.since + RENEW,
+                    "shows": s.shows,
+                })
+            })
+        })
+        .collect();
+    let ours = format!("/{person}");
+    let started: Vec<serde_json::Value> = held
+        .kept
+        .under(STARTED)
+        .await?
+        .into_iter()
+        .filter_map(|(key, kv)| {
+            let phone = key.strip_prefix(STARTED)?.strip_suffix(&ours)?;
+            let at = String::from_utf8_lossy(&kv.value).parse::<u64>().ok()?;
+            Some(serde_json::json!({ "phone": short(phone), "at": at }))
+        })
+        .collect();
+    Ok(serde_json::json!({ "phones": phones, "stands": stands, "started": started }))
+}
+
 fn line(said: &str, at_most: usize) -> String {
     let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
     let cut: String = said.chars().take(at_most).collect();

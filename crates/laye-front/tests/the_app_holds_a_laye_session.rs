@@ -423,6 +423,65 @@ async fn an_activity_handed_again_stands_since_it_was_first_handed() {
     );
 }
 
+// "anything affecting any session of mine, needs to be observable, denyable, delyablae, releasable"
+//
+// 「[Fable 5.2] What laye keeps of a person's phones is said to them beside what waits on」
+// 「[Fable 5.2] them: the phone, the activity laye takes to stand on it, and since when.」
+#[tokio::test]
+async fn what_laye_keeps_of_a_persons_phones_is_said_to_them() {
+    let store = etcd("app-island-said").await;
+    let key = laye_me::fresh();
+    let at = laye("app-island-said", &store.at, vec![did(&key)], Vec::new()).await;
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    let bearer = format!("Bearer {}", given.body["session"].as_str().unwrap());
+
+    let phone = "ab".repeat(32);
+    let token = "ef".repeat(32);
+    let waits = format!("laye/waits-on/{}", did(&key));
+    for handed in [
+        serde_json::json!({ "token": phone }),
+        serde_json::json!({ "token": token, "waits": waits, "phone": phone }),
+    ] {
+        let took = asked(
+            at,
+            RP,
+            "POST",
+            "/api/phones",
+            "",
+            &bearer,
+            &handed.to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(took.status, 200, "{}", took.text);
+    }
+
+    let said = asked(at, RP, "GET", "/laye/collected", "", &bearer, "")
+        .await
+        .unwrap();
+    assert_eq!(said.status, 200, "{}", said.text);
+    let island = &said.body["island"];
+    assert_eq!(
+        island["phones"],
+        serde_json::json!(["abababab"]),
+        "{island}"
+    );
+    let stands = &island["stands"][0];
+    assert_eq!(stands["activity"], "efefefef", "{island}");
+    assert_eq!(stands["phone"], "abababab", "{island}");
+    let since = stands["since"].as_u64().unwrap();
+    assert!(since > 0, "{island}");
+    assert_eq!(stands["renewed"].as_u64().unwrap(), since + 7 * 3600);
+    assert!(
+        !said.text.contains(&phone) && !said.text.contains(&token),
+        "a whole token is said: {}",
+        said.text
+    );
+}
+
 // "My phone?"
 // "Like a week"
 #[tokio::test]
