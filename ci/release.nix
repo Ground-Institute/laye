@@ -149,7 +149,7 @@ in
           status=$?
           set -e
           cat said
-          # It runs until it is stopped: timeout stopping it is 124.
+          # 「[Opus 5.5] It runs until it is stopped: timeout stopping it is 124.」
           if [ "$status" -ne 124 ]; then
             echo "laye-peer ended by itself, with $status"
             exit 1
