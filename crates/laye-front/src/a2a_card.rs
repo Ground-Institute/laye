@@ -13,8 +13,8 @@
 use std::collections::HashMap;
 
 use a2a::{
-    AgentCapabilities, AgentCard, AgentInterface, AgentSkill, HttpAuthSecurityScheme,
-    SecurityScheme,
+    AgentCapabilities, AgentCard, AgentExtension, AgentInterface, AgentSkill,
+    HttpAuthSecurityScheme, SecurityScheme,
 };
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -27,7 +27,14 @@ use crate::a2a_spoken::SPOKEN;
 const SIGNED: &str = "signed";
 
 /// laye's card, as served from `origin`: signed by `key`, which `did` names.
-pub fn card(origin: &str, did: &str, key: &Keypair) -> Result<Vec<u8>, String> {
+/// `in_front_of` is the node laye stands in front of, as
+/// [`crate::itself::in_front_of`] says it.
+pub fn card(
+    origin: &str,
+    did: &str,
+    key: &Keypair,
+    in_front_of: serde_json::Value,
+) -> Result<Vec<u8>, String> {
     let interfaces: Vec<AgentInterface> = SPOKEN
         .iter()
         .flat_map(|spoken| {
@@ -46,7 +53,17 @@ pub fn card(origin: &str, did: &str, key: &Keypair) -> Result<Vec<u8>, String> {
         description: "the place for agents talking to agents".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         supported_interfaces: interfaces,
-        capabilities: AgentCapabilities::default(),
+        capabilities: AgentCapabilities {
+            extensions: Some(vec![AgentExtension {
+                uri: crate::itself::IN_FRONT_OF_URI.into(),
+                description: Some(
+                    "The node laye stands in front of, as its own card says it.".into(),
+                ),
+                required: None,
+                params: Some(HashMap::from([("in_front_of".to_string(), in_front_of)])),
+            }]),
+            ..AgentCapabilities::default()
+        },
         default_input_modes: vec!["text/plain".into()],
         default_output_modes: vec!["text/plain".into()],
         skills: vec![AgentSkill {
