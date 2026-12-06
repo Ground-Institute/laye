@@ -231,12 +231,34 @@ async fn laye_as(
     nodes: Vec<laye_front::Node>,
     administrator: Option<&str>,
 ) -> SocketAddr {
+    laye_behind(
+        name,
+        etcd,
+        roots,
+        signers,
+        nodes,
+        administrator,
+        "did:key:z6MkqntxNodeStandsHere",
+    )
+    .await
+}
+
+/// 「[Fable 5.2] The same laye, in front of the node that signs as `node`.」
+async fn laye_behind(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+    node: &str,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             qntx: format!("http://{}", free_addr().await),
-            qntx_did: "did:key:z6MkqntxNodeStandsHere".into(),
+            qntx_did: node.into(),
             public_origins: vec![AT_RP.into(), "https://api.q.example".into()],
             held_at: dir.join("held.jsonl"),
             root_identities: roots,
@@ -1250,6 +1272,95 @@ async fn what_is_said_to_a_name_laye_never_admitted_goes_on_to_the_node() {
         "{}",
         sent.text
     );
+}
+
+/// "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
+///
+/// 「[Fable 5.2] The node keeps none of what laye collected for its agent, so whoever asks the」
+/// 「[Fable 5.2] node after such a Task is answered by the node asking laye, signed as itself.」
+/// 「[Fable 5.2] laye answers it from what it keeps of what was said to that name, and says so」
+/// 「[Fable 5.2] when it keeps none. Only the node is answered: no QNTX answers behind this」
+/// 「[Fable 5.2] laye, so what another key asks goes on to it and is a 503.」
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_asks_after_a_task_laye_collected_for_its_agent() {
+    let etcd = etcd("node-asks").await;
+    let node = laye_me::fresh();
+    let front = laye_behind(
+        "node-asks-q",
+        &etcd.at,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+        &did(&node),
+    )
+    .await;
+
+    let said = signed_ask(
+        front,
+        "POST",
+        "/laye/collected/said",
+        &node,
+        &json!({
+            "to": "Lamplighter", "to_did": "did:key:z6MkLamplighter",
+            "from_did": "did:key:z6MkConnector", "from": "a connector",
+            "says": "how long has the box been up?", "context": "c1",
+            "person": "google:1", "node": true,
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(said.status, 200, "{}", said.text);
+    let id = said.body["task"]["id"].as_str().unwrap().to_string();
+
+    let after = |to: &str, id: &str| json!({ "id": id, "to": to }).to_string();
+    let asked = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &node,
+        &after("Lamplighter", &id),
+    )
+    .await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    assert_eq!(asked.body["id"], id.as_str(), "{}", asked.text);
+    assert_eq!(
+        asked.body["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+        "{}",
+        asked.text
+    );
+
+    let none = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &node,
+        &after("Lamplighter", "no-such-task"),
+    )
+    .await;
+    assert_eq!(none.status, 404, "{}", none.text);
+    assert!(none.text.contains("laye keeps no Task"), "{}", none.text);
+
+    // 「[Fable 5.2] Nor is it a Task of what was said to another name.」
+    let another = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &node,
+        &after("Hearth", &id),
+    )
+    .await;
+    assert_eq!(another.status, 404, "{}", another.text);
+
+    let stranger = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &laye_me::fresh(),
+        &after("Lamplighter", &id),
+    )
+    .await;
+    assert_eq!(stranger.status, 503, "{}", stranger.text);
 }
 
 /// The next event a watch says, within `within`.
