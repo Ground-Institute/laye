@@ -449,7 +449,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             tokio::spawn(async move {
                 let service = hyper::service::service_fn(move |req| {
                     let inner = inner.clone();
-                    async move { Ok::<_, Infallible>(answer(&inner, req).await) }
+                    async move {
+                        let (method, path) = (req.method().clone(), req.uri().path().to_string());
+                        let answered = answer(&inner, req).await;
+                        reported(&method, &path, &answered);
+                        Ok::<_, Infallible>(answered)
+                    }
                 });
                 // 「[Opus 5.5] HTTP/1, and HTTP/2 without TLS: gRPC is HTTP/2, and」
                 // 「[Opus 5.5] arrives from the front door that ended TLS without it,」
@@ -2163,6 +2168,28 @@ fn signer_of(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Optio
         Some(token) => who_signed(inner, token.trim()).map(Some),
         None => Ok(None),
     }
+}
+
+// "so everything goes to QNTX, we make nice errors to send to Sentry"
+/// 「[Opus 5.5] A failure laye answered with is reported as laye's Error: every 5xx laye said itself.」
+/// 「[Opus 5.5] One that carries X-QNTX-Error-Id is the node's answer passed on, and the node keeps it.」
+fn reported(method: &hyper::Method, path: &str, answered: &Response<Body>) {
+    let status = answered.status();
+    if !status.is_server_error() || answered.headers().contains_key("x-qntx-error-id") {
+        return;
+    }
+    let surface = path
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .filter(|first| !first.is_empty())
+        .unwrap_or("laye");
+    sacred_error::report::shown(&HERE.make(sacred_error::What::new(
+        sacred_error::Severity::Error,
+        surface,
+        format!("laye answered {status}"),
+        format!("{method} {path}"),
+    )));
 }
 
 fn said(status: StatusCode, words: impl Into<String>) -> Response<Body> {
