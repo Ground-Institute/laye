@@ -14,7 +14,8 @@ use sha2::{Digest, Sha256};
 
 use crate::apns::{Apns, Said};
 use crate::collected::{Collected, Collections};
-use crate::etcd::Op;
+use crate::etcd::{Etcd, Op};
+use laye_said::people;
 
 /// The tokens a person's phones start Live Activities by: `/island/phones/<person>/<token>`.
 pub const PHONES: &str = "/island/phones/";
@@ -30,9 +31,12 @@ pub const TYPE: &str = "WaitsAttributes";
 /// (lib.rs, /api/laye/collected/<act>).
 pub const ACT: &str = "/api/laye/collected/";
 
-/// What `waits` names a collection by.
-pub fn waits_of(did: &str) -> String {
-    format!("laye/collected/{did}")
+/// 「[Opus 5.5] What `waits` names a person's one activity by: everything that waits on them.」
+pub const ON: &str = "laye/waits-on/";
+
+/// 「[Opus 5.5] The `waits` of the one activity of `person`.」
+pub fn waits_on(person: &str) -> String {
+    format!("{ON}{person}")
 }
 
 /// One activity that stands on a phone, as laye last said it.
@@ -46,6 +50,33 @@ pub struct Stands {
     /// What it shows, marked, as laye last said it.
     #[serde(default)]
     pub shows: String,
+    /// 「[Opus 5.5] When the app handed it, in seconds since 1970.」
+    #[serde(default)]
+    pub since: u64,
+}
+
+/// "Apple is saying max 8 hours per activity, we dont care, we keep it going
+/// 「[Opus 5.5] by cancelling beofre it ends and starting again."」
+///
+/// 「[Opus 5.5] How long one activity stands before laye starts the next for the same」
+/// 「[Opus 5.5] person on the same phone, short of Apple's eight hours. The one before」
+/// 「[Opus 5.5] ends once the next stands, so what waits is there the whole time.」
+pub const RENEW: u64 = 7 * 3600;
+
+/// 「[Opus 5.5] Whether an activity that stood since `since` is to be followed by the next.」
+pub fn renewed(since: u64, now: u64) -> bool {
+    now.saturating_sub(since) >= RENEW
+}
+
+/// 「[Opus 5.5] How long laye waits for the app to hand back the token of an activity it」
+/// 「[Opus 5.5] started, before it takes it that none stands and starts one again. On q, on」
+/// 「[Opus 5.5] 2026-11-30, a start the app never answered held off every start for 5.8」
+/// 「[Opus 5.5] hours while four things waited on the person and nothing stood.」
+pub const ANSWERED: u64 = 3600;
+
+/// 「[Opus 5.5] Whether a start made at `at` went unanswered for so long that it is made again.」
+pub fn unanswered(at: u64, now: u64) -> bool {
+    now.saturating_sub(at) >= ANSWERED
 }
 
 /// What the app hands laye: a phone's token, or an activity's own with what it is of.
@@ -69,7 +100,12 @@ pub fn a_token(said: &str) -> bool {
 }
 
 /// Keeps what the app handed for `person`.
-pub async fn keep(held: &Collections<'_>, person: &str, handed: &Handed) -> Result<(), String> {
+pub async fn keep(
+    held: &Collections<'_, Etcd>,
+    person: &str,
+    handed: &Handed,
+    now: u64,
+) -> Result<(), String> {
     let token = handed.token.trim().to_ascii_lowercase();
     if !a_token(&token) {
         return Err("token is a token Apple gave, in hex".into());
@@ -91,74 +127,253 @@ pub async fn keep(held: &Collections<'_>, person: &str, handed: &Handed) -> Resu
                 waits: handed.waits.clone(),
                 phone: handed.phone.trim().to_ascii_lowercase(),
                 shows: String::new(),
+                since: now,
             };
             Op::Put(key, serde_json::to_vec(&stands).map_err(|e| e.to_string())?)
         }
     };
-    held.etcd.txn(&[], vec![op]).await.map(|_| ())
+    held.kept.txn(&[], vec![op]).await.map(|_| ())
 }
 
-/// What one shows of a collection: how many wait, the first few, when it
-/// goes, and the three presses.
-pub fn shown(c: &Collected) -> serde_json::Value {
-    let n = c.waiting.len();
-    let says = if n == 1 {
-        "1 waits".to_string()
+/// 「[Opus 5.5] What was said, as one line: its words, cut at `at_most` characters.」
+fn line(said: &str, at_most: usize) -> String {
+    let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = said.chars().take(at_most).collect();
+    if cut.chars().count() < said.chars().count() {
+        format!("{cut}…")
     } else {
-        format!("{n} wait")
-    };
-    let mut lines: Vec<String> = Vec::new();
-    for one in &c.waiting {
-        let said: String = one.says.split_whitespace().collect::<Vec<_>>().join(" ");
-        let cut: String = said.chars().take(90).collect();
-        let cut = if cut.len() < said.len() {
-            format!("{cut}…")
-        } else {
-            cut
-        };
-        let from: String = one.from.chars().take(40).collect();
-        lines.push(format!("{from}: {cut}"));
-        if lines.len() == 4 && n > 4 {
-            lines.push(format!("and {} more", n - 4));
-            break;
-        }
+        cut
     }
-    let press = |says: &str, does: &str, then: &str, act: &str, armed: bool| {
+}
+
+/// 「[Opus 5.5] What goes out next of what waits on a person: the one due first. One that」
+/// 「[Opus 5.5] is due at no time goes after every one that is.」
+pub fn lead<'a>(waiting: &[&'a Collected]) -> Option<&'a Collected> {
+    waiting
+        .iter()
+        .copied()
+        .filter(|c| !c.waiting.is_empty())
+        .min_by_key(|c| match crate::collected::secs(&c.due) {
+            0 => u64::MAX,
+            due => due,
+        })
+}
+
+/// "One activity, for you, holding everything that waits on you."
+/// "and it should be A2UI native as well"
+/// "its more important to me that laye actually gets it"
+///
+/// 「[Opus 5.5] What a person's one activity shows, as the A2UI v1.0 surface the island draws」
+/// 「[Opus 5.5] (teranos/ios-common island/shared/Shown.swift), in @teranos/elements' catalog: a Pill」
+/// 「[Opus 5.5] saying what goes out next, holding a Roll with an Approval for each collection that」
+/// 「[Opus 5.5] waits, in the order they go out. Each Approval's options act on its collection, as A2UI's」
+/// 「[Opus 5.5] action to /api/phones/action (`act_of`). The Live Activity's state is these messages.」
+pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
+    let lead = lead(waiting)?;
+    let mut after: Vec<&Collected> = waiting
+        .iter()
+        .copied()
+        .filter(|c| !c.waiting.is_empty() && c.named() != lead.named())
+        .collect();
+    after.sort_by_key(|c| match crate::collected::secs(&c.due) {
+        0 => u64::MAX,
+        due => due,
+    });
+    let title = line(&lead.waiting.first()?.says, 160);
+    // 「[Opus 5.5] As many as fit in what Apple lets a Live Activity hold, and how many more.」
+    let mut rolled: Vec<&Collected> = std::iter::once(lead).chain(after).collect();
+    let more = rolled.len().saturating_sub(ROLLED);
+    rolled.truncate(ROLLED);
+    let mut components = vec![
+        serde_json::json!({ "id": "root", "component": "Pill", "title": { "@path": "/title" }, "child": "roll" }),
         serde_json::json!({
-            "says": says, "does": does, "then": then, "path": format!("{ACT}{act}"),
-            "sent": { "to": c.did }, "armed": armed,
+            "id": "roll", "component": "Roll",
+            "children": (0..rolled.len()).map(|at| format!("c{at}")).collect::<Vec<_>>(),
+        }),
+    ];
+    for (at, c) in rolled.iter().enumerate() {
+        components.push(approval(
+            &format!("c{at}"),
+            c,
+            if at + 1 == rolled.len() { more } else { 0 },
+        ));
+    }
+    let due = if lead.waiting.iter().all(|s| s.approval()) {
+        0
+    } else {
+        crate::collected::secs(&lead.due)
+    };
+    Some(surface(&title, due, components))
+}
+
+/// 「[Opus 5.5] How many collections the Roll holds: Apple lets a Live Activity's state be 4 KB.」
+pub const ROLLED: usize = 4;
+
+/// 「[Opus 5.5] The catalog the island and the web draw a surface of what waits in.」
+pub const CATALOG: &str = "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json";
+
+/// 「[Opus 5.5] The Live Activity's state: one createSurface holding everything, as each push says all of it.」
+fn surface(title: &str, due: u64, components: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({ "a2ui": [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "laye/waits", "catalogId": CATALOG,
+            "metadata": { "due": due },
+            "dataModel": { "title": title },
+            "components": components,
+        },
+    }] })
+}
+
+/// 「[Opus 5.5] What an activity shows as it ends: what became of it, and nothing to press.」
+pub fn ended(says: &str) -> serde_json::Value {
+    surface(
+        says,
+        0,
+        vec![
+            serde_json::json!({ "id": "root", "component": "Pill", "title": { "@path": "/title" }, "child": "roll" }),
+            serde_json::json!({ "id": "roll", "component": "Roll", "children": [] }),
+        ],
+    )
+}
+
+/// 「[Opus 5.5] One collection as an Approval: what it says first as its title, the rest a line each, and」
+/// 「[Opus 5.5] its options.」
+fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
+    let mut said = c.waiting.iter().map(|s| line(&s.says, 90));
+    let title = said.next().unwrap_or_default();
+    let rest: Vec<String> = said.collect();
+    let mut lines: Vec<String> = if rest.len() <= 3 {
+        rest
+    } else {
+        let n = rest.len() - 2;
+        rest.into_iter()
+            .take(2)
+            .chain(std::iter::once(format!("and {n} more")))
+            .collect()
+    };
+    if more > 0 {
+        lines.push(format!("and {more} more waiting"));
+    }
+    let options = if c.waiting.iter().all(|s| s.approval()) {
+        serde_json::json!([
+            { "label": APPROVE, "means": "yes" },
+            { "label": DENY, "means": "no" },
+        ])
+    } else {
+        serde_json::json!([
+            { "label": SEND_NOW, "means": "yes" },
+            { "label": DELAY, "mark": "later" },
+            { "label": CANCEL, "means": "no" },
+        ])
+    };
+    serde_json::json!({
+        "id": id, "component": "Approval", "title": title, "says": lines.join("\n"),
+        "options": options,
+        "value": { "@path": format!("/{id}") },
+        "action": { "event": { "name": "decided", "context": {
+            "to": c.did, "collection": c.id, "stands": { "@path": format!("/{id}") },
+        } } },
+    })
+}
+
+/// 「[Opus 5.5] The options laye says, and the act each is on the collection (lib.rs, act_on).」
+pub const SEND_NOW: &str = "send now";
+pub const DELAY: &str = "delay";
+pub const CANCEL: &str = "cancel";
+pub const APPROVE: &str = "approve";
+pub const DENY: &str = "deny";
+
+/// 「[Opus 5.5] The act an option laye said is, or none for one it did not say.」
+pub fn act_of(option: &str) -> Option<&'static str> {
+    match option {
+        SEND_NOW | APPROVE => Some("release"),
+        DELAY => Some("later"),
+        CANCEL | DENY => Some("cancel"),
+        _ => None,
+    }
+}
+
+/// 「[Opus 5.5] What a press sent, read: the surface it was on, the act its option is, and what」
+/// 「[Opus 5.5] act_on is asked, {"to", "collection"}. Why it is none, with the surface where it names one.」
+pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
+    let said: serde_json::Value = serde_json::from_slice(body).map_err(|e| {
+        (
+            String::new(),
+            format!("a press is A2UI's action message: {e}"),
+        )
+    })?;
+    let text = |at: &str| said.pointer(at).and_then(|v| v.as_str());
+    let surface = text("/action/surfaceId").unwrap_or_default().to_string();
+    if text("/version") != Some("1.0") || !said.get("action").is_some_and(|a| a.is_object()) {
+        return Err((surface, "a press is A2UI 1.0's action message".into()));
+    }
+    let option = text("/action/context/stands/option").unwrap_or_default();
+    let Some(act) = act_of(option) else {
+        return Err((surface, format!("{option:?} is no option laye said")));
+    };
+    let (Some(to), Some(collection)) = (
+        text("/action/context/to"),
+        text("/action/context/collection"),
+    ) else {
+        return Err((
+            surface,
+            "a press names the collection it acts on: to and collection".into(),
+        ));
+    };
+    Ok((
+        surface,
+        act,
+        serde_json::json!({ "to": to, "collection": collection }),
+    ))
+}
+
+/// "yes, i want the live activity, its the point, an agent could know this"
+///
+/// 「[Opus 5.5] What laye keeps of a person's activity in etcd is what it needs to move」
+/// 「[Opus 5.5] and end it, and it goes when the activity ends. What laye did to the」
+/// 「[Opus 5.5] activity is told to the node Provenance runs on, a row for each say it」
+/// 「[Opus 5.5] shows, its Task the subject and who said it beside, so an agent that」
+/// 「[Opus 5.5] asks after its says finds them.」
+pub const TOLD: &str = "laye:island";
+
+/// 「[Opus 5.5] The rows of `event` ("start", "update" or "end") done to the activity of」
+/// 「[Opus 5.5] `person` at `now`, showing `waiting`: one a say, by its Task, with who」
+/// 「[Opus 5.5] said it to whom and whether it goes out next. An activity that ends」
+/// 「[Opus 5.5] shows nothing: its one row is named by whose it was.」
+pub fn told(event: &str, person: &str, waiting: &[&Collected], now: u64) -> Vec<serde_json::Value> {
+    let at = crate::collected::stamp(now);
+    let row = |subject: &str, from: &str, to: &str, next: bool| {
+        serde_json::json!({
+            "subjects": [subject],
+            "predicates": [TOLD],
+            "contexts": [waits_on(person)],
+            "source": "laye",
+            "attributes": {
+                "event": event,
+                "person": person,
+                "from": from,
+                "to": to,
+                "next": next,
+                "at": at,
+            },
         })
     };
-    // "SESSION CANT REACH, IT NEEDS REACH LINE(S), IT GETS IN FRONT OF MY VIA AG OR LIVE ACTIVITY AS SOMETHING TO APPROVE,"
-    // What waits is approvals alone: approve or deny, the thing itself.
-    if !c.waiting.is_empty() && c.waiting.iter().all(|s| s.approval()) {
-        let says = if n == 1 {
-            "1 to approve".to_string()
-        } else {
-            format!("{n} to approve")
-        };
-        return serde_json::json!({
-            "says": says,
-            "preview": lines.join("\n"),
-            "due": 0.0,
-            "segments": [],
-            "presses": [
-                press("approve", "approve", "approved", "release", false),
-                press("deny", "cancel", "denied", "cancel", true),
-            ],
-        });
+    let next = lead(waiting).map(Collected::named);
+    let rows: Vec<serde_json::Value> = waiting
+        .iter()
+        .flat_map(|c| {
+            let is_next = next.as_deref() == Some(c.named().as_str());
+            c.waiting
+                .iter()
+                .filter(|s| !s.task.is_empty())
+                .map(move |s| row(&s.task, &s.from, &c.to, is_next))
+        })
+        .collect();
+    if rows.is_empty() {
+        return vec![row(&waits_on(person), "", "", false)];
     }
-    serde_json::json!({
-        "says": says,
-        "preview": lines.join("\n"),
-        "due": crate::collected::secs(&c.due) as f64,
-        "segments": [],
-        "presses": [
-            press("send now", "approve", "sent", "release", false),
-            press("delay", "delay", "delayed", "later", false),
-            press("cancel", "cancel", "canceled", "cancel", true),
-        ],
-    })
+    rows
 }
 
 /// A mark of what one shows, so it is said again only when it changed.
@@ -186,13 +401,21 @@ pub fn people_shown(roots: &[String], person: Option<String>) -> Vec<String> {
 
 /// `roots` are laye's root identities: a ROOT sees whatever waits, in ag as
 /// here (lib.rs, theirs), so what waits stands on every root's phone too.
-pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u64) -> Vec<String> {
+///
+/// 「[Opus 5.5] Beside every failure, the row of each thing done to an activity (told).」
+pub async fn show(
+    held: &Collections<'_, Etcd>,
+    apns: &Apns,
+    roots: &[String],
+    now: u64,
+) -> (Vec<String>, Vec<serde_json::Value>) {
     let mut failed = Vec::new();
+    let mut done = Vec::new();
     let all = match held.all().await {
         Ok(all) => all,
-        Err(why) => return vec![why],
+        Err(why) => return (vec![why], done),
     };
-    let stands: Vec<(String, Stands)> = match held.etcd.under(STANDS).await {
+    let stands: Vec<(String, Stands)> = match held.kept.under(STANDS).await {
         Ok(kvs) => kvs
             .into_iter()
             .filter_map(|(key, kv)| {
@@ -200,129 +423,162 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
                 Some((token, serde_json::from_slice(&kv.value).ok()?))
             })
             .collect(),
-        Err(why) => return vec![why],
+        Err(why) => return (vec![why], done),
     };
 
-    // Started where it waits and does not stand.
+    // "laye decides who a person is, by one id"
+    // 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
+    // 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
+    let mut on: Vec<(String, Vec<String>, Vec<&Collected>)> = Vec::new();
     for c in all.iter().filter(|c| !c.waiting.is_empty()) {
-        let people = people_shown(roots, held.person_of_agent(&c.did).await.ok());
+        for route in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
+            let person = match people::human(held.kept, &route).await {
+                Ok(id) => id,
+                Err(why) => {
+                    failed.push(why);
+                    route.clone()
+                }
+            };
+            match on.iter_mut().find(|(p, _, _)| *p == person) {
+                Some((_, routes, waiting)) => {
+                    if !routes.contains(&route) {
+                        routes.push(route);
+                    }
+                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
+                        waiting.push(c);
+                    }
+                }
+                None => on.push((person, vec![route], vec![c])),
+            }
+        }
+    }
+
+    // 「[Opus 5.5] Started on each of a person's phones where something waits on them and」
+    // 「[Opus 5.5] their one activity does not stand.」
+    for (person, routes, waiting) in &on {
+        let Some(state) = shown(waiting) else {
+            continue;
+        };
         let mut phones = Vec::new();
-        for person in &people {
-            match held.etcd.under(&format!("{PHONES}{person}/")).await {
-                Ok(kvs) => phones.extend(kvs),
+        for under in std::iter::once(person).chain(routes.iter().filter(|r| *r != person)) {
+            match held.kept.under(&format!("{PHONES}{under}/")).await {
+                Ok(kvs) => {
+                    for (key, kv) in kvs {
+                        let token = key.rsplit('/').next().unwrap_or_default();
+                        let seen = phones
+                            .iter()
+                            .any(|(k, _): &(String, _)| k.rsplit('/').next() == Some(token));
+                        if !seen {
+                            phones.push((key, kv));
+                        }
+                    }
+                }
                 Err(why) => failed.push(why),
             }
         }
-        let waits = waits_of(&c.did);
+        let waits = waits_on(person);
         for (key, _) in phones {
             let Some(phone) = key.rsplit('/').next().map(str::to_string) else {
                 continue;
             };
-            // Whose phone it is: the identity it was kept under.
-            let person = key
-                .strip_prefix(PHONES)
-                .and_then(|rest| rest.rsplit_once('/'))
-                .map(|(person, _)| person.to_string())
-                .unwrap_or_default();
             if stands
                 .iter()
-                .any(|(_, s)| s.waits == waits && s.phone == phone)
+                .any(|(_, s)| s.waits == waits && s.phone == phone && !renewed(s.since, now))
             {
                 continue;
             }
-            let started = format!("{STARTED}{phone}/{}", c.did);
-            if let Ok(Some(kv)) = held.etcd.get(&started).await
-                && kv.value == c.due.as_bytes()
+            // 「[Opus 5.5] Started once, until the app hands back the activity's own token,」
+            // 「[Opus 5.5] or until that start went unanswered for ANSWERED.」
+            let started = format!("{STARTED}{phone}/{person}");
+            if let Ok(Some(kv)) = held.kept.get(&started).await
+                && let Ok(at) = String::from_utf8_lossy(&kv.value).parse::<u64>()
+                && !unanswered(at, now)
             {
                 continue;
             }
-            let state = shown(c);
-            let alert = (
-                format!(
-                    "{} for {}",
-                    state
-                        .get("says")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default(),
-                    c.to
-                ),
-                state
-                    .get("preview")
+            // 「[Opus 5.5] The alert says what goes out next, and what the first collection says after it.」
+            let created = state.pointer("/a2ui/0/createSurface");
+            let text = |field: &str| {
+                let at = match field {
+                    "title" => "/dataModel/title",
+                    _ => "/components/2/says",
+                };
+                created
+                    .and_then(|c| c.pointer(at))
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
-                    .to_string(),
-            );
-            let due = crate::collected::secs(&c.due);
+                    .to_string()
+            };
             let said = Said {
                 token: phone.clone(),
                 event: "start",
-                state,
+                state: state.clone(),
                 attributes: Some((
                     TYPE,
-                    serde_json::json!({ "waits": waits, "kind": "collected", "title": format!("for {}", c.to) }),
+                    serde_json::json!({ "waits": waits, "kind": "collected", "title": "" }),
                 )),
-                alert: Some(alert),
-                stale: due,
+                alert: Some((text("title"), text("says"))),
+                stale: 0,
                 dismissal: 0,
             };
             match apns.say(&said).await {
                 Ok(_) => {
                     if let Err(why) = held
-                        .etcd
-                        .txn(&[], vec![Op::Put(started, c.due.as_bytes().to_vec())])
+                        .kept
+                        .txn(&[], vec![Op::Put(started, now.to_string().into_bytes())])
                         .await
                     {
                         failed.push(why);
                     }
-                    eprintln!(
-                        "laye-front: what waits for {} stands on a phone of {person}",
-                        c.to
-                    );
+                    eprintln!("laye-front: what waits on {person} stands on a phone of theirs");
+                    done.extend(told("start", person, waiting, now));
                 }
                 Err(Ok(refused)) if refused.gone() => {
-                    if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                    if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                         failed.push(why);
                     }
                 }
                 Err(Ok(refused)) => {
-                    failed.push(format!("starting what waits for {}: {refused}", c.to))
+                    failed.push(format!("starting what waits on {person}: {refused}"))
                 }
-                Err(Err(why)) => failed.push(format!("starting what waits for {}: {why}", c.to)),
+                Err(Err(why)) => failed.push(format!("starting what waits on {person}: {why}")),
             }
         }
     }
 
-    // Moved where it changed, ended where nothing waits.
+    // 「[Opus 5.5] Moved where it changed, ended where nothing waits on its person. One」
+    // 「[Opus 5.5] that stands for a single collection, as laye started them before, ends.」
+    let all_stands: Vec<(String, u64, String)> = stands
+        .iter()
+        .map(|(_, s)| (s.waits.clone(), s.since, s.phone.clone()))
+        .collect();
     for (token, mut stands) in stands {
-        let Some(did) = stands.waits.strip_prefix("laye/collected/") else {
-            continue;
-        };
-        let c = all.iter().find(|c| c.did == did);
-        let (event, state, stale, dismissal) = match c {
-            Some(c) if !c.waiting.is_empty() => {
-                let state = shown(c);
+        // 「[Opus 5.5] The next one stands on the same phone: this one is followed, and ends now.」
+        let followed = renewed(stands.since, now)
+            && all_stands.iter().any(|(waits, since, phone)| {
+                *waits == stands.waits && *phone == stands.phone && *since > stands.since
+            });
+        let now_shown = (!followed)
+            .then_some(())
+            .and_then(|()| stands.waits.strip_prefix(ON))
+            .and_then(|person| {
+                on.iter()
+                    .find(|(p, routes, _)| p == person || routes.iter().any(|r| r == person))
+                    .and_then(|(_, _, waiting)| shown(waiting))
+            });
+        let (event, state, stale, dismissal) = match now_shown {
+            Some(state) => {
                 if mark(&state) == stands.shows {
                     continue;
                 }
-                ("update", state, crate::collected::secs(&c.due), 0)
+                ("update", state, 0, 0)
             }
-            _ => {
-                let became = match c {
-                    Some(c)
-                        if !c.delivered.is_empty()
-                            && now.saturating_sub(crate::collected::secs(&c.delivered)) < 3600 =>
-                    {
-                        "sent"
-                    }
-                    _ => "canceled",
-                };
-                (
-                    "end",
-                    serde_json::json!({ "says": became, "preview": "", "due": 0.0, "segments": [], "presses": [] }),
-                    0,
-                    now + 60,
-                )
-            }
+            None => (
+                "end",
+                ended("nothing waits"),
+                0,
+                if followed { now } else { now + 60 },
+            ),
         };
         let said = Said {
             token: token.clone(),
@@ -334,17 +590,28 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
             dismissal,
         };
         let key = format!("{STANDS}{token}");
+        let person = stands
+            .waits
+            .strip_prefix(ON)
+            .unwrap_or(&stands.waits)
+            .to_string();
         match apns.say(&said).await {
             Ok(_) if event == "end" => {
-                if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                done.extend(told("end", &person, &[], now));
+                if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                     failed.push(why);
                 }
             }
             Ok(_) => {
+                let waiting: &[&Collected] = on
+                    .iter()
+                    .find(|(p, routes, _)| *p == person || routes.contains(&person))
+                    .map_or(&[], |(_, _, waiting)| waiting.as_slice());
+                done.extend(told("update", &person, waiting, now));
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
                     Ok(v) => {
-                        if let Err(why) = held.etcd.txn(&[], vec![Op::Put(key, v)]).await {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v)]).await {
                             failed.push(why);
                         }
                     }
@@ -352,7 +619,7 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
                 }
             }
             Err(Ok(refused)) if refused.gone() => {
-                if let Err(why) = held.etcd.txn(&[], vec![Op::Delete(key)]).await {
+                if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
                     failed.push(why);
                 }
             }
@@ -362,7 +629,7 @@ pub async fn show(held: &Collections<'_>, apns: &Apns, roots: &[String], now: u6
             Err(Err(why)) => failed.push(format!("saying {event} to {}: {why}", stands.waits)),
         }
     }
-    failed
+    (failed, done)
 }
 
 #[cfg(test)]
@@ -371,15 +638,17 @@ mod tests {
     use super::*;
     use crate::collected::Said as Spoken;
 
-    fn waiting(n: usize) -> Collected {
+    fn waiting(id: &str, due: &str, says: &[&str]) -> Collected {
         Collected {
+            id: id.into(),
             to: "Cumulus".into(),
             did: "did:key:zCumulus".into(),
-            due: "2026-11-23T01:22:50Z".into(),
-            waiting: (0..n)
-                .map(|i| Spoken {
-                    from: "ChatGPT".into(),
-                    says: format!("said {i}"),
+            due: due.into(),
+            waiting: says
+                .iter()
+                .map(|says| Spoken {
+                    from: "Fuck".into(),
+                    says: (*says).into(),
                     ..Default::default()
                 })
                 .collect(),
@@ -387,68 +656,183 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_press_on_the_island_is_the_persons_act_on_that_collection() {
-        let state = shown(&waiting(1));
-        assert_eq!(state["says"], "1 waits");
-        assert_eq!(state["preview"], "ChatGPT: said 0");
-        let presses = state["presses"].as_array().unwrap();
-        let paths: Vec<_> = presses
+    /// 「[Opus 5.5] The createSurface the state holds.」
+    fn created(state: &serde_json::Value) -> &serde_json::Value {
+        &state["a2ui"][0]["createSurface"]
+    }
+
+    fn component<'a>(state: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+        created(state)["components"]
+            .as_array()
+            .unwrap()
             .iter()
-            .map(|p| p["path"].as_str().unwrap())
-            .collect();
+            .find(|c| c["id"] == id)
+            .unwrap()
+    }
+
+    fn labels(approval: &serde_json::Value) -> Vec<&str> {
+        approval["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o["label"].as_str().unwrap())
+            .collect()
+    }
+
+    // "One activity, for you, holding everything that waits on you."
+    // "and it should be A2UI native as well"
+    #[test]
+    fn everything_that_waits_on_a_person_is_one_surface() {
+        let later = waiting("b", "2026-11-28T10:00:00Z", &["goes out later"]);
+        let next = waiting("a", "2026-11-28T09:00:00Z", &["goes out next"]);
+        let state = shown(&[&later, &next]).unwrap();
+        assert_eq!(state["a2ui"][0]["version"], "1.0");
+        assert_eq!(created(&state)["catalogId"], CATALOG);
+        assert_eq!(created(&state)["dataModel"]["title"], "goes out next");
+        assert_eq!(component(&state, "root")["component"], "Pill");
         assert_eq!(
-            paths,
-            [
-                "/api/laye/collected/release",
-                "/api/laye/collected/later",
-                "/api/laye/collected/cancel"
-            ]
+            component(&state, "roll")["children"],
+            serde_json::json!(["c0", "c1"])
         );
-        assert!(
-            presses
-                .iter()
-                .all(|p| p["sent"]["to"] == "did:key:zCumulus")
+        assert_eq!(component(&state, "c0")["title"], "goes out next");
+        assert_eq!(component(&state, "c1")["title"], "goes out later");
+        assert_eq!(
+            created(&state)["metadata"]["due"],
+            secs_of("2026-11-28T09:00:00Z") as u64
         );
     }
 
     #[test]
+    fn what_is_said_is_shown_without_who_or_how_many() {
+        let one = waiting("a", "2026-11-28T09:00:00Z", &["Fuck here, about laye"]);
+        let state = shown(&[&one]).unwrap();
+        assert_eq!(
+            created(&state)["dataModel"]["title"],
+            "Fuck here, about laye"
+        );
+        assert_eq!(component(&state, "c0")["says"], "");
+    }
+
+    #[test]
+    fn each_collections_options_act_on_it() {
+        let later = waiting("b", "2026-11-28T10:00:00Z", &["later"]);
+        let next = waiting("a", "2026-11-28T09:00:00Z", &["next"]);
+        let state = shown(&[&later, &next]).unwrap();
+        let first = component(&state, "c0");
+        assert_eq!(labels(first), [SEND_NOW, DELAY, CANCEL]);
+        assert_eq!(first["options"][1]["mark"], "later");
+        let context = &first["action"]["event"]["context"];
+        assert_eq!(context["to"], "did:key:zCumulus");
+        assert_eq!(context["collection"], "a");
+        assert_eq!(context["stands"]["@path"], "/c0");
+        assert_eq!(first["value"]["@path"], "/c0");
+        assert_eq!(
+            component(&state, "c1")["action"]["event"]["context"]["collection"],
+            "b"
+        );
+    }
+
+    // 「[Opus 5.5] A press is A2UI's action as the island makes it: the option it stands at is the act.」
+    #[test]
+    fn a_press_is_read_as_the_act_its_option_is() {
+        let pressed = |option: &str| {
+            serde_json::json!({ "version": "1.0", "action": {
+                "name": "decided", "surfaceId": "laye/waits", "sourceComponentId": "c0",
+                "timestamp": "2026-11-28T09:00:00Z",
+                "context": { "to": "did:key:zCumulus", "collection": "a", "stands": { "option": option, "says": option } },
+            } })
+            .to_string()
+        };
+        for (option, act) in [
+            (SEND_NOW, "release"),
+            (DELAY, "later"),
+            (CANCEL, "cancel"),
+            (APPROVE, "release"),
+            (DENY, "cancel"),
+        ] {
+            let (surface, read, asked) = action(pressed(option).as_bytes()).unwrap();
+            assert_eq!(surface, "laye/waits");
+            assert_eq!(read, act, "{option}");
+            assert_eq!(
+                asked,
+                serde_json::json!({ "to": "did:key:zCumulus", "collection": "a" })
+            );
+        }
+        let (surface, why) = action(pressed("merge").as_bytes()).unwrap_err();
+        assert_eq!(surface, "laye/waits");
+        assert_eq!(why, "\"merge\" is no option laye said");
+        assert!(action(b"{}").is_err());
+    }
+
+    fn secs_of(at: &str) -> f64 {
+        crate::collected::secs(at) as f64
+    }
+
+    #[test]
+    fn what_is_due_at_no_time_goes_after_what_is() {
+        let never = waiting("b", "", &["quiet"]);
+        let due = waiting("a", "2026-11-28T09:00:00Z", &["due"]);
+        assert_eq!(lead(&[&never, &due]).unwrap().id, "a");
+    }
+
+    #[test]
+    fn nothing_waiting_shows_nothing() {
+        assert!(shown(&[]).is_none());
+        assert!(shown(&[&waiting("a", "", &[])]).is_none());
+    }
+
+    #[test]
     fn what_a_refusal_lacked_is_approved_or_denied_on_the_island() {
-        let mut c = waiting(1);
+        let mut c = waiting("a", "", &["reach"]);
         c.waiting[0].reach = Some(crate::collected::Reach {
             peer: "did:key:zK".into(),
             path: "lines:scene".into(),
             to: "TOKEN".into(),
         });
-        let state = shown(&c);
-        assert_eq!(state["says"], "1 to approve");
-        let presses = state["presses"].as_array().unwrap();
-        let said: Vec<_> = presses
-            .iter()
-            .map(|p| p["says"].as_str().unwrap())
-            .collect();
-        assert_eq!(said, ["approve", "deny"]);
-        assert_eq!(presses[0]["path"], "/api/laye/collected/release");
-        assert_eq!(presses[1]["path"], "/api/laye/collected/cancel");
+        let state = shown(&[&c]).unwrap();
+        assert_eq!(labels(component(&state, "c0")), [APPROVE, DENY]);
+        assert_eq!(created(&state)["metadata"]["due"], 0);
     }
 
     // "CAN WE PLEASE STOP EXPECTING AN AGENT TO REQUEST IT OWN PERMISSIONS AND ALSO BE PERFECT?"
     #[test]
     fn a_key_to_admit_is_approved_or_denied_on_the_island() {
-        let mut c = waiting(1);
+        let mut c = waiting("a", "", &["admit"]);
         c.waiting[0].admit = Some(crate::collected::Admit {
             peer: "did:key:zK".into(),
             did: "did:key:zRamen".into(),
             label: "ramen".into(),
         });
-        let state = shown(&c);
-        assert_eq!(state["says"], "1 to approve");
-        let presses = state["presses"].as_array().unwrap();
-        let said: Vec<_> = presses
-            .iter()
-            .map(|p| p["says"].as_str().unwrap())
+        let state = shown(&[&c]).unwrap();
+        assert_eq!(labels(component(&state, "c0")), [APPROVE, DENY]);
+    }
+
+    // 「[Opus 5.5] Apple lets a Live Activity's state be 4 KB: the most that is said fits.」
+    #[test]
+    fn the_most_that_is_said_fits_in_a_live_activity() {
+        let long = "x".repeat(400);
+        let many: Vec<Collected> = (0..9)
+            .map(|at| {
+                waiting(
+                    &format!("{at:016x}"),
+                    "2026-11-28T09:00:00Z",
+                    &[&long, &long, &long, &long, &long, &long],
+                )
+            })
             .collect();
-        assert_eq!(said, ["approve", "deny"]);
+        let state = shown(&many.iter().collect::<Vec<_>>()).unwrap();
+        assert!(
+            state.to_string().len() < 4096,
+            "{} bytes",
+            state.to_string().len()
+        );
+        assert_eq!(
+            component(&state, "roll")["children"]
+                .as_array()
+                .unwrap()
+                .len(),
+            ROLLED
+        );
     }
 
     // "they are all me."
@@ -464,16 +848,91 @@ mod tests {
     }
 
     #[test]
-    fn more_than_four_are_said_as_how_many_more() {
-        let state = shown(&waiting(6));
-        assert_eq!(state["says"], "6 wait");
-        assert!(state["preview"].as_str().unwrap().ends_with("and 2 more"));
+    fn past_three_lines_after_it_is_said_as_how_many_more() {
+        let c = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3", "4", "5"]);
+        let state = shown(&[&c]).unwrap();
+        assert_eq!(component(&state, "c0")["title"], "0");
+        assert_eq!(component(&state, "c0")["says"], "1\n2\nand 3 more");
+        let four = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3"]);
+        assert_eq!(
+            component(&shown(&[&four]).unwrap(), "c0")["says"],
+            "1\n2\n3"
+        );
     }
 
     #[test]
     fn what_changed_is_marked_otherwise() {
-        assert_ne!(mark(&shown(&waiting(1))), mark(&shown(&waiting(2))));
-        assert_eq!(mark(&shown(&waiting(2))), mark(&shown(&waiting(2))));
+        let one = waiting("a", "", &["0"]);
+        let two = waiting("a", "", &["0", "1"]);
+        assert_ne!(
+            mark(&shown(&[&one]).unwrap()),
+            mark(&shown(&[&two]).unwrap())
+        );
+        assert_eq!(
+            mark(&shown(&[&two]).unwrap()),
+            mark(&shown(&[&two]).unwrap())
+        );
+    }
+
+    // "if a collection is pending wake for multiple days, i expect the activity to be there the whole fucking time."
+    #[test]
+    fn the_next_activity_is_started_before_apples_eight_hours() {
+        assert!(!renewed(1_000, 1_000 + RENEW - 1));
+        assert!(renewed(1_000, 1_000 + RENEW));
+        const { assert!(RENEW < 8 * 3600) };
+    }
+
+    // 「[Opus 5.5] A start the app never answered holds off the next for ANSWERED, not for」
+    // 「[Opus 5.5] RENEW: on q it held off every start for 5.8 hours while nothing stood.」
+    #[test]
+    fn a_start_never_answered_is_made_again_within_the_hour() {
+        let started = 1_796_006_518;
+        assert!(!unanswered(started, started + ANSWERED - 1));
+        assert!(unanswered(started, started + ANSWERED));
+        assert!(unanswered(started, 1_796_027_405), "5.8 hours, as on q");
+        const { assert!(ANSWERED < RENEW) };
+    }
+
+    // "yes, i want the live activity, its the point, an agent could know this"
+    #[test]
+    fn what_is_done_to_an_activity_is_told_of_each_say_it_shows() {
+        let mut later = waiting("b", "2026-11-28T10:00:00Z", &["goes out later"]);
+        later.waiting[0].task = "task-later".into();
+        let mut next = waiting("a", "2026-11-28T09:00:00Z", &["goes out next", "with it"]);
+        next.waiting[0].task = "task-next".into();
+        next.waiting[1].task = "task-with".into();
+        let rows = told("start", "github:1739143", &[&later, &next], 1_795_892_093);
+        let of = |task: &str| {
+            rows.iter()
+                .find(|r| r["subjects"][0] == task)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(rows.len(), 3);
+        let one = of("task-later");
+        assert_eq!(one["predicates"][0], TOLD);
+        assert_eq!(one["contexts"][0], "laye/waits-on/github:1739143");
+        assert_eq!(one["attributes"]["event"], "start");
+        assert_eq!(one["attributes"]["person"], "github:1739143");
+        assert_eq!(one["attributes"]["from"], "Fuck");
+        assert_eq!(one["attributes"]["to"], "Cumulus");
+        assert_eq!(one["attributes"]["next"], false);
+        assert_eq!(one["attributes"]["at"], "2026-11-28T18:54:53Z");
+        assert_eq!(of("task-next")["attributes"]["next"], true);
+        assert_eq!(of("task-with")["attributes"]["next"], true);
+    }
+
+    #[test]
+    fn an_activity_that_ends_is_told_by_whose_it_was() {
+        let rows = told("end", "github:1739143", &[], 1_795_892_093);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["subjects"][0], "laye/waits-on/github:1739143");
+        assert_eq!(rows[0]["attributes"]["event"], "end");
+    }
+
+    #[test]
+    fn a_persons_activity_is_named_by_them() {
+        assert_eq!(waits_on("github:1739143"), "laye/waits-on/github:1739143");
     }
 
     #[test]

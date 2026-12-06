@@ -119,6 +119,9 @@ async fn world(name: &str, qntx: String) -> World {
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            governed: None,
+            provenance: None,
+            c: None,
         },
         laye.clone(),
     )
@@ -144,6 +147,7 @@ async fn invites(w: &World, body: serde_json::Value) -> (u16, serde_json::Value)
             iat: now(),
             jti: jwt::fresh_jti(),
             label: "ROOT".into(),
+            ..Default::default()
         },
     )
     .unwrap();

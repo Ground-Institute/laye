@@ -243,6 +243,9 @@ async fn laye(name: &str, store: &Etcd, roots: Vec<String>) -> At {
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            governed: None,
+            provenance: None,
+            c: None,
         },
         laye_me::fresh(),
     )
@@ -378,6 +381,7 @@ async fn introspected(at: &At, token: &str) -> Answer {
             iat: now,
             jti: laye_front::jwt::fresh_jti(),
             label: String::new(),
+            ..Default::default()
         },
     )
     .unwrap();

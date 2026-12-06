@@ -8,6 +8,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use laye_me::SignedBinding;
 use serde::Deserialize;
 
+use crate::roots::Roots;
+
 /// What a browser sends to log in with laye: its did:key, its signature over
 /// the challenge, and the bindings it holds.
 #[derive(Debug, Deserialize)]
@@ -52,14 +54,14 @@ pub fn vouched<'a>(login: &'a Login, signers: &[String]) -> Result<Vec<&'a Signe
 
 /// The root identity a login reaches: the key itself, or an account a trusted
 /// signer bound to it. Else why not.
-pub fn admitted_as(login: &Login, roots: &[String], signers: &[String]) -> Result<String, String> {
+pub fn admitted_as(login: &Login, roots: &Roots, signers: &[String]) -> Result<String, String> {
     let vouched = vouched(login, signers)?;
-    if roots.contains(&login.did) {
+    if roots.holds(&login.did) {
         return Ok(login.did.clone());
     }
     vouched
         .iter()
-        .find(|b| roots.contains(&b.claim.canonical_id))
+        .find(|b| roots.holds(&b.claim.canonical_id))
         .map(|b| b.claim.canonical_id.clone())
         .ok_or_else(|| "nothing presented is one of laye's root identities".into())
 }

@@ -215,6 +215,9 @@ async fn laye(name: &str, etcd: &str, roots: Vec<String>, signers: Vec<String>) 
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            governed: None,
+            provenance: None,
+            c: None,
         },
         laye_me::fresh(),
     )
@@ -278,6 +281,96 @@ async fn the_app_is_given_a_session_and_its_island_keeps_the_phone() {
     .await
     .unwrap();
     assert_eq!(kept.status, 200, "{}", kept.text);
+}
+
+// "laye decides who a person is, by one id"
+// 「[Opus 5.5] A phone is kept under its person's one id, not the route they signed in by.」
+#[tokio::test]
+async fn a_phone_is_kept_under_its_persons_one_id() {
+    let store = etcd("app-phone-one-id").await;
+    let key = laye_me::fresh();
+    let kv = laye_front::etcd::Etcd::new(
+        &store.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let user = serde_json::json!({
+        "id": "one",
+        "keys": [{ "did": did(&key), "origin": RP }],
+        "accounts": [],
+        "by": "did:key:z6MkLayeHere",
+        "at": 1,
+    });
+    kv.txn(
+        &[],
+        vec![
+            laye_front::etcd::Op::Put(format!("/routes/{}", did(&key)), b"one".to_vec()),
+            laye_front::etcd::Op::Put("/users/one".into(), user.to_string().into_bytes()),
+        ],
+    )
+    .await
+    .unwrap();
+    let at = laye("app-phone-one-id", &store.at, vec![did(&key)], Vec::new()).await;
+
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    let session = given.body["session"].as_str().unwrap().to_string();
+
+    let token = "cd".repeat(32);
+    let phone = serde_json::json!({ "token": token }).to_string();
+    let kept = asked(
+        at,
+        RP,
+        "POST",
+        "/api/phones",
+        "",
+        &format!("Bearer {session}"),
+        &phone,
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.status, 200, "{}", kept.text);
+
+    assert!(
+        kv.get(&format!("/island/phones/one/{token}"))
+            .await
+            .unwrap()
+            .is_some(),
+        "the phone is not kept under the one id"
+    );
+    assert!(
+        kv.get(&format!("/island/phones/{}/{token}", did(&key)))
+            .await
+            .unwrap()
+            .is_none(),
+        "the phone is kept under the route it signed in by"
+    );
+}
+
+// "My phone?"
+// "Like a week"
+#[tokio::test]
+async fn the_apps_session_lasts_a_week() {
+    let store = etcd("app-session-week").await;
+    let key = laye_me::fresh();
+    let at = laye("app-session-week", &store.at, vec![did(&key)], Vec::new()).await;
+
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    let until = given.body["until"].as_u64().unwrap();
+    let week = 7 * 24 * 3600;
+    assert!(
+        until >= before + week && until <= before + week + 60,
+        "the app's session lasts until {until}, not a week after {before}"
+    );
 }
 
 #[tokio::test]

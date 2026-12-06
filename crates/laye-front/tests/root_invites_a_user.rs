@@ -92,6 +92,9 @@ async fn world(name: &str) -> World {
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            governed: None,
+            provenance: None,
+            c: None,
         },
         laye.clone(),
     )
@@ -119,6 +122,7 @@ fn session_of(w: &World, person: &str, level: &str) -> String {
             iat: now(),
             jti: jwt::fresh_jti(),
             label: level.into(),
+            ..Default::default()
         },
     )
     .unwrap();

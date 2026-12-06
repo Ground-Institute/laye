@@ -15,6 +15,10 @@ struct File {
     invitations: PathBuf,
     ceremony: String,
     public_origins: Vec<String>,
+    // "that laye itself laye ground institue itself has its own pbt governing itself, and you can see it on github, and that is what verified means"
+    /// 「[Fable 5.2] The routes that are root, while a laye still lists them. A laye that」
+    /// 「[Fable 5.2] names none goes by the User ground names (`governed_by`, roots.rs).」
+    #[serde(default)]
     root_identities: Vec<String>,
     binding_signers: Vec<String>,
     issuer: String,
@@ -31,6 +35,46 @@ struct File {
     apns: Option<laye_front::apns::ApnsAt>,
     #[serde(default)]
     pack_nodes: Vec<String>,
+    /// The file `ground laye json` wrote: what ground's pbt says of this laye.
+    #[serde(default)]
+    governed_by: Option<PathBuf>,
+    /// "otherwise we roll over onto 08:00"
+    /// 「[Opus 5.5] The person's zone, as the IANA names it (Europe/Amsterdam): a wake that」
+    /// 「[Opus 5.5] would fall in their night, 00:00 to 08:00, wakes at their 08:00.」
+    #[serde(default)]
+    night_zone: Option<String>,
+    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what is done to each Live Activity.」
+    #[serde(default)]
+    provenance: Option<laye_front::ProvenanceAt>,
+    // "so comms stay online, even when working on a QNTX heavily"
+    /// 「[Opus 5.5] C at its own name, https://c.sbvh.nl, asked first of names and what is」
+    /// 「[Opus 5.5] said to them. None answers all of it here.」
+    #[serde(default)]
+    c: Option<String>,
+}
+
+/// What ground's pbt says of this laye, read whole from the file ground wrote;
+/// none when the settings name no such file.
+fn governed(
+    at: Option<&PathBuf>,
+) -> Result<Option<laye_front::Governed>, Box<sacred_error::Error>> {
+    let Some(at) = at else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(at).map_err(|e| {
+        laye_peer::error(
+            "governed_by",
+            "what ground says of laye does not read",
+            format!("{}: {e}", at.display()),
+        )
+    })?;
+    serde_json::from_str(&text).map(Some).map_err(|e| {
+        laye_peer::error(
+            "governed_by",
+            "what ground says of laye is not what `ground laye json` writes",
+            format!("{}: {e}", at.display()),
+        )
+    })
 }
 
 #[derive(Deserialize)]
@@ -42,10 +86,7 @@ struct Qntx {
 fn fail(error: &sacred_error::Error) -> ! {
     match serde_json::to_string(error) {
         Ok(line) => eprintln!("{line}"),
-        Err(e) => eprintln!(
-            "{} ({}): {}; and it did not serialize: {e}",
-            error.title, error.id, error.why
-        ),
+        Err(e) => eprintln!("{error:?}; and it did not serialize: {e}"),
     }
     std::process::exit(1)
 }
@@ -85,6 +126,23 @@ async fn main() {
         ))
     });
     let key = laye_peer::key_at(&file.key).unwrap_or_else(|e| fail(&e));
+    let governed = governed(file.governed_by.as_ref()).unwrap_or_else(|e| fail(&e));
+    if let Some(zone) = &file.night_zone {
+        let night = zone.parse::<chrono_tz::Tz>().unwrap_or_else(|e| {
+            fail(&laye_peer::error(
+                "night_zone",
+                "night_zone is no zone the IANA names",
+                format!("{zone}: {e}"),
+            ))
+        });
+        if !laye_front::collected::keep_night(night) {
+            fail(&laye_peer::error(
+                "night_zone",
+                "the person's zone was held twice",
+                zone.clone(),
+            ));
+        }
+    }
     let (front, run) = laye_front::start(
         laye_front::Config {
             listen,
@@ -107,6 +165,12 @@ async fn main() {
             web: file.web,
             apns: file.apns,
             pack_nodes: file.pack_nodes,
+            governed,
+            provenance: file.provenance.map(|at| laye_front::ProvenanceAt {
+                origin: at.origin.trim_end_matches('/').to_string(),
+                audience: at.audience,
+            }),
+            c: file.c,
         },
         key,
     )

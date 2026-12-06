@@ -8,6 +8,7 @@ members = [
     "crates/laye-p2p",
     "crates/laye-peer",
     "crates/laye-protocol",
+    "crates/laye-said",
     "crates/laye-scene",
 ]
 # The app builds on its own: Tauri, and the targets a phone is.
@@ -30,7 +31,7 @@ indexing_slicing = "deny"
 string_slice = "deny"
 
 [workspace.dependencies]
-sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "aaf9a743a2b9b0d22c6059dddbfdc4897f6528c7" }
+sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "54f3f4be6f3da8b09246cceecc966fc99cae1031" }
 thiserror = "2"
 
 # The scene a phone downloads before it shows anything: small over fast.

@@ -20,6 +20,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use laye_me::Keypair;
 
 use crate::jwt;
+use laye_said::sessions::Who;
 
 /// The doors laye sends a person back to: mycelia's, as QNTX's am.toml names
 /// it in `auth.rp_origins`.
@@ -42,6 +43,7 @@ pub const JOURNEY: u64 = 600;
 struct Held {
     door: String,
     token: String,
+    /// 「[Opus 5.5] The route they came in by, which the door shows them as admitted by.」
     person: String,
     until: u64,
     at: u64,
@@ -79,8 +81,7 @@ impl Journeys {
     pub fn send(
         &self,
         ticket: &str,
-        person: &str,
-        level: &str,
+        who: &Who,
         laye: &str,
         key: &Keypair,
         now: u64,
@@ -101,12 +102,13 @@ impl Journeys {
             key,
             &jwt::Claims {
                 iss: laye.to_string(),
-                sub: person.to_string(),
+                sub: who.person.clone(),
                 aud: vec![AUD.into()],
                 exp: until,
                 iat: now,
                 jti: jwt::fresh_jti(),
-                label: level.to_string(),
+                label: who.level.clone(),
+                route: who.route.clone(),
             },
         )
         .map_err(|e| (500, format!("the door's session was not signed: {e}")))?;
@@ -117,7 +119,7 @@ impl Journeys {
             Held {
                 door: door.clone(),
                 token,
-                person: person.to_string(),
+                person: who.route.clone(),
                 until,
                 at: now,
             },
@@ -151,21 +153,7 @@ impl Journeys {
 
 /// The person a door's session is, at this laye, and their level.
 pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String), String> {
-    let claims =
-        jwt::read(token).map_err(|e| format!("the door's session does not verify: {e}"))?;
-    if claims.iss != laye {
-        return Err(format!(
-            "the door's session is {}'s, and this laye is {laye}",
-            claims.iss
-        ));
-    }
-    if !claims.aud.iter().any(|a| a == AUD) {
-        return Err("the token is no door's session".into());
-    }
-    if claims.exp <= now {
-        return Err("the door's session is over".into());
-    }
-    Ok((claims.sub, claims.label))
+    laye_said::sessions::door_person_of(token, laye, now)
 }
 
 #[cfg(test)]
@@ -178,13 +166,22 @@ mod tests {
         (key, did)
     }
 
+    fn signed_in(level: &str) -> Who {
+        Who {
+            person: "did:key:zPerson".into(),
+            route: "did:key:zPerson".into(),
+            level: level.into(),
+            until: 0,
+        }
+    }
+
     #[test]
     fn a_door_collects_the_session_once_and_it_opens_what_is_collected_alone() {
         let (key, did) = laye();
         let journeys = Journeys::default();
         let ticket = journeys.open("mycelia://door", 100).unwrap_or_default();
         let to = journeys
-            .send(&ticket, "did:key:zPerson", "ROOT", &did, &key, 160)
+            .send(&ticket, &signed_in("ROOT"), &did, &key, 160)
             .unwrap_or_default();
         assert_eq!(to, format!("mycelia://door?home={ticket}"));
 
@@ -220,13 +217,13 @@ mod tests {
         let ticket = journeys.open("mycelia://door", 0).unwrap_or_default();
         assert!(
             journeys
-                .send(&ticket, "did:key:zPerson", "USER", &did, &key, JOURNEY + 1)
+                .send(&ticket, &signed_in("USER"), &did, &key, JOURNEY + 1)
                 .is_err(),
             "a journey waits ten minutes"
         );
 
         let ticket = journeys.open("mycelia://door", 0).unwrap_or_default();
-        let sent = journeys.send(&ticket, "did:key:zPerson", "USER", &did, &key, 10);
+        let sent = journeys.send(&ticket, &signed_in("USER"), &did, &key, 10);
         assert!(sent.is_ok());
         assert!(
             journeys.collect(&ticket, "mycelia://other", 20).is_err(),

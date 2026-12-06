@@ -18,6 +18,76 @@ const DOOR = 'laye://door';
 const tauri = window.__TAURI__;
 const ask = tauri?.http?.fetch ?? window.fetch.bind(window);
 
+// "sure take it"
+// "i want A2UI typed sacred error throught the call chain from where it starts to whre it ends in line gwith ground error philosphy and how its done everywhere eles"
+// 「[Opus 5.5] What the page did not do is an Error of the page's own origin, made where it failed and drawn by」
+// 「[Opus 5.5] sacred-error's render (app/sacred-error.sh builds both in), with what it was doing named and the」
+// 「[Opus 5.5] stack it threw kept. What laye refuses is received whole, with the page's one line. Only if」
+// 「[Opus 5.5] sacred-error itself cannot be loaded is a failure said as words, and that it could not be is said too.」
+let sacred = null;
+const sacredError = () => (sacred ??= Promise.all([import('./sacred-error/error.js'), import('./sacred-error/element.js')])
+  .then(([error, element]) => { element.define(); return { ...error, here: error.from('laye app') }; }));
+const stamp = () => import('./sacred-error/stamp.js').then((s) => s.default, () => 'laye, build not stamped');
+
+// "and that screenshot should be all the proof i need in order to continue"
+// 「[Opus 5.5] Every Error the page draws ends with which laye drew it.」
+async function showError(error) {
+  const { pass } = await sacredError();
+  error = pass(error, 'drawn by ' + (await stamp()));
+  let shown = document.querySelector('sacred-error.opened');
+  if (!shown) {
+    shown = document.createElement('sacred-error');
+    shown.className = 'opened';
+    document.body.append(shown);
+  }
+  shown.error = error;
+}
+
+// 「[Opus 5.5] Where what was thrown was thrown, as its stack's first frame says it.」
+const thrownAt = (e) => String(e?.stack ?? '').split('\n').map((line) => line.trim()).find(Boolean);
+
+async function failed(doing, e) {
+  let made;
+  try {
+    const { here } = await sacredError();
+    made = here.make({
+      severity: 'error',
+      context: { surface: 'laye app', region: doing },
+      title: doing + ' failed',
+      why: (e?.name ? e.name + ': ' : '') + String(e?.message ?? e),
+      location: thrownAt(e),
+      js_stack: e?.stack ? String(e.stack) : undefined,
+    });
+  } catch (loading) {
+    said(doing + ' failed: ' + String(e) + ' (and sacred-error did not load: ' + String(loading) + ')', true);
+    return;
+  }
+  await showError(made);
+}
+
+async function refused(asked, answered, hop) {
+  try {
+    const { here, pass } = await sacredError();
+    await showError(pass(here.receive(asked, answered), hop));
+  } catch (loading) {
+    said(asked + ' answered: ' + answered + ' (and sacred-error did not load: ' + String(loading) + ')', true);
+  }
+}
+
+// 「[Opus 5.5] What is thrown outside a named step is still the page's failure, never dropped.」
+window.addEventListener('error', (event) => { failed('the page', event.error ?? event.message); });
+window.addEventListener('unhandledrejection', (event) => { failed('the page', event.reason); });
+
+// 「[Opus 5.5] One step of the page, named: what it threw is that step's failure.」
+async function step(doing, run) {
+  try {
+    return await run();
+  } catch (e) {
+    await failed(doing, e);
+    return undefined;
+  }
+}
+
 const said = (words, bad) => {
   const p = document.getElementById('said');
   p.textContent = words;
@@ -138,7 +208,7 @@ async function hold() {
   // What laye says is read as it came: a laye without /laye/session answers in
   // plain text, and parsing that as JSON says only that it is not JSON.
   const text = await answer.text();
-  if (!answer.ok) { said('laye gave no session (' + answer.status + '): ' + text, true); return; }
+  if (!answer.ok) { await refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status); return; }
   localStorage.setItem(SESSION, JSON.parse(text).session);
 }
 
@@ -147,7 +217,7 @@ async function cameBack(url) {
   if (!ticket) return;
   said('...');
   const answer = await ask(CEREMONY + '/auth/binding/result?ceremony=' + encodeURIComponent(ticket));
-  if (!answer.ok) { said('The account was not proven: ' + answer.status, true); return; }
+  if (!answer.ok) { said(''); await refused('the ceremony /auth/binding/result', await answer.text(), 'the app asked whether the account was proven and was answered ' + answer.status); return; }
   const { binding, name, picture } = await answer.json();
   await write('held', 'binding', { binding, name, picture });
   said('');
@@ -174,8 +244,9 @@ async function signIn(journey) {
       authorize: journey,
     }),
   });
-  const body = await answer.json();
-  if (!answer.ok) { said(body.error_description || 'laye did not let you in', true); return; }
+  const text = await answer.text();
+  if (!answer.ok) { said(''); await refused('laye /laye/login', text, 'the app signed in at laye and was answered ' + answer.status); return; }
+  const body = JSON.parse(text);
   said('');
   await tauri.opener.openUrl(body.redirect);
 }
@@ -184,6 +255,28 @@ async function arrived(url) {
   const at = new URL(url);
   if (at.host === 'door') return cameBack(url);
   if (at.host === 'sign') return signIn(at.search.replace(/^\?/, ''));
+  if (at.host === 'error') return opened(at.searchParams.get('e') ?? '');
+}
+
+// "and pressing it sould open up the bigger one on the laye app. the bigger expanded full callchain error , ready for me to take a screenshot of"
+// "observability doesnt start at sentry, or OTEL, it starts at the user experience"
+// 「[Opus 5.5] A press the island did not do, opened whole: laye://error?e=<the Error, base64url>, as the」
+// 「[Opus 5.5] island keeps it (ios-common island/widget/IslandWidget.swift, errorURL). It is received as every」
+// 「[Opus 5.5] layer receives one (sacred-error's from, receive), passed with the app's one line, and drawn by」
+// 「[Opus 5.5] sacred-error's own render. What is no Error is the app's finding, with what came kept as its raw.」
+async function opened(said) {
+  const { here, pass } = await sacredError();
+  let answered = said;
+  const base64 = said.replaceAll('-', '+').replaceAll('_', '/');
+  try {
+    const bytes = Uint8Array.from(atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+    answered = new TextDecoder().decode(bytes);
+  } catch (e) {
+    // 「[Opus 5.5] Not base64: what came is received as it is, and is the app's finding with it as raw.」
+    answered = said + ' (not base64url: ' + String(e) + ')';
+  }
+  const error = pass(here.receive('the island', answered), 'the app opened it from the island');
+  await showError(error);
 }
 
 function press(words, quiet, then) {
@@ -191,7 +284,7 @@ function press(words, quiet, then) {
   button.type = 'button';
   button.textContent = words;
   if (quiet) button.className = 'quiet';
-  button.addEventListener('click', () => then().catch((e) => said(String(e), true)));
+  button.addEventListener('click', () => step(words, then));
   return button;
 }
 
@@ -232,15 +325,18 @@ async function draw() {
   presses.replaceChildren(...shown);
 }
 
+// 「[Opus 5.5] Each step named, so what fails as the app opens says which step it was.」
 async function begin() {
-  if (!('subtle' in crypto)) { said('This device cannot make a key here.', true); return; }
-  await drawn();
-  hold().catch((e) => said(String(e), true));
-  setInterval(() => hold().catch((e) => said(String(e), true)), SESSION_AGAIN);
+  if (!('subtle' in crypto)) { await failed('making the key this app is', new Error('this web view has no crypto.subtle')); return; }
+  await step('drawing the page', drawn);
+  step('holding a laye session', hold);
+  setInterval(() => step('holding a laye session again', hold), SESSION_AGAIN);
   const deepLink = tauri?.deepLink;
   if (!deepLink) return;
-  for (const url of (await deepLink.getCurrent()) ?? []) await arrived(url);
-  await deepLink.onOpenUrl((urls) => urls.forEach((url) => arrived(url).catch((e) => said(String(e), true))));
+  const urls = await step('reading the link the app was opened by (deep-link getCurrent)', () => deepLink.getCurrent());
+  for (const url of urls ?? []) await step('opening ' + url, () => arrived(url));
+  await step('listening for links (deep-link onOpenUrl)', () =>
+    deepLink.onOpenUrl((more) => more.forEach((url) => step('opening ' + url, () => arrived(url)))));
 }
 
-begin().catch((e) => said(String(e), true));
+step('starting the page', begin);

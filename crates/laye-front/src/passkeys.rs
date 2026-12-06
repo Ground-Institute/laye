@@ -35,6 +35,10 @@ pub const PEOPLE: &str = "/people/";
 const CEREMONY_LIFE: u64 = 300;
 /// How long a person's session lasts.
 pub const SESSION_LIFE: u64 = 3600;
+/// 「[Opus 5.5] How long the session laye's app is given for its key lasts: the phone's.」
+/// "My phone?"
+/// "Like a week"
+pub const APP_SESSION_LIFE: u64 = 7 * 24 * 3600;
 /// The cookie a person's session is carried in.
 pub const SESSION_COOKIE: &str = "laye_person";
 /// Whom a person's session is for: laye, and no node.
@@ -410,15 +414,27 @@ impl Passkeys {
     }
 
     /// The passkey made, checked, and kept in etcd for the person the
-    /// ceremony began for. Answered with their session.
-    pub async fn enrol_finish(&self, body: &[u8], laye: &str, key: &Keypair, now: u64) -> Answer {
+    /// 「[Fable 5.2] ceremony began for. Answered with their session, and the passkey as」
+    /// 「[Fable 5.2] kept.」
+    pub async fn enrol_finish(
+        &self,
+        body: &[u8],
+        laye: &str,
+        key: &Keypair,
+        now: u64,
+    ) -> (Answer, Option<Passkey>) {
         let body: serde_json::Value = match serde_json::from_slice(body) {
             Ok(b) => b,
-            Err(e) => return refused(400, format!("the response does not read: {e}")),
+            Err(e) => {
+                return (
+                    refused(400, format!("the response does not read: {e}")),
+                    None,
+                );
+            }
         };
         match self.made(&body, laye, now).await {
-            Ok(kept) => session_for(&kept, laye, key, now, "enrolled"),
-            Err((status, why)) => refused(status, why),
+            Ok(kept) => (session_for(&kept, laye, key, now, "enrolled"), Some(kept)),
+            Err((status, why)) => (refused(status, why), None),
         }
     }
 
@@ -573,7 +589,8 @@ impl Passkeys {
     }
 
     /// The passkey answered, checked against what etcd keeps of it, and what
-    /// admitted its person asked again. Answered with their session.
+    /// 「[Fable 5.2] admitted its person asked again. Answered with their session, and the」
+    /// 「[Fable 5.2] passkey as kept.」
     pub async fn sign_in_finish(
         &self,
         body: &[u8],
@@ -581,14 +598,19 @@ impl Passkeys {
         laye: &str,
         key: &Keypair,
         now: u64,
-    ) -> Answer {
+    ) -> (Answer, Option<Passkey>) {
         let body: serde_json::Value = match serde_json::from_slice(body) {
             Ok(b) => b,
-            Err(e) => return refused(400, format!("the response does not read: {e}")),
+            Err(e) => {
+                return (
+                    refused(400, format!("the response does not read: {e}")),
+                    None,
+                );
+            }
         };
         match self.answered(&body, still, now).await {
-            Ok(kept) => session_for(&kept, laye, key, now, "asserted"),
-            Err((status, why)) => refused(status, why),
+            Ok(kept) => (session_for(&kept, laye, key, now, "asserted"), Some(kept)),
+            Err((status, why)) => (refused(status, why), None),
         }
     }
 
@@ -679,17 +701,28 @@ fn session_for(kept: &Passkey, laye: &str, key: &Keypair, now: u64, how: &str) -
 
 /// A person's session: laye's signature naming them, for laye, short-lived.
 fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String, String> {
-    session_of(&kept.person, &kept.level, laye, key, now)
+    session_of(
+        &kept.person,
+        &kept.person,
+        &kept.level,
+        laye,
+        key,
+        now,
+        SESSION_LIFE,
+    )
 }
 
 /// A session for person at level: what a passkey's yes gets, and what laye's
 /// app gets for its key and the account it is bound to (lib.rs, APP_SESSION).
+/// 「[Opus 5.5] `person` is the id of their User, and `route` is what they came in by.」
 pub fn session_of(
     person: &str,
+    route: &str,
     level: &str,
     laye: &str,
     key: &Keypair,
     now: u64,
+    life: u64,
 ) -> Result<String, String> {
     jwt::sign(
         key,
@@ -697,10 +730,11 @@ pub fn session_of(
             iss: laye.to_string(),
             sub: person.to_string(),
             aud: vec![SESSION_AUD.into()],
-            exp: now + SESSION_LIFE,
+            exp: now + life,
             iat: now,
             jti: jwt::fresh_jti(),
             label: level.to_string(),
+            route: route.to_string(),
         },
     )
     .map_err(|e| e.to_string())
@@ -719,18 +753,5 @@ pub async fn shown_of(etcd: &Etcd, person: &str) -> Result<Option<Shown>, String
 /// The person a session is, when it is this laye's and still lasts: who,
 /// their level, and until when.
 pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String, u64), String> {
-    let claims = jwt::read(token).map_err(|e| format!("the session does not verify: {e}"))?;
-    if claims.iss != laye {
-        return Err(format!(
-            "the session is {}'s, and this laye is {laye}",
-            claims.iss
-        ));
-    }
-    if !claims.aud.iter().any(|a| a == SESSION_AUD) {
-        return Err("the token is no person's session".into());
-    }
-    if claims.exp <= now {
-        return Err("the session is over".into());
-    }
-    Ok((claims.sub, claims.label, claims.exp))
+    laye_said::sessions::person_of(token, laye, now)
 }
