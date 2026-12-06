@@ -71,6 +71,10 @@ async fn etcd(name: &str) -> Etcd {
     let client = free_addr().await;
     let peer = free_addr().await;
     let data = scratch(&format!("{name}-etcd"));
+    // "Make sure that nothing you create is a black box."
+    // 「[Fable 5.2] What etcd itself said is kept, and said when it never answers: on lq's」
+    // 「[Fable 5.2] build, 2026-12-06, one never answered and nothing said why.」
+    let said = scratch(&format!("{name}-etcd-said")).join("stderr");
     let child = Command::new(&binary)
         .args(["--name", "t", "--data-dir"])
         .arg(&data)
@@ -87,7 +91,7 @@ async fn etcd(name: &str) -> Etcd {
             &format!("t=http://{peer}"),
         ])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&said).unwrap_or_else(|e| panic!("{}: {e}", said.display())))
         .spawn()
         .unwrap_or_else(|e| panic!("{binary} did not start; these tests run a real etcd: {e}"));
     let etcd = Etcd {
@@ -110,7 +114,11 @@ async fn etcd(name: &str) -> Etcd {
         {
             return etcd;
         }
-        assert!(Instant::now() < deadline, "etcd at {client} never answered");
+        assert!(
+            Instant::now() < deadline,
+            "etcd at {client} never answered; it said: {}",
+            std::fs::read_to_string(&said).unwrap_or_else(|e| e.to_string())
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
