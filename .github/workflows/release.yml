@@ -98,7 +98,7 @@
         },
         {
           "name": "It starts, listens, and says where to dial it",
-          "run": "chmod +x laye-peer\nset +e\ntimeout 15 ./laye-peer --key ./key --listen /ip4/127.0.0.1/tcp/0/ws > said 2>&1\nstatus=$?\nset -e\ncat said\n# It runs until it is stopped: timeout stopping it is 124.\nif [ \"$status\" -ne 124 ]; then\n  echo \"laye-peer ended by itself, with $status\"\n  exit 1\nfi\ngrep -q '\"peer\"' said\ngrep -q '\"dial\"' said\n"
+          "run": "chmod +x laye-peer\n./laye-peer --help\n./laye-peer --help | grep -q -- \"--listen <multiaddr>\"\nset +e\ntimeout 15 ./laye-peer --key ./key --listen /ip4/127.0.0.1/tcp/0/ws > said 2>&1\nstatus=$?\nset -e\ncat said\n# It runs until it is stopped: timeout stopping it is 124.\nif [ \"$status\" -ne 124 ]; then\n  echo \"laye-peer ended by itself, with $status\"\n  exit 1\nfi\ngrep -q '\"peer\"' said\ngrep -q '\"dial\"' said\n"
         }
       ]
     }

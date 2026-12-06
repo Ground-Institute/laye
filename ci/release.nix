@@ -144,6 +144,8 @@ in
         name = "It starts, listens, and says where to dial it";
         run = ''
           chmod +x laye-peer
+          ./laye-peer --help
+          ./laye-peer --help | grep -q -- "--listen <multiaddr>"
           set +e
           timeout 15 ./laye-peer --key ./key --listen /ip4/127.0.0.1/tcp/0/ws > said 2>&1
           status=$?
