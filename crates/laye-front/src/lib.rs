@@ -2887,6 +2887,15 @@ async fn as_collections(
                 Ok(None) => return None,
                 Err(why) => return failed(why),
             };
+            // 「[Fable 5.2] A name laye holds for a key it never admitted is no session laye」
+            // 「[Fable 5.2] named: it is a node's own agent, whose name is the node's to give.」
+            // 「[Fable 5.2] What is said to it goes on to the node, which hands it back with」
+            // 「[Fable 5.2] whose it is (connector_said), so that what is released reaches it.」
+            match held.admitted(&did).await {
+                Ok(true) => {}
+                Ok(false) => return None,
+                Err(why) => return failed(why),
+            }
             let Ok(send) = serde_json::from_slice::<a2a::SendMessageRequest>(body) else {
                 return None;
             };
