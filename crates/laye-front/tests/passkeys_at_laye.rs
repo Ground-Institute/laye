@@ -1363,6 +1363,122 @@ async fn the_node_asks_after_a_task_laye_collected_for_its_agent() {
     assert_eq!(stranger.status, 503, "{}", stranger.text);
 }
 
+/// 「[Opus 5.5] A person the node admitted holds the node's session, which laye does not read.」
+/// 「[Opus 5.5] The node asks laye, signed as itself and naming the route that person came in by,」
+/// 「[Opus 5.5] what waits for them, and presses for them. laye says whose it is, and who is」
+/// 「[Opus 5.5] root, as for a session of its own: the node names the person and nothing more.」
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_asks_what_waits_for_a_person_it_admitted_and_presses_for_them() {
+    let etcd = etcd("node-asks-for").await;
+    let node = laye_me::fresh();
+    let front = laye_behind(
+        "node-asks-for-q",
+        &etcd.at,
+        vec!["google:root".into()],
+        Vec::new(),
+        Vec::new(),
+        None,
+        &did(&node),
+    )
+    .await;
+
+    let said = signed_ask(
+        front,
+        "POST",
+        laye_front::CONNECTOR_SAID,
+        &node,
+        &json!({
+            "to": "Lamplighter", "to_did": "did:key:z6MkLamplighter",
+            "from_did": "did:key:z6MkConnector", "from": "a connector",
+            "says": "how long has the box been up?", "context": "c1",
+            "person": "google:1", "node": true,
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(said.status, 200, "{}", said.text);
+
+    let for_whom = |person: &str| json!({ "person": person }).to_string();
+    let waits_for = |answer: &Answer| {
+        answer.body["collected"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|c| c["to"] == "Lamplighter"))
+    };
+
+    let theirs = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &node,
+        &for_whom("google:1"),
+    )
+    .await;
+    assert_eq!(theirs.status, 200, "{}", theirs.text);
+    assert!(waits_for(&theirs), "{}", theirs.text);
+    let lamplighter = theirs.body["collected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["to"] == "Lamplighter")
+        .unwrap();
+    assert_eq!(
+        lamplighter["did"], "did:key:z6MkLamplighter",
+        "{}",
+        theirs.text
+    );
+    assert_eq!(
+        lamplighter["waiting"][0]["says"], "how long has the box been up?",
+        "{}",
+        theirs.text
+    );
+
+    let anothers = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &node,
+        &for_whom("google:2"),
+    )
+    .await;
+    assert_eq!(anothers.status, 200, "{}", anothers.text);
+    assert!(!waits_for(&anothers), "{}", anothers.text);
+
+    let roots = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &node,
+        &for_whom("google:root"),
+    )
+    .await;
+    assert_eq!(roots.status, 200, "{}", roots.text);
+    assert!(waits_for(&roots), "{}", roots.text);
+
+    let nobody = signed_ask(front, "POST", laye_front::COLLECTED_FOR, &node, "{}").await;
+    assert_eq!(nobody.status, 400, "{}", nobody.text);
+
+    // 「[Opus 5.5] A press is the person's: another's is refused, theirs is done.」
+    let later =
+        |person: &str| json!({ "person": person, "did": "did:key:z6MkLamplighter" }).to_string();
+    let at_later = format!("{}/later", laye_front::COLLECTED_FOR);
+    let refused = signed_ask(front, "POST", &at_later, &node, &later("google:2")).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    let pressed = signed_ask(front, "POST", &at_later, &node, &later("google:1")).await;
+    assert_eq!(pressed.status, 200, "{}", pressed.text);
+
+    // 「[Opus 5.5] Only the node laye stands in front of is answered: what another key asks goes」
+    // 「[Opus 5.5] on to it, and no QNTX answers behind this laye.」
+    let stranger = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &laye_me::fresh(),
+        &for_whom("google:1"),
+    )
+    .await;
+    assert_eq!(stranger.status, 503, "{}", stranger.text);
+}
+
 /// The next event a watch says, within `within`.
 async fn next_event(
     body: &mut hyper::body::Incoming,
