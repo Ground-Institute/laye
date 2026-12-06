@@ -349,6 +349,80 @@ async fn a_phone_is_kept_under_its_persons_one_id() {
     );
 }
 
+// "and it used to be the case" / "and now its not"
+//
+// 「[Fable 5.2] The app hands the token of an activity that stands each time it is started」
+// 「[Fable 5.2] again. The activity stands since it was first handed: its seven hours are not」
+// 「[Fable 5.2] counted again from the hand-over, so the next one is started before Apple's」
+// 「[Fable 5.2] eight end this one.」
+#[tokio::test]
+async fn an_activity_handed_again_stands_since_it_was_first_handed() {
+    let store = etcd("app-stands-since").await;
+    let key = laye_me::fresh();
+    let kv = laye_front::etcd::Etcd::new(
+        &store.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let at = laye("app-stands-since", &store.at, vec![did(&key)], Vec::new()).await;
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    let session = given.body["session"].as_str().unwrap().to_string();
+
+    let token = "ef".repeat(32);
+    let at_key = format!("/island/stands/{token}");
+    let waits = format!("laye/waits-on/{}", did(&key));
+    let activity =
+        serde_json::json!({ "token": token, "waits": waits, "phone": "ab".repeat(32) }).to_string();
+    let bearer = format!("Bearer {session}");
+
+    let first = asked(at, RP, "POST", "/api/phones", "", &bearer, &activity)
+        .await
+        .unwrap();
+    assert_eq!(first.status, 200, "{}", first.text);
+    let kept = kv
+        .get(&at_key)
+        .await
+        .unwrap()
+        .expect("the activity is not kept");
+    let mut stood: laye_front::island::Stands = serde_json::from_slice(&kept.value).unwrap();
+    assert!(stood.since > 0, "it stands since no time");
+
+    // It was started hours ago, and laye said what it shows since.
+    stood.since -= 5 * 3600;
+    stood.shows = "shown".into();
+    kv.txn(
+        &[],
+        vec![laye_front::etcd::Op::Put(
+            at_key.clone(),
+            serde_json::to_vec(&stood).unwrap(),
+        )],
+    )
+    .await
+    .unwrap();
+
+    let again = asked(at, RP, "POST", "/api/phones", "", &bearer, &activity)
+        .await
+        .unwrap();
+    assert_eq!(again.status, 200, "{}", again.text);
+    let kept = kv
+        .get(&at_key)
+        .await
+        .unwrap()
+        .expect("the activity is not kept");
+    let now: laye_front::island::Stands = serde_json::from_slice(&kept.value).unwrap();
+    assert_eq!(
+        now.since, stood.since,
+        "handed again, its seven hours are counted from the hand-over"
+    );
+    assert_eq!(
+        now.shows, "shown",
+        "handed again, what it shows is forgotten"
+    );
+}
+
 // "My phone?"
 // "Like a week"
 #[tokio::test]
