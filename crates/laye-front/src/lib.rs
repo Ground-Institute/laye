@@ -2288,7 +2288,13 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
 
     // The card is laye's own, QNTX up or not: laye is where agents are reached.
     if is_the_card(&parts) {
-        return match a2a_card::card(origin_of(inner, &parts), &inner.did, &inner.key) {
+        let in_front_of = itself::in_front_of(&inner.config.qntx_did, node_card(inner).await);
+        return match a2a_card::card(
+            origin_of(inner, &parts),
+            &inner.did,
+            &inner.key,
+            in_front_of,
+        ) {
             Ok(card) => json(StatusCode::OK, card),
             Err(why) => said(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -2297,16 +2303,9 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         };
     }
 
-    // "laye says the same of itself, and which node it stands in front of"
+    // laye's key, at laye's address.
     if parts.method == hyper::Method::GET && parts.uri.path() == itself::PATH {
-        let answered = node_says_itself(inner).await;
-        let doc = itself::document(
-            &inner.did,
-            origin_of(inner, &parts),
-            &inner.config.qntx_did,
-            answered,
-        );
-        return json(StatusCode::OK, doc.to_string());
+        return json(StatusCode::OK, itself::document(&inner.did).to_string());
     }
 
     // Who is admitted, and the name a session holds, are laye's when it keeps
@@ -3164,17 +3163,17 @@ fn unavailable_over_grpc(why: &str) -> Response<Body> {
     resp
 }
 
-/// How long laye waits on the node behind it to say itself: a node that is
+/// How long laye waits on the card of the node behind it: a node that is
 /// silent is said as silent, and laye still answers.
-const NODE_SAYS_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+const NODE_CARD_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// What the node behind laye says of itself, at its own did.json.
-async fn node_says_itself(inner: &Inner) -> Result<serde_json::Value, String> {
-    let at = format!("{}{}", inner.config.qntx, itself::PATH);
+/// The card of the node behind laye, as it serves it to anyone.
+async fn node_card(inner: &Inner) -> Result<serde_json::Value, String> {
+    let at = format!("{}{}", inner.config.qntx, a2a_spoken::CARD_PATH);
     let req = Request::get(&at)
         .body(Full::new(Bytes::new()))
         .map_err(|e| e.to_string())?;
-    let resp = tokio::time::timeout(NODE_SAYS_WITHIN, inner.client.request(req))
+    let resp = tokio::time::timeout(NODE_CARD_WITHIN, inner.client.request(req))
         .await
         .map_err(|elapsed| format!("{at} did not answer: {elapsed}"))?
         .map_err(|e| format!("{at} did not answer: {e}"))?;
@@ -3192,7 +3191,7 @@ async fn node_says_itself(inner: &Inner) -> Result<serde_json::Value, String> {
         ));
     }
     serde_json::from_slice(&body)
-        .map_err(|e| format!("{at} answered what is not a document: {e}"))
+        .map_err(|e| format!("{at} answered what is not a card: {e}"))
 }
 
 fn is_the_card(parts: &hyper::http::request::Parts) -> bool {
