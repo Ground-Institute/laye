@@ -26,6 +26,7 @@ pub mod etcd;
 pub mod invitations;
 pub mod island;
 mod issuer;
+pub mod itself;
 mod mail;
 pub mod mycelia_door;
 pub mod passkeys;
@@ -2296,6 +2297,18 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         };
     }
 
+    // "laye says the same of itself, and which node it stands in front of"
+    if parts.method == hyper::Method::GET && parts.uri.path() == itself::PATH {
+        let answered = node_says_itself(inner).await;
+        let doc = itself::document(
+            &inner.did,
+            origin_of(inner, &parts),
+            &inner.config.qntx_did,
+            answered,
+        );
+        return json(StatusCode::OK, doc.to_string());
+    }
+
     // Who is admitted, and the name a session holds, are laye's when it keeps
     // names: QNTX up or not.
     if let Some(names) = &inner.names
@@ -3149,6 +3162,37 @@ fn unavailable_over_grpc(why: &str) -> Response<Body> {
         headers.insert("grpc-message", message);
     }
     resp
+}
+
+/// How long laye waits on the node behind it to say itself: a node that is
+/// silent is said as silent, and laye still answers.
+const NODE_SAYS_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// What the node behind laye says of itself, at its own did.json.
+async fn node_says_itself(inner: &Inner) -> Result<serde_json::Value, String> {
+    let at = format!("{}{}", inner.config.qntx, itself::PATH);
+    let req = Request::get(&at)
+        .body(Full::new(Bytes::new()))
+        .map_err(|e| e.to_string())?;
+    let resp = tokio::time::timeout(NODE_SAYS_WITHIN, inner.client.request(req))
+        .await
+        .map_err(|elapsed| format!("{at} did not answer: {elapsed}"))?
+        .map_err(|e| format!("{at} did not answer: {e}"))?;
+    let status = resp.status();
+    let body = resp
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| format!("{at} answered {status}, and its body was not read: {e}"))?
+        .to_bytes();
+    if !status.is_success() {
+        return Err(format!(
+            "{at} answered {status}: {}",
+            String::from_utf8_lossy(&body)
+        ));
+    }
+    serde_json::from_slice(&body)
+        .map_err(|e| format!("{at} answered what is not a document: {e}"))
 }
 
 fn is_the_card(parts: &hyper::http::request::Parts) -> bool {
