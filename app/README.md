@@ -1,11 +1,5 @@
 # laye, the app
 
-> think of laye like an authentication app
-
-> auth and identity
-
-> laye is calm
-
 The key you are is made in the app and never leaves it. An account proves
 itself once, in the provider ceremony, and the binding the ceremony signs is
 held beside the key. A node's login page at `laye.ground.institute` hands its
@@ -78,3 +72,24 @@ Still done by a person:
   - `APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_CONTENT`
 
 The provisioning profile is made by CI (ios-common's `apple/apple.py`) against the certificate in `IOS_CERTIFICATE`.
+
+## P2P2A2A_003 laye, the app
+
+Of what was said on 2026-11-16:
+
+"think of laye like an authentication app"
+"auth and identity"
+
+"i have an idea, lets just use the ground institute unicode symbol as symbol of laye, but, its the sphere turning into it in 3d and locking into place, as to signnify,"
+
+"you are connected to laye"
+
+"The magic island should be responsibility of laye"
+"Even collections and approval packs, it's laye's"
+
+
+
+---
+
+
+- [ ] "another island issue is, that when i press it, it doesnt make me go to the actual collection, which is a real ux error"
