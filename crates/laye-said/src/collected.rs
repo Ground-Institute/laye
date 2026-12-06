@@ -1100,6 +1100,23 @@ impl<K: Store> Collections<'_, K> {
         }
     }
 
+    // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
+    //
+    /// 「[Fable 5.2] How the turn a released say became stands or ended, as the node that ran」
+    /// 「[Fable 5.2] it says: kept on the say's own Task, so whoever said it asks after that」
+    /// 「[Fable 5.2] one Task and is told what came of it. Whether laye keeps such a Task.」
+    pub async fn turned(&self, id: &str, state: &str, says: &str) -> Result<bool, String> {
+        let Some(mut tasked) = self.task(id).await? else {
+            return Ok(false);
+        };
+        tasked.state = state.into();
+        tasked.says = says.into();
+        self.kept
+            .txn(&[], vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?)])
+            .await?;
+        Ok(true)
+    }
+
     /// 「[Fable 5.2] Whether laye admitted `did`: a key laye takes admitted it, at /auth/admit.」
     pub async fn admitted(&self, did: &str) -> Result<bool, String> {
         Ok(self.kept.get(&format!("/admitted/{did}")).await?.is_some())
