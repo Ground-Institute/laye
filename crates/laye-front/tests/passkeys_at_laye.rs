@@ -1124,6 +1124,19 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
         "{}",
         row.text
     );
+    // "ROOT released this to you from the island: Weft said it at 11:25."
+    // 「[Fable 5.2] What went begins with who let it go and where they pressed: here, laye's page.」
+    assert!(
+        item["note"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .contains(" released this to you from laye's page: "),
+        "{}",
+        row.text
+    );
     let drawn = signed_get(front, "/am/statusline?format=tmux", &qntx_key).await;
     assert!(
         drawn.text.contains(&format!("#[range=user|{id}]")),
