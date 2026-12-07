@@ -10,6 +10,20 @@ use std::time::Duration;
 
 use laye_net::{NetEvent, Topic};
 
+/// What `--help` answers: how laye-peer is run.
+// "A person's first move with a binary they just downloaded is --help."
+const USAGE: &str =
+    "laye-peer --key <path> --listen <multiaddr>... [--dial <multiaddr>...] [--topic <topic>...]
+
+  --key <path>          your party's key; made at that path the first time, and kept there
+  --listen <multiaddr>  where others connect to this peer, e.g. /ip4/0.0.0.0/tcp/4001/ws
+  --dial <multiaddr>    a peer to connect to, named with its /p2p/ id; dialed again while it is away
+  --topic <topic>       a topic to take part in
+
+Says who it is and every address it listens on, then every laye event, one JSON line each on stdout.
+https://c.sbvh.nl/health says where to dial laye.ground.institute's peer.
+";
+
 struct Args {
     key: PathBuf,
     listen: Vec<String>,
@@ -24,6 +38,10 @@ fn args() -> Result<Args, Box<sacred_error::Error>> {
     let mut topics = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        if flag == "--help" || flag == "-h" {
+            print!("{USAGE}");
+            std::process::exit(0);
+        }
         let value = it.next().ok_or_else(|| {
             laye_peer::error(
                 "args",
@@ -40,7 +58,9 @@ fn args() -> Result<Args, Box<sacred_error::Error>> {
                 return Err(laye_peer::error(
                     "args",
                     "laye-peer does not know this flag",
-                    format!("{flag}; it takes --key, --listen, --dial and --topic"),
+                    format!(
+                        "{flag}; it takes --key, --listen, --dial and --topic, and --help says how"
+                    ),
                 ));
             }
         }

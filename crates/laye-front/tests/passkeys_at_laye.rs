@@ -231,12 +231,34 @@ async fn laye_as(
     nodes: Vec<laye_front::Node>,
     administrator: Option<&str>,
 ) -> SocketAddr {
+    laye_behind(
+        name,
+        etcd,
+        roots,
+        signers,
+        nodes,
+        administrator,
+        "did:key:z6MkqntxNodeStandsHere",
+    )
+    .await
+}
+
+/// 「[Fable 5.2] The same laye, in front of the node that signs as `node`.」
+async fn laye_behind(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+    node: &str,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             qntx: format!("http://{}", free_addr().await),
-            qntx_did: "did:key:z6MkqntxNodeStandsHere".into(),
+            qntx_did: node.into(),
             public_origins: vec![AT_RP.into(), "https://api.q.example".into()],
             held_at: dir.join("held.jsonl"),
             root_identities: roots,
@@ -1250,6 +1272,211 @@ async fn what_is_said_to_a_name_laye_never_admitted_goes_on_to_the_node() {
         "{}",
         sent.text
     );
+}
+
+/// "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
+///
+/// 「[Fable 5.2] The node keeps none of what laye collected for its agent, so whoever asks the」
+/// 「[Fable 5.2] node after such a Task is answered by the node asking laye, signed as itself.」
+/// 「[Fable 5.2] laye answers it from what it keeps of what was said to that name, and says so」
+/// 「[Fable 5.2] when it keeps none. Only the node is answered: no QNTX answers behind this」
+/// 「[Fable 5.2] laye, so what another key asks goes on to it and is a 503.」
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_asks_after_a_task_laye_collected_for_its_agent() {
+    let etcd = etcd("node-asks").await;
+    let node = laye_me::fresh();
+    let front = laye_behind(
+        "node-asks-q",
+        &etcd.at,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+        &did(&node),
+    )
+    .await;
+
+    let said = signed_ask(
+        front,
+        "POST",
+        "/laye/collected/said",
+        &node,
+        &json!({
+            "to": "Lamplighter", "to_did": "did:key:z6MkLamplighter",
+            "from_did": "did:key:z6MkConnector", "from": "a connector",
+            "says": "how long has the box been up?", "context": "c1",
+            "person": "google:1", "node": true,
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(said.status, 200, "{}", said.text);
+    let id = said.body["task"]["id"].as_str().unwrap().to_string();
+
+    let after = |to: &str, id: &str| json!({ "id": id, "to": to }).to_string();
+    let asked = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &node,
+        &after("Lamplighter", &id),
+    )
+    .await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    assert_eq!(asked.body["id"], id.as_str(), "{}", asked.text);
+    assert_eq!(
+        asked.body["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+        "{}",
+        asked.text
+    );
+
+    let none = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &node,
+        &after("Lamplighter", "no-such-task"),
+    )
+    .await;
+    assert_eq!(none.status, 404, "{}", none.text);
+    assert!(none.text.contains("laye keeps no Task"), "{}", none.text);
+
+    // 「[Fable 5.2] Nor is it a Task of what was said to another name.」
+    let another = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &node,
+        &after("Hearth", &id),
+    )
+    .await;
+    assert_eq!(another.status, 404, "{}", another.text);
+
+    let stranger = signed_ask(
+        front,
+        "POST",
+        laye_front::TASK_ASKED,
+        &laye_me::fresh(),
+        &after("Lamplighter", &id),
+    )
+    .await;
+    assert_eq!(stranger.status, 503, "{}", stranger.text);
+}
+
+/// 「[Opus 5.5] A person the node admitted holds the node's session, which laye does not read.」
+/// 「[Opus 5.5] The node asks laye, signed as itself and naming the route that person came in by,」
+/// 「[Opus 5.5] what waits for them, and presses for them. laye says whose it is, and who is」
+/// 「[Opus 5.5] root, as for a session of its own: the node names the person and nothing more.」
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_asks_what_waits_for_a_person_it_admitted_and_presses_for_them() {
+    let etcd = etcd("node-asks-for").await;
+    let node = laye_me::fresh();
+    let front = laye_behind(
+        "node-asks-for-q",
+        &etcd.at,
+        vec!["google:root".into()],
+        Vec::new(),
+        Vec::new(),
+        None,
+        &did(&node),
+    )
+    .await;
+
+    let said = signed_ask(
+        front,
+        "POST",
+        laye_front::CONNECTOR_SAID,
+        &node,
+        &json!({
+            "to": "Lamplighter", "to_did": "did:key:z6MkLamplighter",
+            "from_did": "did:key:z6MkConnector", "from": "a connector",
+            "says": "how long has the box been up?", "context": "c1",
+            "person": "google:1", "node": true,
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(said.status, 200, "{}", said.text);
+
+    let for_whom = |person: &str| json!({ "person": person }).to_string();
+    let waits_for = |answer: &Answer| {
+        answer.body["collected"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|c| c["to"] == "Lamplighter"))
+    };
+
+    let theirs = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &node,
+        &for_whom("google:1"),
+    )
+    .await;
+    assert_eq!(theirs.status, 200, "{}", theirs.text);
+    assert!(waits_for(&theirs), "{}", theirs.text);
+    let lamplighter = theirs.body["collected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["to"] == "Lamplighter")
+        .unwrap();
+    assert_eq!(
+        lamplighter["did"], "did:key:z6MkLamplighter",
+        "{}",
+        theirs.text
+    );
+    assert_eq!(
+        lamplighter["waiting"][0]["says"], "how long has the box been up?",
+        "{}",
+        theirs.text
+    );
+
+    let anothers = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &node,
+        &for_whom("google:2"),
+    )
+    .await;
+    assert_eq!(anothers.status, 200, "{}", anothers.text);
+    assert!(!waits_for(&anothers), "{}", anothers.text);
+
+    let roots = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &node,
+        &for_whom("google:root"),
+    )
+    .await;
+    assert_eq!(roots.status, 200, "{}", roots.text);
+    assert!(waits_for(&roots), "{}", roots.text);
+
+    let nobody = signed_ask(front, "POST", laye_front::COLLECTED_FOR, &node, "{}").await;
+    assert_eq!(nobody.status, 400, "{}", nobody.text);
+
+    // 「[Opus 5.5] A press is the person's: another's is refused, theirs is done.」
+    let later =
+        |person: &str| json!({ "person": person, "did": "did:key:z6MkLamplighter" }).to_string();
+    let at_later = format!("{}/later", laye_front::COLLECTED_FOR);
+    let refused = signed_ask(front, "POST", &at_later, &node, &later("google:2")).await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    let pressed = signed_ask(front, "POST", &at_later, &node, &later("google:1")).await;
+    assert_eq!(pressed.status, 200, "{}", pressed.text);
+
+    // 「[Opus 5.5] Only the node laye stands in front of is answered: what another key asks goes」
+    // 「[Opus 5.5] on to it, and no QNTX answers behind this laye.」
+    let stranger = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        &laye_me::fresh(),
+        &for_whom("google:1"),
+    )
+    .await;
+    assert_eq!(stranger.status, 503, "{}", stranger.text);
 }
 
 /// The next event a watch says, within `within`.

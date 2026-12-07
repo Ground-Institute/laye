@@ -26,6 +26,7 @@ pub mod etcd;
 pub mod invitations;
 pub mod island;
 mod issuer;
+pub mod itself;
 mod mail;
 pub mod mycelia_door;
 pub mod passkeys;
@@ -448,7 +449,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             tokio::spawn(async move {
                 let service = hyper::service::service_fn(move |req| {
                     let inner = inner.clone();
-                    async move { Ok::<_, Infallible>(answer(&inner, req).await) }
+                    async move {
+                        let (method, path) = (req.method().clone(), req.uri().path().to_string());
+                        let answered = answer(&inner, req).await;
+                        reported(&method, &path, &answered);
+                        Ok::<_, Infallible>(answered)
+                    }
                 });
                 // 「[Opus 5.5] HTTP/1, and HTTP/2 without TLS: gRPC is HTTP/2, and」
                 // 「[Opus 5.5] arrives from the front door that ended TLS without it,」
@@ -1129,8 +1135,15 @@ async fn collected_for(
     person: &str,
     level: &str,
 ) -> (u16, serde_json::Value) {
-    match held.shown_to(person, level).await {
-        Ok(seen) => (200, serde_json::json!({ "collected": seen })),
+    let seen = match held.shown_to(person, level).await {
+        Ok(seen) => seen,
+        Err(why) => return (503, serde_json::json!({ "error": why })),
+    };
+    match island::kept_for(held, person).await {
+        Ok(island) => (
+            200,
+            serde_json::json!({ "collected": seen, "island": island }),
+        ),
         Err(why) => (503, serde_json::json!({ "error": why })),
     }
 }
@@ -2164,6 +2177,28 @@ fn signer_of(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Optio
     }
 }
 
+// "so everything goes to QNTX, we make nice errors to send to Sentry"
+/// 「[Opus 5.5] A failure laye answered with is reported as laye's Error: every 5xx laye said itself.」
+/// 「[Opus 5.5] One that carries X-QNTX-Error-Id is the node's answer passed on, and the node keeps it.」
+fn reported(method: &hyper::Method, path: &str, answered: &Response<Body>) {
+    let status = answered.status();
+    if !status.is_server_error() || answered.headers().contains_key("x-qntx-error-id") {
+        return;
+    }
+    let surface = path
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .filter(|first| !first.is_empty())
+        .unwrap_or("laye");
+    sacred_error::report::shown(&HERE.make(sacred_error::What::new(
+        sacred_error::Severity::Error,
+        surface,
+        format!("laye answered {status}"),
+        format!("{method} {path}"),
+    )));
+}
+
 fn said(status: StatusCode, words: impl Into<String>) -> Response<Body> {
     let mut resp = Response::new(whole(words.into()));
     *resp.status_mut() = status;
@@ -2287,13 +2322,24 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
 
     // The card is laye's own, QNTX up or not: laye is where agents are reached.
     if is_the_card(&parts) {
-        return match a2a_card::card(origin_of(inner, &parts), &inner.did, &inner.key) {
+        let in_front_of = itself::in_front_of(&inner.config.qntx_did, node_card(inner).await);
+        return match a2a_card::card(
+            origin_of(inner, &parts),
+            &inner.did,
+            &inner.key,
+            in_front_of,
+        ) {
             Ok(card) => json(StatusCode::OK, card),
             Err(why) => said(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("laye's card was not made: {why}"),
             ),
         };
+    }
+
+    // laye's key, at laye's address.
+    if parts.method == hyper::Method::GET && parts.uri.path() == itself::PATH {
+        return json(StatusCode::OK, itself::document(&inner.did).to_string());
     }
 
     // Who is admitted, and the name a session holds, are laye's when it keeps
@@ -2354,6 +2400,29 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         && parts.uri.path() == TURNED
     {
         return turned(inner, keys, &body).await;
+    }
+
+    // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
+    // 「[Fable 5.2] Whoever said something through a connector asks the node after its Task, and」
+    // 「[Fable 5.2] the node, which keeps none of what laye collected, asks here, signed as」
+    // 「[Fable 5.2] itself. laye answers from what it keeps.」
+    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
+        && subject == inner.config.qntx_did
+        && parts.method == hyper::Method::POST
+        && parts.uri.path() == TASK_ASKED
+    {
+        return task_asked(inner, keys, &body).await;
+    }
+
+    // 「[Opus 5.5] A person the node admitted holds the node's session, which laye does not」
+    // 「[Opus 5.5] read: the node asks what waits for them, and presses for them, signed as」
+    // 「[Opus 5.5] itself.」
+    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
+        && subject == inner.config.qntx_did
+        && parts.method == hyper::Method::POST
+        && let Some(act) = asked_for_a_person(parts.uri.path())
+    {
+        return for_a_person(inner, keys, act, &body).await;
     }
 
     // "SESSION CANT REACH, IT NEEDS REACH LINE(S), IT GETS IN FRONT OF MY VIA AG OR LIVE ACTIVITY AS SOMETHING TO APPROVE,"
@@ -2852,6 +2921,113 @@ struct ConnectorSaid {
     context: String,
 }
 
+/// 「[Fable 5.2] Where a node asks after a Task laye collected for one of its agents (QNTX」
+/// 「[Fable 5.2] server/laye_task.go).」
+pub const TASK_ASKED: &str = "/laye/collected/task";
+
+/// 「[Opus 5.5] Where a node asks what waits for a person it admitted, and presses for them」
+/// 「[Opus 5.5] at COLLECTED_FOR/<act> (QNTX server/collected.go).」
+pub const COLLECTED_FOR: &str = "/laye/collected/for";
+
+/// 「[Opus 5.5] What a path under COLLECTED_FOR asks: what waits (None), or one of ACTS.」
+fn asked_for_a_person(path: &str) -> Option<Option<&str>> {
+    let rest = path.strip_prefix(COLLECTED_FOR)?;
+    if rest.is_empty() {
+        return Some(None);
+    }
+    let act = rest.strip_prefix('/')?;
+    ACTS.contains(&act).then_some(Some(act))
+}
+
+/// 「[Opus 5.5] Who the node asks for: the route they came in by. laye says their id, and」
+/// 「[Opus 5.5] whether they are root, as it does for a session it issued.」
+#[derive(Deserialize)]
+struct ForAPerson {
+    #[serde(default)]
+    person: String,
+}
+
+/// 「[Opus 5.5] What waits for the person the node names, or their press on it, as laye answers」
+/// 「[Opus 5.5] that person's own session at /laye/collected.」
+async fn for_a_person(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    act: Option<&str>,
+    body: &Bytes,
+) -> Response<Body> {
+    let route = match serde_json::from_slice::<ForAPerson>(body) {
+        Ok(asked) if !asked.person.is_empty() => asked.person,
+        Ok(_) => return said(StatusCode::BAD_REQUEST, "person names whom it is asked for"),
+        Err(e) => {
+            return said(
+                StatusCode::BAD_REQUEST,
+                format!("not what is asked for a person: {e}"),
+            );
+        }
+    };
+    let level = if inner.roots.holds(&route) {
+        laye_said::sessions::ROOT
+    } else {
+        ""
+    };
+    let who = Who {
+        person: user_of(&keys.etcd, &route)
+            .await
+            .unwrap_or_else(|| route.clone()),
+        route,
+        level: level.into(),
+        until: 0,
+    };
+    let held = collected::Collections {
+        kept: &keys.etcd,
+        laye: &inner.did,
+    };
+    let (status, answered) = match act {
+        None => collected_for(&held, &who.person, &who.level).await,
+        Some(act) => act_on(inner, &held, &who, Some(act), body).await,
+    };
+    json(code(status), answered.to_string())
+}
+
+/// 「[Fable 5.2] The Task a node asks after: its id, and the name it was said to.」
+#[derive(Deserialize)]
+struct TaskAsked {
+    id: String,
+    to: String,
+}
+
+/// 「[Fable 5.2] The Task the node asks after, as laye keeps it of what was said to that」
+/// 「[Fable 5.2] name, or that laye keeps none.」
+async fn task_asked(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
+    let held = collected::Collections {
+        kept: &keys.etcd,
+        laye: &inner.did,
+    };
+    let asked = match serde_json::from_slice::<TaskAsked>(body) {
+        Ok(a) if !a.id.is_empty() && !a.to.is_empty() => a,
+        Ok(_) => return said(StatusCode::BAD_REQUEST, "id and to are each named"),
+        Err(e) => {
+            return said(
+                StatusCode::BAD_REQUEST,
+                format!("not a Task asked after: {e}"),
+            );
+        }
+    };
+    match held.task(&asked.id).await {
+        Ok(Some(task)) if task.to.eq_ignore_ascii_case(&asked.to) => {
+            json(StatusCode::OK, task_json(&task).to_string())
+        }
+        Ok(_) => said(
+            StatusCode::NOT_FOUND,
+            format!(
+                "laye keeps no Task {} of what was said to {}",
+                asked.id, asked.to
+            ),
+        ),
+        Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
+    }
+}
+
 /// Collects what a connector said to a name, and answers its Task.
 async fn connector_said(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
     let held = collected::Collections {
@@ -3149,6 +3325,37 @@ fn unavailable_over_grpc(why: &str) -> Response<Body> {
         headers.insert("grpc-message", message);
     }
     resp
+}
+
+/// How long laye waits on the card of the node behind it: a node that is
+/// silent is said as silent, and laye still answers.
+const NODE_CARD_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The card of the node behind laye, as it serves it to anyone.
+async fn node_card(inner: &Inner) -> Result<serde_json::Value, String> {
+    let at = format!("{}{}", inner.config.qntx, a2a_spoken::CARD_PATH);
+    let req = Request::get(&at)
+        .body(Full::new(Bytes::new()))
+        .map_err(|e| e.to_string())?;
+    let resp = tokio::time::timeout(NODE_CARD_WITHIN, inner.client.request(req))
+        .await
+        .map_err(|elapsed| format!("{at} did not answer: {elapsed}"))?
+        .map_err(|e| format!("{at} did not answer: {e}"))?;
+    let status = resp.status();
+    let body = resp
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| format!("{at} answered {status}, and its body was not read: {e}"))?
+        .to_bytes();
+    if !status.is_success() {
+        return Err(format!(
+            "{at} answered {status}: {}",
+            String::from_utf8_lossy(&body)
+        ));
+    }
+    serde_json::from_slice(&body)
+        .map_err(|e| format!("{at} answered what is not a card: {e}"))
 }
 
 fn is_the_card(parts: &hyper::http::request::Parts) -> bool {
