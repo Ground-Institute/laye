@@ -450,10 +450,9 @@ fn as_one_thing(waiting: &[Said]) -> String {
     let mut said =
         format!("Collected for you: what agents said to you since {since}, delivered together.");
     if waiting.iter().any(|s| s.edited) {
-        said.push_str(" A person changed what is marked so.\n");
-    } else {
-        said.push_str(" No person said any of it.\n");
+        said.push_str(" A person changed what is marked so.");
     }
+    said.push('\n');
     for one in waiting {
         let changed = if one.edited {
             ", changed by a person"
@@ -1399,6 +1398,20 @@ mod asks {
                 .timestamp(),
         )
         .unwrap()
+    }
+
+    // "where does it say, No person said any of it ?"
+    // "its wrong, because i explicitly released it."
+    // "it needs to come out"
+    #[test]
+    fn what_is_collected_does_not_say_no_person_said_it() {
+        let said = as_one_thing(&[Said {
+            from: "Thole".into(),
+            says: "v0.22.0 is on K".into(),
+            ..Default::default()
+        }]);
+        assert!(!said.contains("No person said any of it"), "{said}");
+        assert!(said.contains("v0.22.0 is on K"), "{said}");
     }
 
     #[test]
