@@ -61,6 +61,13 @@ pub fn asked_of_c(method: &Method, path: &str) -> bool {
     false
 }
 
+// "you would think C being down, should bring the entire A2A down, how do you plan on making us more resilient still?"
+/// 「[Opus 5.5] Whether what C answered is the answer. C's own failure, from 500, is not: this laye」
+/// 「[Opus 5.5] answers itself, as when C is not reached. Under 500 it is how C was asked.」
+fn answered_by_c(status: StatusCode) -> bool {
+    !status.is_server_error()
+}
+
 impl C {
     /// 「[Opus 5.5] C at origin, https://c.sbvh.nl.」
     pub fn new(origin: &str) -> Result<Self, String> {
@@ -157,6 +164,12 @@ impl C {
             .await
             .map_err(|e| format!("{host}'s answer did not arrive: {e}"))?
             .to_bytes();
+        if !answered_by_c(status) {
+            return Err(format!(
+                "{host} failed at it, {status}: {}",
+                String::from_utf8_lossy(&body)
+            ));
+        }
         Ok(Some(Answered {
             status,
             content_type,
@@ -294,6 +307,15 @@ mod tests {
         assert!(!asked_of_c(&get, "/a2a/Slate/tasks/"));
         assert!(!asked_of_c(&get, "/am/statusline"));
         assert!(!asked_of_c(&get, "/laye/me"));
+    }
+
+    // "you would think C being down, should bring the entire A2A down, how do you plan on making us more resilient still?"
+    #[test]
+    fn what_c_fails_at_this_laye_answers() {
+        assert!(answered_by_c(StatusCode::OK));
+        assert!(answered_by_c(StatusCode::UNAUTHORIZED), "how C was asked is C's to answer");
+        assert!(!answered_by_c(StatusCode::SERVICE_UNAVAILABLE));
+        assert!(!answered_by_c(StatusCode::INTERNAL_SERVER_ERROR));
     }
 
     #[test]
