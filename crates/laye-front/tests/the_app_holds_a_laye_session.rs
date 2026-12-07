@@ -398,7 +398,7 @@ async fn an_activity_handed_again_stands_since_it_was_first_handed() {
     let mut stood: laye_front::island::Stands = serde_json::from_slice(&kept.value).unwrap();
     assert!(stood.since > 0, "it stands since no time");
 
-    // It was started hours ago, and laye said what it shows since.
+    // 「[Fable 5.2] It was started hours ago, and laye said what it shows since.」
     stood.since -= 5 * 3600;
     stood.shows = "shown".into();
     kv.txn(
