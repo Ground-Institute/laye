@@ -446,23 +446,23 @@ impl Collected {
 
 // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
 // "and if it was via a live-activity or via ag"
-/// Who let what waits go: a person, by the route they came in by, whether
-/// they are root and where they pressed; or laye, as it was due.
+/// 「[Opus 5.5, Fable 5.2] Who let what waits go: a person, by the route they came in by, whether」
+/// 「[Opus 5.5, Fable 5.2] they are root and where they pressed; or laye, as it was due.」
 #[derive(Clone, Copy, Debug)]
 pub struct By<'a> {
     pub route: &'a str,
     pub root: bool,
-    /// Where the press was made, as laye took it in. Empty where laye was
-    /// not told: then nothing is said of it.
+    /// 「[Opus 5.5, Fable 5.2] Where the press was made, as laye took it in. Empty where laye was」
+    /// 「[Opus 5.5, Fable 5.2] not told: then nothing is said of it.」
     pub from: &'a str,
     due: bool,
 }
 
-/// What laye is said as when it delivers what was due.
+/// 「[Opus 5.5, Fable 5.2] What laye is said as when it delivers what was due.」
 const AS_IT_WAS_DUE: &str = "laye, as it was due";
 
 impl By<'_> {
-    /// laye, delivering what was due: no person let it go.
+    /// 「[Opus 5.5, Fable 5.2] laye, delivering what was due: no person let it go.」
     pub fn due() -> By<'static> {
         By {
             route: AS_IT_WAS_DUE,
@@ -474,8 +474,8 @@ impl By<'_> {
 }
 
 impl<'a> By<'a> {
-    /// A person who pressed: by their route, whether they are root, and
-    /// where laye took the press in.
+    /// 「[Opus 5.5, Fable 5.2] A person who pressed: by their route, whether they are root, and」
+    /// 「[Opus 5.5, Fable 5.2] where laye took the press in.」
     pub fn pressed(route: &'a str, root: bool, from: &'a str) -> Self {
         By {
             route,
@@ -487,7 +487,7 @@ impl<'a> By<'a> {
 }
 
 impl<'a> From<&'a str> for By<'a> {
-    /// A person by their route alone: not root, and pressed laye was not told where.
+    /// 「[Opus 5.5, Fable 5.2] A person by their route alone: not root, and pressed laye was not told where.」
     fn from(route: &'a str) -> Self {
         By {
             route,
@@ -500,9 +500,9 @@ impl<'a> From<&'a str> for By<'a> {
 
 // "ROOT released this to you from the island: Weft said it at 11:25."
 // "and if it was said the previous day or its a very old collect, it may be stated in it as well."
-/// When one thing was said, as the first line says it: the time, and the day
-/// too when it is not the day it goes on. As it was stamped, where that reads
-/// as no time.
+/// 「[Opus 5.5, Fable 5.2] When one thing was said, as the first line says it: the time, and the day」
+/// 「[Opus 5.5, Fable 5.2] too when it is not the day it goes on. As it was stamped, where that reads」
+/// 「[Opus 5.5, Fable 5.2] as no time.」
 fn said_at(at: &str, now: u64) -> String {
     let (when, today) = (stamp(secs(at)), stamp(now));
     match (when.get(..10), when.get(11..16)) {
@@ -513,8 +513,8 @@ fn said_at(at: &str, now: u64) -> String {
 }
 
 // "and i still beliee that all of this can be said in one short sentence"
-/// Who let it go, where from, who said it and when: the one sentence what
-/// goes begins with.
+/// 「[Opus 5.5, Fable 5.2] Who let it go, where from, who said it and when: the one sentence what」
+/// 「[Opus 5.5, Fable 5.2] goes begins with.」
 fn let_go(waiting: &[Said], by: &By, now: u64) -> String {
     let mut line = if by.due {
         String::from("Released by itself, as it was due")
@@ -554,7 +554,7 @@ fn let_go(waiting: &[Said], by: &By, now: u64) -> String {
     line
 }
 
-/// Everything that goes, as the one thing said to the agent (QNTX `asOneThing`).
+/// 「[Opus 5.5, Fable 5.2] Everything that goes, as the one thing said to the agent (QNTX `asOneThing`).」
 fn as_one_thing(waiting: &[Said], by: &By, now: u64) -> String {
     let mut said = let_go(waiting, by, now);
     if waiting.iter().any(|s| s.edited) {
@@ -1520,7 +1520,7 @@ mod asks {
         assert!(said.contains("k runs mycelia v0.22.0"), "{said}");
     }
 
-    /// 2026-12-07T12:00:00Z.
+    /// 「[Opus 5.5, Fable 5.2] 2026-12-07T12:00:00Z.」
     const NOON: u64 = 1_796_644_800;
 
     fn weft(at: &str) -> Said {
