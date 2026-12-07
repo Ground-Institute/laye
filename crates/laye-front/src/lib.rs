@@ -2392,6 +2392,17 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     }
 
     // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
+    // 「[Fable 5.2] The node that ran the turn a released say became says how it ended, signed」
+    // 「[Fable 5.2] as itself: it is kept on the say's Task, where whoever said it asks.」
+    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
+        && subject == inner.config.qntx_did
+        && parts.method == hyper::Method::POST
+        && parts.uri.path() == TURNED
+    {
+        return turned(inner, keys, &body).await;
+    }
+
+    // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
     // 「[Fable 5.2] Whoever said something through a connector asks the node after its Task, and」
     // 「[Fable 5.2] the node, which keeps none of what laye collected, asks here, signed as」
     // 「[Fable 5.2] itself. laye answers from what it keeps.」
@@ -2834,6 +2845,54 @@ async fn key_unknown(
 
 /// Where QNTX hands what a person's connector said to a name.
 pub const CONNECTOR_SAID: &str = "/laye/collected/said";
+
+/// 「[Fable 5.2] Where QNTX says how the turn a released say became ended.」
+pub const TURNED: &str = "/laye/collected/turned";
+
+/// 「[Fable 5.2] What QNTX hands laye of a turn: the Tasks of the says it was, the state it」
+/// 「[Fable 5.2] is in as A2A 1.0 names it, and what the agent answered.」
+#[derive(serde::Deserialize)]
+struct Turned {
+    tasks: Vec<String>,
+    state: String,
+    #[serde(default)]
+    says: String,
+}
+
+/// 「[Fable 5.2] Keeps how a turn ended on each say's Task it was, and says how many it kept.」
+async fn turned(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
+    let held = collected::Collections {
+        kept: &keys.etcd,
+        laye: &inner.did,
+    };
+    let asked = match serde_json::from_slice::<Turned>(body) {
+        Ok(t) if !t.tasks.is_empty() && t.state.starts_with("TASK_STATE_") => t,
+        Ok(_) => {
+            return said(
+                StatusCode::BAD_REQUEST,
+                "tasks and a state, as A2A names it, are each named",
+            );
+        }
+        Err(e) => {
+            return said(
+                StatusCode::BAD_REQUEST,
+                format!("not how a turn ended: {e}"),
+            );
+        }
+    };
+    let mut kept = 0;
+    for id in &asked.tasks {
+        match held.turned(id, &asked.state, &asked.says).await {
+            Ok(true) => kept += 1,
+            Ok(false) => {}
+            Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
+        }
+    }
+    json(
+        StatusCode::OK,
+        serde_json::json!({ "kept": kept }).to_string(),
+    )
+}
 
 /// What QNTX hands laye of a connector's words.
 #[derive(serde::Deserialize)]
