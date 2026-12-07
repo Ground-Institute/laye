@@ -963,7 +963,11 @@ async fn as_person(
                 kept: &keys.etcd,
                 laye: &inner.did,
             };
-            let (status, body) = act_on(inner, &held, &who, Some(act), body).await;
+            // "ag's presses go to laye, through a laye door for mycelia."
+            // 「[Fable 5.2] ag presses here through mycelia, at /laye/collected/<act> (mycelia.d,」
+            // 「[Fable 5.2] layePressUrlInto). Under /api/ laye is not told which island pressed.」
+            let from = if path.starts_with("/api") { "" } else { "ag" };
+            let (status, body) = act_on(inner, &held, &who, from, Some(act), body).await;
             return Some(json(code(status), body.to_string()));
         }
         // "and it should be A2UI native as well"
@@ -1018,6 +1022,7 @@ async fn as_person(
                 inner,
                 &held,
                 &who,
+                "the island",
                 Some(act),
                 asked.to_string().as_bytes(),
             )
@@ -1087,7 +1092,7 @@ async fn as_person(
             let (status, body) = if path == "/laye/collected" && get {
                 collected_for(&held, &who.person, &who.level).await
             } else if path == "/laye/collected/act" && post {
-                act_on(inner, &held, &who, None, body).await
+                act_on(inner, &held, &who, "laye's page", None, body).await
             } else {
                 return None;
             };
@@ -1506,6 +1511,7 @@ async fn act_on(
     inner: &Inner,
     held: &collected::Collections<'_, etcd::Etcd>,
     who: &Who,
+    from: &str,
     named: Option<&str>,
     body: &[u8],
 ) -> (u16, serde_json::Value) {
@@ -1535,7 +1541,10 @@ async fn act_on(
     {
         return (status, answer_of(&failure));
     }
-    match held.act(&did, collection.as_deref(), &act, by, now()).await {
+    // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
+    // "and if it was via a live-activity or via ag"
+    let let_go = collected::By::pressed(by, level == laye_said::sessions::ROOT, from);
+    match held.act(&did, collection.as_deref(), &act, let_go, now()).await {
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
@@ -2984,7 +2993,9 @@ async fn for_a_person(
     };
     let (status, answered) = match act {
         None => collected_for(&held, &who.person, &who.level).await,
-        Some(act) => act_on(inner, &held, &who, Some(act), body).await,
+        // 「[Fable 5.2] A node presses for a person it admitted, and does not say where they」
+        // 「[Fable 5.2] pressed at it: nothing is said of it.」
+        Some(act) => act_on(inner, &held, &who, "", Some(act), body).await,
     };
     json(code(status), answered.to_string())
 }

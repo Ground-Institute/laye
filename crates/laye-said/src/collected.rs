@@ -444,11 +444,119 @@ impl Collected {
     }
 }
 
-/// Everything that waits, as the one thing said to the agent (QNTX `asOneThing`).
-fn as_one_thing(waiting: &[Said]) -> String {
-    let since = waiting.first().map_or("", |s| s.at.as_str());
-    let mut said =
-        format!("Collected for you: what agents said to you since {since}, delivered together.");
+// "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
+// "and if it was via a live-activity or via ag"
+/// Who let what waits go: a person, by the route they came in by, whether
+/// they are root and where they pressed; or laye, as it was due.
+#[derive(Clone, Copy, Debug)]
+pub struct By<'a> {
+    pub route: &'a str,
+    pub root: bool,
+    /// Where the press was made, as laye took it in. Empty where laye was
+    /// not told: then nothing is said of it.
+    pub from: &'a str,
+    due: bool,
+}
+
+/// What laye is said as when it delivers what was due.
+const AS_IT_WAS_DUE: &str = "laye, as it was due";
+
+impl By<'_> {
+    /// laye, delivering what was due: no person let it go.
+    pub fn due() -> By<'static> {
+        By {
+            route: AS_IT_WAS_DUE,
+            root: false,
+            from: "",
+            due: true,
+        }
+    }
+}
+
+impl<'a> By<'a> {
+    /// A person who pressed: by their route, whether they are root, and
+    /// where laye took the press in.
+    pub fn pressed(route: &'a str, root: bool, from: &'a str) -> Self {
+        By {
+            route,
+            root,
+            from,
+            due: false,
+        }
+    }
+}
+
+impl<'a> From<&'a str> for By<'a> {
+    /// A person by their route alone: not root, and pressed laye was not told where.
+    fn from(route: &'a str) -> Self {
+        By {
+            route,
+            root: false,
+            from: "",
+            due: false,
+        }
+    }
+}
+
+// "ROOT released this to you from the island: Weft said it at 11:25."
+// "and if it was said the previous day or its a very old collect, it may be stated in it as well."
+/// When one thing was said, as the first line says it: the time, and the day
+/// too when it is not the day it goes on. As it was stamped, where that reads
+/// as no time.
+fn said_at(at: &str, now: u64) -> String {
+    let (when, today) = (stamp(secs(at)), stamp(now));
+    match (when.get(..10), when.get(11..16)) {
+        (Some(day), Some(time)) if today.get(..10) == Some(day) => format!("at {time}"),
+        (Some(day), Some(time)) => format!("on {day} at {time}"),
+        _ => format!("at {at}"),
+    }
+}
+
+// "and i still beliee that all of this can be said in one short sentence"
+/// Who let it go, where from, who said it and when: the one sentence what
+/// goes begins with.
+fn let_go(waiting: &[Said], by: &By, now: u64) -> String {
+    let mut line = if by.due {
+        String::from("Released by itself, as it was due")
+    } else {
+        let who = if by.root {
+            crate::sessions::ROOT
+        } else {
+            by.route
+        };
+        let from = if by.from.is_empty() {
+            String::new()
+        } else {
+            format!(" from {}", by.from)
+        };
+        format!("{who} released this to you{from}")
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for one in waiting {
+        if !names.contains(&one.from.as_str()) {
+            names.push(&one.from);
+        }
+    }
+    let Some(first) = waiting.first() else {
+        line.push('.');
+        return line;
+    };
+    let when = said_at(&first.at, now);
+    let who = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => first.from.clone(),
+    };
+    if waiting.len() == 1 {
+        line.push_str(&format!(": {who} said it {when}."));
+    } else {
+        line.push_str(&format!(": {who} said it, the first {when}."));
+    }
+    line
+}
+
+/// Everything that goes, as the one thing said to the agent (QNTX `asOneThing`).
+fn as_one_thing(waiting: &[Said], by: &By, now: u64) -> String {
+    let mut said = let_go(waiting, by, now);
     if waiting.iter().any(|s| s.edited) {
         said.push_str(" A person changed what is marked so.");
     }
@@ -799,9 +907,10 @@ impl<K: Store> Collections<'_, K> {
         did: &str,
         collection: Option<&str>,
         act: &Act,
-        person: &str,
+        by: impl Into<By<'_>>,
         now: u64,
     ) -> Result<Vec<Collected>, Error> {
+        let by = by.into();
         let kept = self.of(did).await.map_err(|why| not_read(did, why))?;
         if kept.is_empty() {
             return Err(not_done(
@@ -833,7 +942,7 @@ impl<K: Store> Collections<'_, K> {
         }
         let mut after = Vec::new();
         for id in ids {
-            after.push(self.act_on_one(did, &id, act, person, now).await?);
+            after.push(self.act_on_one(did, &id, act, &by, now).await?);
         }
         Ok(after)
     }
@@ -844,9 +953,10 @@ impl<K: Store> Collections<'_, K> {
         did: &str,
         id: &str,
         act: &Act,
-        person: &str,
+        by: &By<'_>,
         now: u64,
     ) -> Result<Collected, Error> {
+        let person = by.route;
         for _ in 0..TRIES {
             let mut others = self.of(did).await.map_err(|why| not_read(did, why))?;
             let Some(at) = others.iter().position(|k| k.c.id == id) else {
@@ -920,7 +1030,7 @@ impl<K: Store> Collections<'_, K> {
                         ));
                     }
                     ops.extend(
-                        self.delivered(&mut held, &going, says.as_deref(), person, now)
+                        self.delivered(&mut held, &going, says.as_deref(), by, now)
                             .await
                             .map_err(|why| not_written(&held.to, why))?,
                     );
@@ -968,7 +1078,7 @@ impl<K: Store> Collections<'_, K> {
         held: &mut Collected,
         going: &[Said],
         says: Option<&str>,
-        by: &str,
+        by: &By<'_>,
         now: u64,
     ) -> Result<Vec<Op>, String> {
         // The node's own agent is the person's the node named; any other is
@@ -984,11 +1094,11 @@ impl<K: Store> Collections<'_, K> {
         let news = News {
             id: id.clone(),
             for_person: person,
-            name: format!("{by} to {}", held.to),
-            note: says.map_or_else(|| as_one_thing(going), str::to_string),
+            name: format!("{} to {}", by.route, held.to),
+            note: says.map_or_else(|| as_one_thing(going, by, now), str::to_string),
             to: held.to.clone(),
             did: held.did.clone(),
-            from: by.into(),
+            from: by.route.into(),
             tasks: going
                 .iter()
                 .map(|s| s.task.clone())
@@ -1061,7 +1171,7 @@ impl<K: Store> Collections<'_, K> {
             // taken apart, and what was due of it goes by what it is.
             let collection = (!held.id.is_empty()).then_some(held.id.as_str());
             if let Err(failure) = self
-                .act(&held.did, collection, &release, "laye, as it was due", now)
+                .act(&held.did, collection, &release, By::due(), now)
                 .await
             {
                 // Kept with what waits, as QNTX keeps a failure (failedToDeliver).
@@ -1405,13 +1515,92 @@ mod asks {
     // "it needs to come out"
     #[test]
     fn what_is_collected_does_not_say_no_person_said_it() {
-        let said = as_one_thing(&[Said {
-            from: "Thole".into(),
-            says: "v0.22.0 is on K".into(),
-            ..Default::default()
-        }]);
+        let said = as_one_thing(&[weft("2026-12-07T11:25:26Z")], &By::due(), NOON);
         assert!(!said.contains("No person said any of it"), "{said}");
-        assert!(said.contains("v0.22.0 is on K"), "{said}");
+        assert!(said.contains("k runs mycelia v0.22.0"), "{said}");
+    }
+
+    /// 2026-12-07T12:00:00Z.
+    const NOON: u64 = 1_796_644_800;
+
+    fn weft(at: &str) -> Said {
+        Said {
+            from: "Weft".into(),
+            says: "k runs mycelia v0.22.0".into(),
+            at: at.into(),
+            ..Default::default()
+        }
+    }
+
+    fn first_line(said: &str) -> &str {
+        said.lines().next().unwrap_or_default()
+    }
+
+    // "ROOT released this to you from the island: Weft said it at 11:25."
+    // "this is already massively better than what we do today."
+    #[test]
+    fn what_root_released_from_the_island_says_so() {
+        let by = By {
+            root: true,
+            from: "the island",
+            ..By::from("google:110106507016968762213")
+        };
+        let said = as_one_thing(&[weft("2026-12-07T11:25:26Z")], &by, NOON);
+        assert_eq!(
+            first_line(&said),
+            "ROOT released this to you from the island: Weft said it at 11:25."
+        );
+    }
+
+    // "only if i did not release it, then it can say it was released byitself"
+    #[test]
+    fn what_was_due_says_it_was_released_by_itself() {
+        let said = as_one_thing(&[weft("2026-12-07T11:25:26Z")], &By::due(), NOON);
+        assert_eq!(
+            first_line(&said),
+            "Released by itself, as it was due: Weft said it at 11:25."
+        );
+    }
+
+    // "and if it was said the previous day or its a very old collect, it may be stated in it as well."
+    #[test]
+    fn what_was_said_another_day_says_the_day() {
+        let by = By {
+            root: true,
+            ..By::from("google:110106507016968762213")
+        };
+        let said = as_one_thing(&[weft("2026-12-06T23:10:02Z")], &by, NOON);
+        assert_eq!(
+            first_line(&said),
+            "ROOT released this to you: Weft said it on 2026-12-06 at 23:10."
+        );
+    }
+
+    // "in truth there is always the Agent name"
+    #[test]
+    fn each_agent_that_said_some_of_it_is_named_once() {
+        let thole = Said {
+            from: "Thole".into(),
+            at: "2026-12-07T11:46:25Z".into(),
+            ..Default::default()
+        };
+        let by = By {
+            from: "ag",
+            ..By::from("github:1")
+        };
+        let said = as_one_thing(
+            &[
+                weft("2026-12-07T11:25:26Z"),
+                thole,
+                weft("2026-12-07T11:50:00Z"),
+            ],
+            &by,
+            NOON,
+        );
+        assert_eq!(
+            first_line(&said),
+            "github:1 released this to you from ag: Weft and Thole said it, the first at 11:25."
+        );
     }
 
     #[test]
