@@ -1135,8 +1135,15 @@ async fn collected_for(
     person: &str,
     level: &str,
 ) -> (u16, serde_json::Value) {
-    match held.shown_to(person, level).await {
-        Ok(seen) => (200, serde_json::json!({ "collected": seen })),
+    let seen = match held.shown_to(person, level).await {
+        Ok(seen) => seen,
+        Err(why) => return (503, serde_json::json!({ "error": why })),
+    };
+    match island::kept_for(held, person).await {
+        Ok(island) => (
+            200,
+            serde_json::json!({ "collected": seen, "island": island }),
+        ),
         Err(why) => (503, serde_json::json!({ "error": why })),
     }
 }
