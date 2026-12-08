@@ -5,6 +5,7 @@
 // "so comms stay online, even when working on a QNTX heavily"
 // "can't we have it work in a way that we dont need to build the same parser twice?"
 
+pub mod at_c;
 pub mod collected;
 pub mod devices;
 pub mod jwt;
