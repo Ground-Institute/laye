@@ -2592,7 +2592,10 @@ async fn asked_of_c(
         .get(hyper::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with(SIGNED));
-    if !signed || !c_first::asked_of_c(&parts.method, path) {
+    if !signed
+        || !c_first::asked_of_c(&parts.method, path)
+        || c_first::handed_on_by_c(&parts.headers)
+    {
         return None;
     }
     let full = parts.uri.path_and_query().map_or(path, |p| p.as_str());

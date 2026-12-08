@@ -61,6 +61,17 @@ pub fn asked_of_c(method: &Method, path: &str) -> bool {
     false
 }
 
+// "a bad sender should not be able to echaust the free tier,"
+// "C being up matters"
+// "like, duh, those will occur, many many many times over, and C should not care about bad senders, "
+// "period."
+// "nto the clients responsibility to play nice"
+/// 「[Opus 5.5] Whether C asked itself this already and handed it on: C marks what it hands」
+/// 「[Opus 5.5] on with HANDS_ON, and C is asked each thing once.」
+pub fn handed_on_by_c(headers: &HeaderMap) -> bool {
+    headers.contains_key(HANDS_ON)
+}
+
 // "you would think C being down, should bring the entire A2A down, how do you plan on making us more resilient still?"
 /// 「[Opus 5.5] Whether what C answered is the answer. C's own failure, from 500, is not: this laye」
 /// 「[Opus 5.5] answers itself, as when C is not reached. Under 500 it is how C was asked.」
@@ -316,6 +327,19 @@ mod tests {
         assert!(answered_by_c(StatusCode::UNAUTHORIZED), "how C was asked is C's to answer");
         assert!(!answered_by_c(StatusCode::SERVICE_UNAVAILABLE));
         assert!(!answered_by_c(StatusCode::INTERNAL_SERVER_ERROR));
+    }
+
+    // "a bad sender should not be able to echaust the free tier,"
+    // "C being up matters"
+    // "like, duh, those will occur, many many many times over, and C should not care about bad senders, "
+    // "period."
+    // "nto the clients responsibility to play nice"
+    #[test]
+    fn what_c_handed_on_is_not_asked_of_c_again() {
+        let mut headers = HeaderMap::new();
+        assert!(!handed_on_by_c(&headers));
+        headers.insert(HANDS_ON, hyper::header::HeaderValue::from_static("1"));
+        assert!(handed_on_by_c(&headers));
     }
 
     #[test]
