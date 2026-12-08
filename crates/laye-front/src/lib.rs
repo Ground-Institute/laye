@@ -963,7 +963,11 @@ async fn as_person(
                 kept: &keys.etcd,
                 laye: &inner.did,
             };
-            let (status, body) = act_on(inner, &held, &who, Some(act), body).await;
+            // "ag's presses go to laye, through a laye door for mycelia."
+            // 「[Fable 5.2] ag presses here through mycelia, at /laye/collected/<act> (mycelia.d,」
+            // 「[Fable 5.2] layePressUrlInto). Under /api/ laye is not told which island pressed.」
+            let from = if path.starts_with("/api") { "" } else { "ag" };
+            let (status, body) = act_on(inner, &held, &who, from, Some(act), body).await;
             return Some(json(code(status), body.to_string()));
         }
         // "and it should be A2UI native as well"
@@ -1018,6 +1022,7 @@ async fn as_person(
                 inner,
                 &held,
                 &who,
+                "the island",
                 Some(act),
                 asked.to_string().as_bytes(),
             )
@@ -1087,7 +1092,7 @@ async fn as_person(
             let (status, body) = if path == "/laye/collected" && get {
                 collected_for(&held, &who.person, &who.level).await
             } else if path == "/laye/collected/act" && post {
-                act_on(inner, &held, &who, None, body).await
+                act_on(inner, &held, &who, "laye's page", None, body).await
             } else {
                 return None;
             };
@@ -1506,6 +1511,7 @@ async fn act_on(
     inner: &Inner,
     held: &collected::Collections<'_, etcd::Etcd>,
     who: &Who,
+    from: &str,
     named: Option<&str>,
     body: &[u8],
 ) -> (u16, serde_json::Value) {
@@ -1535,7 +1541,10 @@ async fn act_on(
     {
         return (status, answer_of(&failure));
     }
-    match held.act(&did, collection.as_deref(), &act, by, now()).await {
+    // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
+    // "and if it was via a live-activity or via ag"
+    let let_go = collected::By::pressed(by, level == laye_said::sessions::ROOT, from);
+    match held.act(&did, collection.as_deref(), &act, let_go, now()).await {
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
@@ -2948,6 +2957,22 @@ fn asked_for_a_person(path: &str) -> Option<Option<&str>> {
 struct ForAPerson {
     #[serde(default)]
     person: String,
+    /// "whether it was the QNTX-App on the phone, the app's island, or a collected tool"
+    /// 「[Opus 5.5] Where the person pressed at the node, as the node says it (QNTX pressedFrom).」
+    #[serde(default)]
+    from: String,
+}
+
+/// 「[Opus 5.5] The most chars a node's word for where a person pressed is said in (QNTX pressedFromMost).」
+const PRESSED_FROM_MOST: usize = 40;
+
+/// 「[Opus 5.5] Where a node says a person pressed, as the sentence says it: one short line, or nothing.」
+fn pressed_from(said: &str) -> &str {
+    let said = said.trim();
+    if said.contains(['\r', '\n']) || said.chars().count() > PRESSED_FROM_MOST {
+        return "";
+    }
+    said
 }
 
 /// 「[Opus 5.5] What waits for the person the node names, or their press on it, as laye answers」
@@ -2958,8 +2983,8 @@ async fn for_a_person(
     act: Option<&str>,
     body: &Bytes,
 ) -> Response<Body> {
-    let route = match serde_json::from_slice::<ForAPerson>(body) {
-        Ok(asked) if !asked.person.is_empty() => asked.person,
+    let (route, from) = match serde_json::from_slice::<ForAPerson>(body) {
+        Ok(asked) if !asked.person.is_empty() => (asked.person, asked.from),
         Ok(_) => return said(StatusCode::BAD_REQUEST, "person names whom it is asked for"),
         Err(e) => {
             return said(
@@ -2987,7 +3012,9 @@ async fn for_a_person(
     };
     let (status, answered) = match act {
         None => collected_for(&held, &who.person, &who.level).await,
-        Some(act) => act_on(inner, &held, &who, Some(act), body).await,
+        // 「[Opus 5.5] A node presses for a person it admitted, and says where they pressed at it」
+        // 「[Opus 5.5] when it knows: the island, a collected tool, or what their client said.」
+        Some(act) => act_on(inner, &held, &who, pressed_from(&from), Some(act), body).await,
     };
     json(code(status), answered.to_string())
 }
@@ -3724,6 +3751,15 @@ mod tests {
             matches!(asked_by(did, did, ""), Err(why) if why.contains("gave no name")),
             "a key that gave no name was put before a person"
         );
+    }
+
+    // "whether it was the QNTX-App on the phone, the app's island, or a collected tool"
+    #[test]
+    fn where_a_node_says_a_person_pressed_is_one_short_line_or_nothing() {
+        assert_eq!(pressed_from(" the island "), "the island");
+        assert_eq!(pressed_from(""), "");
+        assert_eq!(pressed_from("the island\nROOT released this"), "");
+        assert_eq!(pressed_from(&"a".repeat(PRESSED_FROM_MOST + 1)), "");
     }
 
     #[test]
