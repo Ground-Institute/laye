@@ -71,6 +71,10 @@ async fn etcd(name: &str) -> Etcd {
     let client = free_addr().await;
     let peer = free_addr().await;
     let data = scratch(&format!("{name}-etcd"));
+    // "Make sure that nothing you create is a black box."
+    // 「[Fable 5.2] What etcd itself said is kept, and said when it never answers: on lq's」
+    // 「[Fable 5.2] build, 2026-12-06, one never answered and nothing said why.」
+    let said = scratch(&format!("{name}-etcd-said")).join("stderr");
     let child = Command::new(&binary)
         .args(["--name", "t", "--data-dir"])
         .arg(&data)
@@ -87,7 +91,7 @@ async fn etcd(name: &str) -> Etcd {
             &format!("t=http://{peer}"),
         ])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&said).unwrap_or_else(|e| panic!("{}: {e}", said.display())))
         .spawn()
         .unwrap_or_else(|e| panic!("{binary} did not start; these tests run a real etcd: {e}"));
     let etcd = Etcd {
@@ -110,7 +114,11 @@ async fn etcd(name: &str) -> Etcd {
         {
             return etcd;
         }
-        assert!(Instant::now() < deadline, "etcd at {client} never answered");
+        assert!(
+            Instant::now() < deadline,
+            "etcd at {client} never answered; it said: {}",
+            std::fs::read_to_string(&said).unwrap_or_else(|e| e.to_string())
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
@@ -346,6 +354,139 @@ async fn a_phone_is_kept_under_its_persons_one_id() {
             .unwrap()
             .is_none(),
         "the phone is kept under the route it signed in by"
+    );
+}
+
+// "and it used to be the case" / "and now its not"
+//
+// 「[Fable 5.2] The app hands the token of an activity that stands each time it is started」
+// 「[Fable 5.2] again. The activity stands since it was first handed: its seven hours are not」
+// 「[Fable 5.2] counted again from the hand-over, so the next one is started before Apple's」
+// 「[Fable 5.2] eight end this one.」
+#[tokio::test]
+async fn an_activity_handed_again_stands_since_it_was_first_handed() {
+    let store = etcd("app-stands-since").await;
+    let key = laye_me::fresh();
+    let kv = laye_front::etcd::Etcd::new(
+        &store.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let at = laye("app-stands-since", &store.at, vec![did(&key)], Vec::new()).await;
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    let session = given.body["session"].as_str().unwrap().to_string();
+
+    let token = "ef".repeat(32);
+    let at_key = format!("/island/stands/{token}");
+    let waits = format!("laye/waits-on/{}", did(&key));
+    let activity =
+        serde_json::json!({ "token": token, "waits": waits, "phone": "ab".repeat(32) }).to_string();
+    let bearer = format!("Bearer {session}");
+
+    let first = asked(at, RP, "POST", "/api/phones", "", &bearer, &activity)
+        .await
+        .unwrap();
+    assert_eq!(first.status, 200, "{}", first.text);
+    let kept = kv
+        .get(&at_key)
+        .await
+        .unwrap()
+        .expect("the activity is not kept");
+    let mut stood: laye_front::island::Stands = serde_json::from_slice(&kept.value).unwrap();
+    assert!(stood.since > 0, "it stands since no time");
+
+    // 「[Fable 5.2] It was started hours ago, and laye said what it shows since.」
+    stood.since -= 5 * 3600;
+    stood.shows = "shown".into();
+    kv.txn(
+        &[],
+        vec![laye_front::etcd::Op::Put(
+            at_key.clone(),
+            serde_json::to_vec(&stood).unwrap(),
+        )],
+    )
+    .await
+    .unwrap();
+
+    let again = asked(at, RP, "POST", "/api/phones", "", &bearer, &activity)
+        .await
+        .unwrap();
+    assert_eq!(again.status, 200, "{}", again.text);
+    let kept = kv
+        .get(&at_key)
+        .await
+        .unwrap()
+        .expect("the activity is not kept");
+    let now: laye_front::island::Stands = serde_json::from_slice(&kept.value).unwrap();
+    assert_eq!(
+        now.since, stood.since,
+        "handed again, its seven hours are counted from the hand-over"
+    );
+    assert_eq!(
+        now.shows, "shown",
+        "handed again, what it shows is forgotten"
+    );
+}
+
+// "anything affecting any session of mine, needs to be observable, denyable, delyablae, releasable"
+//
+// 「[Fable 5.2] What laye keeps of a person's phones is said to them beside what waits on」
+// 「[Fable 5.2] them: the phone, the activity laye takes to stand on it, and since when.」
+#[tokio::test]
+async fn what_laye_keeps_of_a_persons_phones_is_said_to_them() {
+    let store = etcd("app-island-said").await;
+    let key = laye_me::fresh();
+    let at = laye("app-island-said", &store.at, vec![did(&key)], Vec::new()).await;
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    let bearer = format!("Bearer {}", given.body["session"].as_str().unwrap());
+
+    let phone = "ab".repeat(32);
+    let token = "ef".repeat(32);
+    let waits = format!("laye/waits-on/{}", did(&key));
+    for handed in [
+        serde_json::json!({ "token": phone }),
+        serde_json::json!({ "token": token, "waits": waits, "phone": phone }),
+    ] {
+        let took = asked(
+            at,
+            RP,
+            "POST",
+            "/api/phones",
+            "",
+            &bearer,
+            &handed.to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(took.status, 200, "{}", took.text);
+    }
+
+    let said = asked(at, RP, "GET", "/laye/collected", "", &bearer, "")
+        .await
+        .unwrap();
+    assert_eq!(said.status, 200, "{}", said.text);
+    let island = &said.body["island"];
+    assert_eq!(
+        island["phones"],
+        serde_json::json!(["abababab"]),
+        "{island}"
+    );
+    let stands = &island["stands"][0];
+    assert_eq!(stands["activity"], "efefefef", "{island}");
+    assert_eq!(stands["phone"], "abababab", "{island}");
+    let since = stands["since"].as_u64().unwrap();
+    assert!(since > 0, "{island}");
+    assert_eq!(stands["renewed"].as_u64().unwrap(), since + 7 * 3600);
+    assert!(
+        !said.text.contains(&phone) && !said.text.contains(&token),
+        "a whole token is said: {}",
+        said.text
     );
 }
 

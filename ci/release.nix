@@ -144,12 +144,14 @@ in
         name = "It starts, listens, and says where to dial it";
         run = ''
           chmod +x laye-peer
+          ./laye-peer --help
+          ./laye-peer --help | grep -q -- "--listen <multiaddr>"
           set +e
           timeout 15 ./laye-peer --key ./key --listen /ip4/127.0.0.1/tcp/0/ws > said 2>&1
           status=$?
           set -e
           cat said
-          # It runs until it is stopped: timeout stopping it is 124.
+          # 「[Opus 5.5] It runs until it is stopped: timeout stopping it is 124.」
           if [ "$status" -ne 124 ]; then
             echo "laye-peer ended by itself, with $status"
             exit 1

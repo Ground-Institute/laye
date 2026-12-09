@@ -13,7 +13,8 @@ laye-me = { path = "../laye-me" }
 laye-peer = { path = "../laye-peer" }
 laye-said = { path = "../laye-said" }
 libp2p-identity = { version = "=0.2.14", features = ["ed25519"] }
-sacred-error.workspace = true
+# 「[Opus 5.5] report: laye's errors leave for its node, and for Sentry when the node does not take them.」
+sacred-error = { workspace = true, features = ["report"] }
 thiserror.workspace = true
 a2a = { package = "a2a-lf", version = "=0.4.2" }
 base64 = "=0.22.1"
