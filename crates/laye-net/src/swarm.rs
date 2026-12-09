@@ -9,7 +9,7 @@ use libp2p::core::transport::ListenerId;
 use libp2p::core::transport::Transport as _;
 use libp2p::core::upgrade;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{Swarm, SwarmBuilder, gossipsub, identify, ping};
+use libp2p::{Swarm, SwarmBuilder, gossipsub, identify};
 use libp2p_connection_limits as connection_limits;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -19,9 +19,11 @@ use std::time::Duration;
 pub(crate) struct LayeBehaviour {
     pub(crate) gossipsub: gossipsub::Behaviour,
     pub(crate) identify: identify::Behaviour,
-    pub(crate) ping: ping::Behaviour,
     pub(crate) connection_limits: connection_limits::Behaviour,
 }
+
+/// 「[Opus 5.5] How often gossipsub keeps its mesh: a handful of peers, whose mesh hardly changes.」
+const HEARTBEAT: Duration = Duration::from_secs(180);
 
 /// How many peers a listening peer holds at once, and how many it lets
 /// handshake at once.
@@ -39,8 +41,10 @@ pub(crate) fn build_swarm(
     identify_protocol: String,
     listening: bool,
 ) -> Result<Swarm<LayeBehaviour>, NetError> {
+    // "2. Heartbeat every few minutes instead of every second."
+    // "approved"
     let gossipsub_config = gossipsub::ConfigBuilder::default()
-        .heartbeat_interval(Duration::from_secs(1))
+        .heartbeat_interval(HEARTBEAT)
         .validation_mode(gossipsub::ValidationMode::Strict)
         .build()
         .map_err(|e| NetError::ProviderInternal {
@@ -57,7 +61,9 @@ pub(crate) fn build_swarm(
     let identify_b =
         identify::Behaviour::new(identify::Config::new(identify_protocol, keypair.public()));
 
-    let ping_b = ping::Behaviour::new(ping::Config::new().with_interval(Duration::from_secs(5)));
+    // "agreed, it seems useless"
+    // 「[Opus 5.5] No ping: every 5 s it sent a frame each way on every connection, C's」
+    // 「[Opus 5.5] included, and said nothing the connection itself does not.」
 
     // "relaye is dead. Make laye-net able to accept connections"
     //
@@ -82,7 +88,6 @@ pub(crate) fn build_swarm(
     let behaviour = LayeBehaviour {
         gossipsub: gossipsub_b,
         identify: identify_b,
-        ping: ping_b,
         connection_limits: connection_limits_b,
     };
 
@@ -253,13 +258,16 @@ pub(crate) async fn drive_swarm(
             }
         }
     }
-    redial(&mut swarm, &stay_with, &events);
+    let mut away: Vec<Away> = stay_with.iter().map(|_| Away::default()).collect();
+    let mut tick: u64 = 0;
+    redial(&mut swarm, &stay_with, &mut away, tick, &events);
     let mut again = futures_timer::Delay::new(REDIAL).fuse();
 
     loop {
         select_biased! {
             () = again => {
-                redial(&mut swarm, &stay_with, &events);
+                tick += 1;
+                redial(&mut swarm, &stay_with, &mut away, tick, &events);
                 again = futures_timer::Delay::new(REDIAL).fuse();
             }
             cmd = cmd_rx.next() => {
@@ -316,15 +324,50 @@ pub(crate) async fn drive_swarm(
 /// How long a peer this one stays with is away before it is dialed again.
 const REDIAL: Duration = Duration::from_secs(10);
 
+// "3. Redial backs off, and on a 429 waits as long as C says."
+// "approved"
+/// 「[Opus 5.5] The most REDIALs a peer that stays away waits between dials: 30 minutes.」
+const MOST_REDIALS: u64 = 180;
+
+/// 「[Opus 5.5] A peer this one stays with, while it is away: the REDIAL it is dialed again at,」
+/// 「[Opus 5.5] and how many REDIALs the wait after that dial is, doubled at each dial.」
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Away {
+    due: u64,
+    wait: u64,
+}
+
+impl Away {
+    /// 「[Opus 5.5] Whether the peer is dialed at this REDIAL; when it is, the next wait doubles.」
+    pub(crate) fn dial_at(&mut self, tick: u64) -> bool {
+        if tick < self.due {
+            return false;
+        }
+        self.wait = (self.wait * 2).clamp(1, MOST_REDIALS);
+        self.due = tick + self.wait;
+        true
+    }
+}
+
 /// Dials each peer this one stays with that it is neither connected to nor
-/// already dialing.
+/// 「[Opus 5.5] already dialing, once its wait is over. A peer it is connected to waits」
+/// 「[Opus 5.5] nothing the next time it is away.」
 fn redial(
     swarm: &mut Swarm<LayeBehaviour>,
     stay_with: &[(libp2p::Multiaddr, libp2p::PeerId)],
+    away: &mut [Away],
+    tick: u64,
     events: &Arc<Mutex<Vec<NetEvent>>>,
 ) {
     use libp2p::swarm::dial_opts::{DialOpts, PeerCondition};
-    for (addr, peer) in stay_with {
+    for ((addr, peer), away) in stay_with.iter().zip(away.iter_mut()) {
+        if swarm.is_connected(peer) {
+            *away = Away::default();
+            continue;
+        }
+        if !away.dial_at(tick) {
+            continue;
+        }
         let dial = DialOpts::peer_id(*peer)
             .addresses(vec![addr.clone()])
             .condition(PeerCondition::DisconnectedAndNotDialing)
@@ -511,4 +554,43 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    // "3. Redial backs off, and on a 429 waits as long as C says."
+    // "approved"
+    /// 「[Opus 5.5] A peer that stays away is dialed at once, then after 1, 2, 4… REDIALs, never more」
+    /// 「[Opus 5.5] than MOST_REDIALS apart; a peer that came back waits nothing the next time.」
+    #[test]
+    fn a_peer_that_stays_away_is_dialed_less_and_less() {
+        let mut away = Away::default();
+        let dialed: Vec<u64> = (0..64).filter(|tick| away.dial_at(*tick)).collect();
+        assert_eq!(dialed, [0, 1, 3, 7, 15, 31, 63]);
+
+        let mut away = Away::default();
+        let mut last = 0;
+        let mut gaps = Vec::new();
+        for tick in 0..10_000 {
+            if away.dial_at(tick) {
+                gaps.push(tick - last);
+                last = tick;
+            }
+        }
+        assert_eq!(gaps.iter().max(), Some(&MOST_REDIALS));
+
+        assert!(Away::default().dial_at(5), "a peer that came back is dialed at once");
+    }
+
+    /// 「[Opus 5.5] A day away is at most 56 dials of a peer, where it was 8,640.」
+    #[test]
+    fn a_day_away_is_at_most_fifty_six_dials() {
+        let mut away = Away::default();
+        let a_day = 24 * 60 * 60 / REDIAL.as_secs();
+        let dials = (0..a_day).filter(|tick| away.dial_at(*tick)).count();
+        assert!(dials <= 56, "{dials} dials in a day");
+    }
 }
