@@ -350,8 +350,8 @@ impl Away {
 }
 
 /// Dials each peer this one stays with that it is neither connected to nor
-/// already dialing, once its wait is over. A peer it is connected to waits
-/// nothing the next time it is away.
+/// 「[Opus 5.5] already dialing, once its wait is over. A peer it is connected to waits」
+/// 「[Opus 5.5] nothing the next time it is away.」
 fn redial(
     swarm: &mut Swarm<LayeBehaviour>,
     stay_with: &[(libp2p::Multiaddr, libp2p::PeerId)],
