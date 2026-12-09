@@ -16,7 +16,6 @@ thiserror = { workspace = true }
 libp2p = { version = "=0.56.0", default-features = false, features = [
     "gossipsub",
     "identify",
-    "ping",
     "noise",
     "yamux",
     "macros",
