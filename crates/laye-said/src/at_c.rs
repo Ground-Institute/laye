@@ -1,0 +1,137 @@
+// "can't we have it work in a way that we dont need to build the same parser twice?"
+// "c should not care about a bad sender"
+// "but these are' layes' what  if laye adds another one"
+
+//! 「[Opus 5.5] What at laye's name is C's to answer first, named once, here. C decides by it at its」
+//! 「[Opus 5.5] door, and C's deploy routes to C only what it names (Ground-Institute/laye.ground.institute,」
+//! 「[Opus 5.5] ci/c.nix). A path laye adds here reaches C with the laye commit C next builds.」
+//! 「[Opus 5.5] A segment `:name` is a name, which holds no '.'; any other `:` segment is one segment.」
+
+/// 「[Opus 5.5] Each method and path C answers first.」
+pub const AT_C: &[(&str, &str)] = &[
+    ("POST", "/auth/admit"),
+    ("POST", "/i/name"),
+    ("POST", "/laye/kept/import"),
+    ("POST", "/laye/kept/export"),
+    ("GET", "/laye/collected"),
+    ("GET", "/laye/collected/watch"),
+    ("POST", "/laye/collected/:act"),
+    ("POST", "/api/laye/collected/:act"),
+    ("POST", "/a2a/:name/message:send"),
+    ("GET", "/a2a/:name/tasks/:id"),
+    ("GET", "/am/statusline"),
+    ("GET", "/am/statusline/:id"),
+];
+
+/// 「[Opus 5.5] What a person does with what waits for an agent: what `:act` may be.」
+pub const ACTS: &[&str] = &["act", "release", "hold", "later", "cancel", "edit"];
+
+/// 「[Opus 5.5] Whether a request is C's to answer first.」
+pub fn at_c(method: &str, path: &str) -> bool {
+    AT_C.iter()
+        .any(|(m, pattern)| *m == method && matches(pattern, path))
+}
+
+fn matches(pattern: &str, path: &str) -> bool {
+    let want: Vec<&str> = pattern.split('/').collect();
+    let got: Vec<&str> = path.split('/').collect();
+    want.len() == got.len()
+        && want.iter().zip(&got).all(|(w, g)| match *w {
+            ":name" => !g.is_empty() && !g.contains('.'),
+            ":act" => ACTS.contains(g),
+            w if w.starts_with(':') => !g.is_empty(),
+            w => w == *g,
+        })
+}
+
+/// 「[Opus 5.5] Where Cloudflare routes to C at a name: each path up to its first `:` segment, and all」
+/// 「[Opus 5.5] under it (*) when it has one. Each is named once; a route already under another is not.」
+pub fn routes(name: &str) -> Vec<String> {
+    let mut paths: Vec<String> = AT_C
+        .iter()
+        .map(|(_, pattern)| match pattern.split_once("/:") {
+            Some((head, _)) => format!("{head}/*"),
+            None => pattern.to_string(),
+        })
+        .collect();
+    paths.sort();
+    paths.dedup();
+    let under = |p: &str, of: &str| {
+        of.strip_suffix('*')
+            .is_some_and(|prefix| p != of && p.starts_with(prefix))
+    };
+    let kept: Vec<String> = paths
+        .iter()
+        .filter(|p| !paths.iter().any(|of| under(p, of)))
+        .cloned()
+        .collect();
+    kept.into_iter().map(|p| format!("{name}{p}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_cs_is_asked_of_c_and_nothing_else_is() {
+        assert!(at_c("POST", "/a2a/Slate/message:send"));
+        assert!(at_c("GET", "/a2a/Ada%20Lovelace/tasks/01a1"));
+        assert!(
+            !at_c("GET", "/a2a/agent.json/tasks/01a1"),
+            "a name holds no '.'"
+        );
+        assert!(!at_c("GET", "/a2a/Slate/tasks/"));
+        assert!(at_c("GET", "/am/statusline/n-1"));
+        assert!(!at_c("GET", "/am/statusline/n-1/more"));
+        assert!(at_c("POST", "/auth/admit"));
+        assert!(!at_c("GET", "/auth/admit"));
+        assert!(at_c("POST", "/laye/collected/release"));
+        assert!(at_c("POST", "/api/laye/collected/act"));
+        assert!(!at_c("POST", "/laye/collected/burn"));
+        assert!(!at_c("GET", "/laye/me"));
+        assert!(!at_c("GET", "/"));
+    }
+
+    #[test]
+    fn only_what_is_cs_is_routed_to_c() {
+        let routes = routes("laye.ground.institute");
+        assert_eq!(
+            routes,
+            [
+                "laye.ground.institute/a2a/*",
+                "laye.ground.institute/am/statusline",
+                "laye.ground.institute/am/statusline/*",
+                "laye.ground.institute/api/laye/collected/*",
+                "laye.ground.institute/auth/admit",
+                "laye.ground.institute/i/name",
+                "laye.ground.institute/laye/collected",
+                "laye.ground.institute/laye/collected/*",
+                "laye.ground.institute/laye/kept/export",
+                "laye.ground.institute/laye/kept/import",
+            ]
+        );
+        let routed = |path: &str| {
+            routes.iter().any(|r| {
+                let p = r.trim_start_matches("laye.ground.institute");
+                p.strip_suffix('*')
+                    .map_or(p == path, |prefix| path.starts_with(prefix))
+            })
+        };
+        for (method, pattern) in AT_C {
+            let path = pattern
+                .replace(":name", "Slate")
+                .replace(":act", "release")
+                .replace(":id", "01a1");
+            assert!(routed(&path), "{method} {path} reaches C");
+        }
+        for path in [
+            "/",
+            "/laye/me",
+            "/laye/passkey/signin/begin",
+            "/auth/token",
+            "/health",
+        ] {
+            assert!(!routed(path), "{path} does not reach C");
+        }
+    }
+}
