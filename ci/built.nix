@@ -1,5 +1,5 @@
-# The workflow that offers laye to be put on a machine, emitted to .github/workflows/built.yml and never edited by hand:
-#   nix eval --json --file ci/built.nix | jq . > .github/workflows/built.yml
+# 「[Fable 5.2] The workflow that offers laye to be put on a machine, emitted to .github/workflows/built.yml and never edited by hand:」
+#   「[Fable 5.2] nix eval --json --file ci/built.nix | jq . > .github/workflows/built.yml」
 #
 # "nothing about ground or mycelia or laye or QNTX demands it to be custom compiled for their standard users"
 # "if they dont offer it, make them offer it, it's that simple."
