@@ -81,6 +81,13 @@ in
         run = "nix build .#laye-web --out-link web --print-build-logs";
       }
       {
+        uses = "actions/upload-artifact@v4";
+        "with" = {
+          name = "laye-web";
+          path = "web/";
+        };
+      }
+      {
         name = "The tree";
         run = ''
           mkdir -p tree/bin tree/share/laye
@@ -162,6 +169,7 @@ in
   jobs.tree-macos = {
     name = "laye, as a tree a Mac is put";
     "if" = "!(${closed}) && ${ours}";
+    needs = [ "tree" ];
     runs-on = "macos-latest";
     env = {
       COMMIT = commit;
@@ -182,12 +190,12 @@ in
         '';
       }
       {
-        uses = "cachix/install-nix-action@v31";
-        "with".extra_nix_config = "experimental-features = nix-command flakes";
-      }
-      {
-        name = "Build the page laye-front serves";
-        run = "nix build .#laye-web --out-link web --print-build-logs";
+        # 「[Opus 5.5] The page is wasm, the same for every machine: the one the Linux tree holds.」
+        uses = "actions/download-artifact@v4";
+        "with" = {
+          name = "laye-web";
+          path = "web";
+        };
       }
       {
         name = "The tree";
