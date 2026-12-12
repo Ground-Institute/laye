@@ -64,7 +64,8 @@ in
         name = "Build laye-front, then laye-peer alone, linked to nothing";
         run = ''
           cargo build --release --locked -p laye-front --target x86_64-unknown-linux-musl
-          cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl -vv 2>&1 | grep -F -e "running:" -e "warning:" | grep -F -e ring -e curve -e blake | head -20; cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl
+          cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl
+          grep -h -F -e running: -e CC -e CFLAGS target/x86_64-unknown-linux-musl/release/build/ring-*/output | head -8
         '';
       }
       {
