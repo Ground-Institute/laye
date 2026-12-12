@@ -61,11 +61,15 @@ in
         # 「[Fable 5.2] holds an AVX instruction: that laye-peer died of an illegal instruction on a」
         # 「[Fable 5.2] machine whose processor has no AVX (2026-12-12, b3faea6). Built alone it holds」
         # 「[Fable 5.2] ring only, as the release's does (ci/release.nix).」
+        # 「[Opus 5.5] And the C in it (ring's) is compiled for every x86-64: compiled as the runner」
+        # 「[Opus 5.5] compiles by default, ring's OPENSSL_cpuid_setup held vmovd (AVX), which a」
+        # 「[Opus 5.5] Westmere refused, and the peer held vpbroadcastd ymm (AVX2), which T refused.」
+        # 「[Opus 5.5] Compiled so, the peer stayed up on both (Ground-Institute/laye#123).」
         name = "Build laye-front, then laye-peer alone, linked to nothing";
         run = ''
           cargo build --release --locked -p laye-front --target x86_64-unknown-linux-musl
+          musl-gcc -Q --help=target | grep -F -e '-march=' -e '-mavx' | head -4
           CFLAGS_x86_64_unknown_linux_musl='-march=x86-64 -mtune=generic' cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl
-          find target -path '*ring-*' -name output | while read -r o; do echo "$o"; grep -h -F -e running: "$o" | head -2 | cut -c1-900; done
         '';
       }
       {

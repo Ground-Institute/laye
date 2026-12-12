@@ -48,7 +48,7 @@
         },
         {
           "name": "Build laye-front, then laye-peer alone, linked to nothing",
-          "run": "cargo build --release --locked -p laye-front --target x86_64-unknown-linux-musl\nCFLAGS_x86_64_unknown_linux_musl='-march=x86-64 -mtune=generic' cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl\nfind target -path '*ring-*' -name output | while read -r o; do echo \"$o\"; grep -h -F -e running: \"$o\" | head -2 | cut -c1-900; done\n"
+          "run": "cargo build --release --locked -p laye-front --target x86_64-unknown-linux-musl\nmusl-gcc -Q --help=target | grep -F -e '-march=' -e '-mavx' | head -4\nCFLAGS_x86_64_unknown_linux_musl='-march=x86-64 -mtune=generic' cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl\n"
         },
         {
           "uses": "cachix/install-nix-action@v31",
