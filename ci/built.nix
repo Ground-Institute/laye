@@ -1,0 +1,141 @@
+# The workflow that offers laye to be put on a machine, emitted to .github/workflows/built.yml and never edited by hand:
+#   nix eval --json --file ci/built.nix | jq . > .github/workflows/built.yml
+#
+# "nothing about ground or mycelia or laye or QNTX demands it to be custom compiled for their standard users"
+# "if they dont offer it, make them offer it, it's that simple."
+# "No more custom scripts"
+# "Mycelia owned in the way that Mycelia will update itself, and the rest without needing the rest"
+# "and then, when Mycelia truly owns it, the stacks can die"
+#
+# 「[Fable 5.2] A machine that serves laye has it put by mycelia (Ground-Institute/mycelia stands.d),」
+# 「[Fable 5.2] which asks a project for one thing: a release built-main holding a tree for each」
+# 「[Fable 5.2] commit of main, laye-x86_64-linux-<commit>.tar.gz, and a file `head` naming the」
+# 「[Fable 5.2] newest. A pull request has built-pull-<number>, laid out the same, while it is」
+# 「[Fable 5.2] open; it goes when the pull request closes.」
+#
+# 「[Fable 5.2] The tree is what a machine runs of laye, whole: bin/laye-front and bin/laye-peer,」
+# 「[Fable 5.2] each linked to nothing; share/laye/web, the page laye-front serves from beside」
+# 「[Fable 5.2] itself; and `commit`, the commit it was built from. Nothing in it names /nix/store.」
+let
+  closed = "github.event.action == 'closed'";
+  ours = "(github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)";
+  commit = "\${{ github.event.pull_request.head.sha || github.sha }}";
+  release = "\${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || 'built-main' }}";
+in
+{
+  name = "built";
+  on = {
+    push.branches = [ "main" ];
+    pull_request.types = [ "opened" "synchronize" "reopened" "closed" ];
+  };
+  concurrency = {
+    group = "built-\${{ github.event.pull_request.number || github.ref_name }}";
+    cancel-in-progress = false;
+  };
+  permissions.contents = "write";
+  jobs.tree = {
+    name = "laye, as a tree a machine is put";
+    "if" = "!(${closed}) && ${ours}";
+    runs-on = "ubuntu-latest";
+    env = {
+      COMMIT = commit;
+      RELEASE = release;
+      GH_TOKEN = "\${{ github.token }}";
+    };
+    steps = [
+      {
+        uses = "actions/checkout@v5";
+        "with".ref = commit;
+      }
+      {
+        uses = "dtolnay/rust-toolchain@stable";
+        "with".targets = "x86_64-unknown-linux-musl";
+      }
+      {
+        name = "musl, so each binary carries what it needs";
+        run = "sudo apt-get update && sudo apt-get install -y musl-tools";
+      }
+      {
+        name = "Build laye-front and laye-peer, linked to nothing";
+        run = "cargo build --release --locked -p laye-front -p laye-peer --target x86_64-unknown-linux-musl";
+      }
+      {
+        uses = "cachix/install-nix-action@v31";
+        "with".extra_nix_config = "experimental-features = nix-command flakes";
+      }
+      {
+        name = "Build the page laye-front serves";
+        run = "nix build .#laye-web --out-link web --print-build-logs";
+      }
+      {
+        name = "The tree";
+        run = ''
+          mkdir -p tree/bin tree/share/laye
+          cp target/x86_64-unknown-linux-musl/release/laye-front target/x86_64-unknown-linux-musl/release/laye-peer tree/bin/
+          strip tree/bin/laye-front tree/bin/laye-peer
+          cp -rL web tree/share/laye/web
+          chmod -R u+w tree
+          printf '%s\n' "$COMMIT" > tree/commit
+          for f in tree/bin/laye-front tree/bin/laye-peer; do
+            file "$f"
+            if ldd "$f" 2>&1 | grep -q '=>'; then
+              echo "$f is linked to libraries a machine may not have:"
+              ldd "$f"
+              exit 1
+            fi
+          done
+          if grep -r -l -a -F '/nix/store' tree; then
+            echo 'the tree names /nix/store in the files above'
+            exit 1
+          fi
+          tar -czf "laye-x86_64-linux-$COMMIT.tar.gz" -C tree .
+          ls -l "laye-x86_64-linux-$COMMIT.tar.gz"
+        '';
+      }
+      {
+        name = "It starts from the tree, opened where nothing was built";
+        run = ''
+          mkdir opened
+          tar -xzf "laye-x86_64-linux-$COMMIT.tar.gz" -C opened
+          test "$(cat opened/commit)" = "$COMMIT"
+          docker run --rm -v "$PWD/opened":/laye:ro debian:bookworm-slim sh -c '
+            test ! -e /nix
+            /laye/bin/laye-peer --help | grep -q -- "--listen <multiaddr>"
+            test -e /laye/share/laye/web/laye_p2p_bg.wasm
+            echo "laye-peer starts from the tree, and the page is beside laye-front"
+          '
+        '';
+      }
+      {
+        name = "On the release a machine asks";
+        run = ''
+          if ! gh release view "$RELEASE" > /dev/null 2>&1; then
+            gh release create "$RELEASE" --prerelease --target "$COMMIT" --title "$RELEASE" \
+              --notes "laye for x86_64 Linux as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye."
+          fi
+          gh release upload "$RELEASE" "laye-x86_64-linux-$COMMIT.tar.gz" --clobber
+          printf '%s\n' "$COMMIT" > head
+          gh release upload "$RELEASE" head --clobber
+          gh release view "$RELEASE" --json assets --jq '.assets | map(select(.name != "head")) | sort_by(.createdAt) | reverse | .[5:] | .[].name' |
+            while read -r old; do gh release delete-asset "$RELEASE" "$old" --yes; done
+        '';
+      }
+    ];
+  };
+  jobs.over = {
+    name = "a closed pull request's trees go";
+    "if" = "github.event_name == 'pull_request' && ${closed} && github.event.pull_request.head.repo.full_name == github.repository";
+    runs-on = "ubuntu-latest";
+    env = {
+      RELEASE = release;
+      GH_TOKEN = "\${{ github.token }}";
+      GH_REPO = "\${{ github.repository }}";
+    };
+    steps = [
+      {
+        name = "The release of the pull request is deleted";
+        run = "gh release delete \"$RELEASE\" --cleanup-tag --yes 2>/dev/null || echo \"$RELEASE was not there\"";
+      }
+    ];
+  };
+}

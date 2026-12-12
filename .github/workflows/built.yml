@@ -1,0 +1,97 @@
+{
+  "concurrency": {
+    "cancel-in-progress": false,
+    "group": "built-${{ github.event.pull_request.number || github.ref_name }}"
+  },
+  "jobs": {
+    "over": {
+      "env": {
+        "GH_REPO": "${{ github.repository }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "RELEASE": "${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || 'built-main' }}"
+      },
+      "if": "github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository",
+      "name": "a closed pull request's trees go",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "name": "The release of the pull request is deleted",
+          "run": "gh release delete \"$RELEASE\" --cleanup-tag --yes 2>/dev/null || echo \"$RELEASE was not there\""
+        }
+      ]
+    },
+    "tree": {
+      "env": {
+        "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "RELEASE": "${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || 'built-main' }}"
+      },
+      "if": "!(github.event.action == 'closed') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)",
+      "name": "laye, as a tree a machine is put",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "ref": "${{ github.event.pull_request.head.sha || github.sha }}"
+          }
+        },
+        {
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "targets": "x86_64-unknown-linux-musl"
+          }
+        },
+        {
+          "name": "musl, so each binary carries what it needs",
+          "run": "sudo apt-get update && sudo apt-get install -y musl-tools"
+        },
+        {
+          "name": "Build laye-front and laye-peer, linked to nothing",
+          "run": "cargo build --release --locked -p laye-front -p laye-peer --target x86_64-unknown-linux-musl"
+        },
+        {
+          "uses": "cachix/install-nix-action@v31",
+          "with": {
+            "extra_nix_config": "experimental-features = nix-command flakes"
+          }
+        },
+        {
+          "name": "Build the page laye-front serves",
+          "run": "nix build .#laye-web --out-link web --print-build-logs"
+        },
+        {
+          "name": "The tree",
+          "run": "mkdir -p tree/bin tree/share/laye\ncp target/x86_64-unknown-linux-musl/release/laye-front target/x86_64-unknown-linux-musl/release/laye-peer tree/bin/\nstrip tree/bin/laye-front tree/bin/laye-peer\ncp -rL web tree/share/laye/web\nchmod -R u+w tree\nprintf '%s\\n' \"$COMMIT\" > tree/commit\nfor f in tree/bin/laye-front tree/bin/laye-peer; do\n  file \"$f\"\n  if ldd \"$f\" 2>&1 | grep -q '=>'; then\n    echo \"$f is linked to libraries a machine may not have:\"\n    ldd \"$f\"\n    exit 1\n  fi\ndone\nif grep -r -l -a -F '/nix/store' tree; then\n  echo 'the tree names /nix/store in the files above'\n  exit 1\nfi\ntar -czf \"laye-x86_64-linux-$COMMIT.tar.gz\" -C tree .\nls -l \"laye-x86_64-linux-$COMMIT.tar.gz\"\n"
+        },
+        {
+          "name": "It starts from the tree, opened where nothing was built",
+          "run": "mkdir opened\ntar -xzf \"laye-x86_64-linux-$COMMIT.tar.gz\" -C opened\ntest \"$(cat opened/commit)\" = \"$COMMIT\"\ndocker run --rm -v \"$PWD/opened\":/laye:ro debian:bookworm-slim sh -c '\n  test ! -e /nix\n  /laye/bin/laye-peer --help | grep -q -- \"--listen <multiaddr>\"\n  test -e /laye/share/laye/web/laye_p2p_bg.wasm\n  echo \"laye-peer starts from the tree, and the page is beside laye-front\"\n'\n"
+        },
+        {
+          "name": "On the release a machine asks",
+          "run": "if ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"laye for x86_64 Linux as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye.\"\nfi\ngh release upload \"$RELEASE\" \"laye-x86_64-linux-$COMMIT.tar.gz\" --clobber\nprintf '%s\\n' \"$COMMIT\" > head\ngh release upload \"$RELEASE\" head --clobber\ngh release view \"$RELEASE\" --json assets --jq '.assets | map(select(.name != \"head\")) | sort_by(.createdAt) | reverse | .[5:] | .[].name' |\n  while read -r old; do gh release delete-asset \"$RELEASE\" \"$old\" --yes; done\n"
+        }
+      ]
+    }
+  },
+  "name": "built",
+  "on": {
+    "pull_request": {
+      "types": [
+        "opened",
+        "synchronize",
+        "reopened",
+        "closed"
+      ]
+    },
+    "push": {
+      "branches": [
+        "main"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "write"
+  }
+}
