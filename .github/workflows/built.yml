@@ -47,8 +47,8 @@
           "run": "sudo apt-get update && sudo apt-get install -y musl-tools"
         },
         {
-          "name": "Build laye-front and laye-peer, linked to nothing",
-          "run": "cargo build --release --locked -p laye-front -p laye-peer --target x86_64-unknown-linux-musl"
+          "name": "Build laye-front, then laye-peer alone, linked to nothing",
+          "run": "cargo build --release --locked -p laye-front --target x86_64-unknown-linux-musl\ncargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl\n"
         },
         {
           "uses": "cachix/install-nix-action@v31",
@@ -62,7 +62,7 @@
         },
         {
           "name": "The tree",
-          "run": "mkdir -p tree/bin tree/share/laye\ncp target/x86_64-unknown-linux-musl/release/laye-front target/x86_64-unknown-linux-musl/release/laye-peer tree/bin/\nstrip tree/bin/laye-front tree/bin/laye-peer\ncp -rL web tree/share/laye/web\nchmod -R u+w tree\nprintf '%s\\n' \"$COMMIT\" > tree/commit\nfor f in tree/bin/laye-front tree/bin/laye-peer; do\n  file \"$f\"\n  if ldd \"$f\" 2>&1 | grep -q '=>'; then\n    echo \"$f is linked to libraries a machine may not have:\"\n    ldd \"$f\"\n    exit 1\n  fi\ndone\nif grep -r -l -a -F '/nix/store' tree; then\n  echo 'the tree names /nix/store in the files above'\n  exit 1\nfi\ntar -czf \"laye-x86_64-linux-$COMMIT.tar.gz\" -C tree .\nls -l \"laye-x86_64-linux-$COMMIT.tar.gz\"\n"
+          "run": "mkdir -p tree/bin tree/share/laye\ncp target/x86_64-unknown-linux-musl/release/laye-front target/x86_64-unknown-linux-musl/release/laye-peer tree/bin/\nstrip tree/bin/laye-front tree/bin/laye-peer\ncp -rL web tree/share/laye/web\nchmod -R u+w tree\nprintf '%s\\n' \"$COMMIT\" > tree/commit\nfor f in tree/bin/laye-front tree/bin/laye-peer; do\n  file \"$f\"\n  if ldd \"$f\" 2>&1 | grep -q '=>'; then\n    echo \"$f is linked to libraries a machine may not have:\"\n    ldd \"$f\"\n    exit 1\n  fi\ndone\nif grep -r -l -a -F '/nix/store' tree; then\n  echo 'the tree names /nix/store in the files above'\n  exit 1\nfi\n# 「[Fable 5.2] laye-peer starts on a processor of 2010, which has no AVX.」\nsudo apt-get install -y qemu-user\nqemu-x86_64 -cpu Westmere tree/bin/laye-peer --help | grep -- \"--listen <multiaddr>\"\ntar -czf \"laye-x86_64-linux-$COMMIT.tar.gz\" -C tree .\nls -l \"laye-x86_64-linux-$COMMIT.tar.gz\"\n"
         },
         {
           "name": "It starts from the tree, opened where nothing was built",

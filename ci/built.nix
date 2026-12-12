@@ -56,8 +56,16 @@ in
         run = "sudo apt-get update && sudo apt-get install -y musl-tools";
       }
       {
-        name = "Build laye-front and laye-peer, linked to nothing";
-        run = "cargo build --release --locked -p laye-front -p laye-peer --target x86_64-unknown-linux-musl";
+        # 「[Fable 5.2] Each in its own cargo call. Built in one, cargo gives laye-peer the features」
+        # 「[Fable 5.2] laye-front asks of rustls, aws-lc among them, whose finding of the processor」
+        # 「[Fable 5.2] holds an AVX instruction: that laye-peer died of an illegal instruction on a」
+        # 「[Fable 5.2] machine whose processor has no AVX (2026-12-12, b3faea6). Built alone it holds」
+        # 「[Fable 5.2] ring only, as the release's does (ci/release.nix).」
+        name = "Build laye-front, then laye-peer alone, linked to nothing";
+        run = ''
+          cargo build --release --locked -p laye-front --target x86_64-unknown-linux-musl
+          cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl
+        '';
       }
       {
         uses = "cachix/install-nix-action@v31";
@@ -88,6 +96,9 @@ in
             echo 'the tree names /nix/store in the files above'
             exit 1
           fi
+          # 「[Fable 5.2] laye-peer starts on a processor of 2010, which has no AVX.」
+          sudo apt-get install -y qemu-user
+          qemu-x86_64 -cpu Westmere tree/bin/laye-peer --help | grep -- "--listen <multiaddr>"
           tar -czf "laye-x86_64-linux-$COMMIT.tar.gz" -C tree .
           ls -l "laye-x86_64-linux-$COMMIT.tar.gz"
         '';
