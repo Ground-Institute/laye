@@ -61,10 +61,15 @@ in
         # 「[Fable 5.2] holds an AVX instruction: that laye-peer died of an illegal instruction on a」
         # 「[Fable 5.2] machine whose processor has no AVX (2026-12-12, b3faea6). Built alone it holds」
         # 「[Fable 5.2] ring only, as the release's does (ci/release.nix).」
+        # 「[Opus 5.5] And the C in it (ring's) is compiled for every x86-64: compiled as the runner」
+        # 「[Opus 5.5] compiles by default, ring's OPENSSL_cpuid_setup held vmovd (AVX), which a」
+        # 「[Opus 5.5] Westmere refused, and the peer held vpbroadcastd ymm (AVX2), which T refused.」
+        # 「[Opus 5.5] Compiled so, the peer stayed up on both (Ground-Institute/laye#123).」
         name = "Build laye-front, then laye-peer alone, linked to nothing";
         run = ''
           cargo build --release --locked -p laye-front --target x86_64-unknown-linux-musl
-          cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl
+          musl-gcc -Q --help=target | grep -F -e '-march=' -e '-mavx' | head -4
+          CFLAGS_x86_64_unknown_linux_musl='-march=x86-64 -mtune=generic' cargo build --release --locked -p laye-peer --target x86_64-unknown-linux-musl
         '';
       }
       {
@@ -97,8 +102,29 @@ in
             exit 1
           fi
           # 「[Fable 5.2] laye-peer starts on a processor of 2010, which has no AVX.」
-          sudo apt-get install -y qemu-user
+          sudo apt-get install -y qemu-user gdb
           qemu-x86_64 -cpu Westmere tree/bin/laye-peer --help | grep -- "--listen <multiaddr>"
+          # 「[Opus 5.5] And stays up, dialing C, on T's processor (an i5-2500S, AVX without」
+          # 「[Opus 5.5] AVX2) and R's: on T, 2026-12-12, c7cf6c5's peer said its did and peer and」
+          # 「[Opus 5.5] died of vpbroadcastd ymm, an AVX2 instruction; --help had passed. Should it」
+          # 「[Opus 5.5] die, gdb names where, from the binary before it was stripped.」
+          for cpu in Westmere SandyBridge; do
+            rm -rf peer-ci && mkdir peer-ci
+            set +e
+            (cd peer-ci && ulimit -c unlimited && timeout 20 qemu-x86_64 -cpu "$cpu" ../target/x86_64-unknown-linux-musl/release/laye-peer \
+              --key key --listen /ip4/127.0.0.1/tcp/0/ws --topic laye/ci \
+              --dial /dns4/c.sbvh.nl/tcp/443/wss/p2p/12D3KooWLrTsPf4vJh1B16jPMvG3WbvSRDVUy8GwQtUXuvDq3y7b)
+            ended=$?
+            set -e
+            if [ "$ended" != 124 ]; then
+              echo "laye-peer ended ($ended) on a $cpu"
+              for core in peer-ci/*.core; do
+                [ -e "$core" ] && gdb -batch -ex 'info threads' -ex 'thread apply all x/i $pc' -ex 'thread apply all bt 12' target/x86_64-unknown-linux-musl/release/laye-peer "$core"
+              done
+              exit 1
+            fi
+            echo "laye-peer stayed up 20s on a $cpu"
+          done
           tar -czf "laye-x86_64-linux-$COMMIT.tar.gz" -C tree .
           ls -l "laye-x86_64-linux-$COMMIT.tar.gz"
         '';
