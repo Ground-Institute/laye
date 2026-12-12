@@ -114,7 +114,7 @@ in
             if [ "$ended" != 124 ]; then
               echo "laye-peer ended ($ended) on a $cpu"
               for core in peer-ci/*.core; do
-                [ -e "$core" ] && gdb -batch -ex 'x/i $pc' -ex bt target/x86_64-unknown-linux-musl/release/laye-peer "$core"
+                [ -e "$core" ] && gdb -batch -ex 'info threads' -ex 'thread apply all x/i $pc' -ex 'thread apply all bt 12' target/x86_64-unknown-linux-musl/release/laye-peer "$core"
               done
               exit 1
             fi
