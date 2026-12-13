@@ -2939,6 +2939,10 @@ struct ConnectorSaid {
     /// Said to QNTX's own agent: what is released goes to QNTX (hand_to_node).
     #[serde(default)]
     node: bool,
+    // "which node that agent is on"
+    /// 「[Fable 5.2] The name the node that hands this says of itself.」
+    #[serde(default)]
+    node_name: String,
     /// Wakes nobody (QNTX collectedSaid.Quiet).
     #[serde(default)]
     quiet: bool,
@@ -3147,6 +3151,11 @@ async fn connector_said(
                 // 「[Fable 5.2] of: what is released goes to the node that handed it.」
                 node_did: if asked.node && signer != inner.config.qntx_did {
                     signer.to_string()
+                } else {
+                    String::new()
+                },
+                node_name: if asked.node {
+                    asked.node_name.clone()
                 } else {
                     String::new()
                 },

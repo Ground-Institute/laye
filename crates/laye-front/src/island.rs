@@ -305,13 +305,59 @@ pub fn ended(says: &str) -> serde_json::Value {
     )
 }
 
+/// 「[Fable 5.2] Who a collection goes to: the agent's name, and the node that runs it where the node said its name.」
+fn goes_to(c: &Collected) -> String {
+    if c.node_name.is_empty() {
+        c.to.clone()
+    } else {
+        format!("{} on {}", c.to, c.node_name)
+    }
+}
+
+/// 「[Fable 5.2] Who said it, by name, or by the end of its key where laye holds no name for it.」
+fn said_by(c: &Collected) -> String {
+    let from = c
+        .waiting
+        .first()
+        .map_or(c.from.as_str(), |s| s.from.as_str());
+    match from.strip_prefix("did:key:") {
+        Some(key) => {
+            let end: String = key
+                .chars()
+                .rev()
+                .take(6)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            format!("a key ending {end}")
+        }
+        None => from.to_string(),
+    }
+}
+
+// "even if we dedicate just one line to it, we would have all of this."
+/// 「[Fable 5.2] One line of a collection: who it goes to, which node that agent is on, who said it, and」
+/// 「[Fable 5.2] when it goes out by itself.」
+fn whose_line(c: &Collected) -> String {
+    let by_itself = match (c.due.get(11..16), c.waiting.iter().all(|s| s.approval())) {
+        (Some(at), false) => format!("by itself {at} UTC"),
+        _ => "not by itself".to_string(),
+    };
+    format!("to {} · from {} · {by_itself}", goes_to(c), said_by(c))
+}
+
 /// 「[Opus 5.5] One collection as an Approval: what it says first as its title, the rest a line each, and」
 /// 「[Opus 5.5] its options.」
 fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
     let mut said = c.waiting.iter().map(|s| line(&s.says, 90));
-    let title = said.next().unwrap_or_default();
+    // 「[Fable 5.2] The island draws one after the lead as its title alone: the title says who it goes to.」
+    let title = line(
+        &format!("{}: {}", goes_to(c), said.next().unwrap_or_default()),
+        90,
+    );
     let rest: Vec<String> = said.collect();
-    let mut lines: Vec<String> = if rest.len() <= 3 {
+    let rest: Vec<String> = if rest.len() <= 3 {
         rest
     } else {
         let n = rest.len() - 2;
@@ -320,6 +366,7 @@ fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
             .chain(std::iter::once(format!("and {n} more")))
             .collect()
     };
+    let mut lines: Vec<String> = std::iter::once(whose_line(c)).chain(rest).collect();
     if more > 0 {
         lines.push(format!("and {more} more waiting"));
     }
@@ -762,8 +809,8 @@ mod tests {
             component(&state, "roll")["children"],
             serde_json::json!(["c0", "c1"])
         );
-        assert_eq!(component(&state, "c0")["title"], "goes out next");
-        assert_eq!(component(&state, "c1")["title"], "goes out later");
+        assert_eq!(component(&state, "c0")["title"], "Cumulus: goes out next");
+        assert_eq!(component(&state, "c1")["title"], "Cumulus: goes out later");
         assert_eq!(
             created(&state)["metadata"]["due"],
             secs_of("2026-11-28T09:00:00Z") as u64
@@ -771,14 +818,17 @@ mod tests {
     }
 
     #[test]
-    fn what_is_said_is_shown_without_who_or_how_many() {
+    fn what_leads_is_what_is_said_and_who_is_one_line_under_it() {
         let one = waiting("a", "2026-11-28T09:00:00Z", &["Fuck here, about laye"]);
         let state = shown(&[&one]).unwrap();
         assert_eq!(
             created(&state)["dataModel"]["title"],
             "Fuck here, about laye"
         );
-        assert_eq!(component(&state, "c0")["says"], "");
+        assert_eq!(
+            component(&state, "c0")["says"],
+            "to Cumulus · from Fuck · by itself 09:00 UTC"
+        );
     }
 
     #[test]
@@ -919,12 +969,40 @@ mod tests {
     fn past_three_lines_after_it_is_said_as_how_many_more() {
         let c = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3", "4", "5"]);
         let state = shown(&[&c]).unwrap();
-        assert_eq!(component(&state, "c0")["title"], "0");
-        assert_eq!(component(&state, "c0")["says"], "1\n2\nand 3 more");
+        assert_eq!(component(&state, "c0")["title"], "Cumulus: 0");
+        assert_eq!(
+            component(&state, "c0")["says"],
+            "to Cumulus · from Fuck · by itself 09:00 UTC\n1\n2\nand 3 more"
+        );
         let four = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3"]);
         assert_eq!(
             component(&shown(&[&four]).unwrap(), "c0")["says"],
-            "1\n2\n3"
+            "to Cumulus · from Fuck · by itself 09:00 UTC\n1\n2\n3"
+        );
+    }
+
+    // "even if we dedicate just one line to it, we would have all of this."
+    #[test]
+    fn each_one_says_who_it_goes_to_on_which_node_from_whom_and_when() {
+        let mut c = waiting("a", "2026-12-13T13:14:44Z", &["which machine are you on?"]);
+        c.to = "Node Agent".into();
+        c.node = true;
+        c.node_name = "t.sbvh.nl".into();
+        c.waiting[0].from = "did:key:z6MkjobfWJaAgN15skqAe74aCfFRo8xSFEAgoUjQPfH6vVUA".into();
+        let state = shown(&[&c]).unwrap();
+        assert_eq!(
+            component(&state, "c0")["title"],
+            "Node Agent on t.sbvh.nl: which machine are you on?"
+        );
+        assert_eq!(
+            component(&state, "c0")["says"],
+            "to Node Agent on t.sbvh.nl · from a key ending H6vVUA · by itself 13:14 UTC"
+        );
+        let mut quiet = waiting("b", "", &["merged"]);
+        quiet.to = "Lamplighter".into();
+        assert_eq!(
+            component(&shown(&[&quiet]).unwrap(), "c0")["says"],
+            "to Lamplighter · from Fuck · not by itself"
         );
     }
 
