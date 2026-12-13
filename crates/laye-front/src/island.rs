@@ -460,14 +460,19 @@ fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
     // 「[Fable 5.2] The island says an option's first step once its press is done (ios-common, Shown.swift).」
     let to = goes_to(c);
     let done = |says: String| serde_json::json!([{ "says": says }]);
+    // "the turn that follows from releasing, the live activity needs to remain on screen until that turn has actually ended, that is the true end, not me releasing but the full end of it"
+    //
+    // 「[Fable 5.2] A release settles as "stands": the island leaves its activity standing after the」
+    // 「[Fable 5.2] press (ios-common, WaitsPress.swift), and laye says what stands next.」
+    let stands = |says: String| serde_json::json!([{ "says": says, "settles": "stands" }]);
     let options = if c.waiting.iter().all(|s| s.approval()) {
         serde_json::json!([
-            { "label": APPROVE, "means": "yes", "steps": done(format!("approved for {to}")) },
+            { "label": APPROVE, "means": "yes", "steps": stands(format!("approved for {to}")) },
             { "label": DENY, "means": "no", "steps": done(format!("denied for {to}")) },
         ])
     } else {
         serde_json::json!([
-            { "label": SEND_NOW, "means": "yes", "steps": done(format!("released to {to}")) },
+            { "label": SEND_NOW, "means": "yes", "steps": stands(format!("released to {to}")) },
             { "label": DELAY, "mark": "later", "steps": done(format!("put later for {to}")) },
             { "label": CANCEL, "means": "no", "steps": done(format!("cancelled, nothing goes to {to}")) },
         ])

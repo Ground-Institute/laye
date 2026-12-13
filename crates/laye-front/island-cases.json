@@ -44,7 +44,8 @@
                     "means": "yes",
                     "steps": [
                       {
-                        "says": "released to Node Agent on t.localhost"
+                        "says": "released to Node Agent on t.localhost",
+                        "settles": "stands"
                       }
                     ]
                   },
@@ -299,7 +300,8 @@
                     "means": "yes",
                     "steps": [
                       {
-                        "says": "released to Lamplighter on q.sbvh.nl"
+                        "says": "released to Lamplighter on q.sbvh.nl",
+                        "settles": "stands"
                       }
                     ]
                   },
@@ -349,7 +351,8 @@
                     "means": "yes",
                     "steps": [
                       {
-                        "says": "released to Node Agent on t.localhost"
+                        "says": "released to Node Agent on t.localhost",
+                        "settles": "stands"
                       }
                     ]
                   },
