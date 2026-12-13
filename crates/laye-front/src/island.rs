@@ -1263,12 +1263,16 @@ mod cases {
             c
         };
         let (runs, answered) = (turns(""), turns("2026-12-13T09:56:23Z"));
+        let at = crate::collected::secs;
         serde_json::json!([
-            { "case": "a message waits", "event": "start", "state": shown(&[&second]).unwrap() },
-            { "case": "it was released: its turn runs", "event": "update", "state": shown(&[&runs]).unwrap() },
-            { "case": "its turn ended: what the agent answered", "event": "update", "state": shown(&[&answered]).unwrap() },
-            { "case": "the answer was dismissed, or 25 minutes passed", "event": "end", "state": ended("nothing waits") },
-            { "case": "two messages wait", "event": "start", "state": shown(&[&first, &second]).unwrap() },
+            // 「[Fable 5.2] `at` is the moment each case is seen at, so whoever draws it draws the time left」
+            // 「[Fable 5.2] as it was then: 07:14:44 is when T's say was collected, 09:56:10 when it was released,」
+            // 「[Fable 5.2] 09:56:23 when its turn ended.」
+            { "case": "a message waits", "event": "start", "at": at("2026-12-13T07:14:44Z"), "state": shown(&[&second]).unwrap() },
+            { "case": "it was released: its turn runs", "event": "update", "at": at("2026-12-13T09:56:10Z"), "state": shown(&[&runs]).unwrap() },
+            { "case": "its turn ended: what the agent answered", "event": "update", "at": at("2026-12-13T09:56:23Z"), "state": shown(&[&answered]).unwrap() },
+            { "case": "the answer was dismissed, or 25 minutes passed", "event": "end", "at": at("2026-12-13T10:21:23Z"), "state": ended("nothing waits") },
+            { "case": "two messages wait", "event": "start", "at": at("2026-12-13T07:14:44Z"), "state": shown(&[&first, &second]).unwrap() },
         ])
     }
 
