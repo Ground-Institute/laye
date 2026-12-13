@@ -1,5 +1,6 @@
 [
   {
+    "at": 1797146084,
     "case": "a message waits",
     "event": "start",
     "state": {
@@ -89,6 +90,7 @@
     }
   },
   {
+    "at": 1797155770,
     "case": "it was released: its turn runs",
     "event": "update",
     "state": {
@@ -149,6 +151,7 @@
     }
   },
   {
+    "at": 1797155783,
     "case": "its turn ended: what the agent answered",
     "event": "update",
     "state": {
@@ -219,6 +222,7 @@
     }
   },
   {
+    "at": 1797157283,
     "case": "the answer was dismissed, or 25 minutes passed",
     "event": "end",
     "state": {
@@ -255,6 +259,7 @@
     }
   },
   {
+    "at": 1797146084,
     "case": "two messages wait",
     "event": "start",
     "state": {
