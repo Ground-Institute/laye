@@ -809,8 +809,8 @@ mod tests {
             component(&state, "roll")["children"],
             serde_json::json!(["c0", "c1"])
         );
-        assert_eq!(component(&state, "c0")["title"], "goes out next");
-        assert_eq!(component(&state, "c1")["title"], "goes out later");
+        assert_eq!(component(&state, "c0")["title"], "Cumulus: goes out next");
+        assert_eq!(component(&state, "c1")["title"], "Cumulus: goes out later");
         assert_eq!(
             created(&state)["metadata"]["due"],
             secs_of("2026-11-28T09:00:00Z") as u64
@@ -818,14 +818,17 @@ mod tests {
     }
 
     #[test]
-    fn what_is_said_is_shown_without_who_or_how_many() {
+    fn what_leads_is_what_is_said_and_who_is_one_line_under_it() {
         let one = waiting("a", "2026-11-28T09:00:00Z", &["Fuck here, about laye"]);
         let state = shown(&[&one]).unwrap();
         assert_eq!(
             created(&state)["dataModel"]["title"],
             "Fuck here, about laye"
         );
-        assert_eq!(component(&state, "c0")["says"], "");
+        assert_eq!(
+            component(&state, "c0")["says"],
+            "to Cumulus · from Fuck · by itself 09:00 UTC"
+        );
     }
 
     #[test]
