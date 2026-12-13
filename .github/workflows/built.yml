@@ -4,6 +4,26 @@
     "group": "built-${{ github.event.pull_request.number || github.ref_name }}"
   },
   "jobs": {
+    "head": {
+      "env": {
+        "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}",
+        "GH_REPO": "${{ github.repository }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "RELEASE": "${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || 'built-main' }}"
+      },
+      "name": "head names the commit both trees are of",
+      "needs": [
+        "tree",
+        "tree-macos"
+      ],
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "name": "head, and the oldest trees go",
+          "run": "printf '%s\\n' \"$COMMIT\" > head\ngh release upload \"$RELEASE\" head --clobber\ngh release view \"$RELEASE\" --json assets --jq '.assets | map(select(.name != \"head\")) | sort_by(.createdAt) | reverse | .[10:] | .[].name' |\n  while read -r old; do gh release delete-asset \"$RELEASE\" \"$old\" --yes; done\n"
+        }
+      ]
+    },
     "over": {
       "env": {
         "GH_REPO": "${{ github.repository }}",
@@ -61,6 +81,13 @@
           "run": "nix build .#laye-web --out-link web --print-build-logs"
         },
         {
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "laye-web",
+            "path": "web/"
+          }
+        },
+        {
           "name": "The tree",
           "run": "mkdir -p tree/bin tree/share/laye\ncp target/x86_64-unknown-linux-musl/release/laye-front target/x86_64-unknown-linux-musl/release/laye-peer tree/bin/\nstrip tree/bin/laye-front tree/bin/laye-peer\ncp -rL web tree/share/laye/web\nchmod -R u+w tree\nprintf '%s\\n' \"$COMMIT\" > tree/commit\nfor f in tree/bin/laye-front tree/bin/laye-peer; do\n  file \"$f\"\n  if ldd \"$f\" 2>&1 | grep -q '=>'; then\n    echo \"$f is linked to libraries a machine may not have:\"\n    ldd \"$f\"\n    exit 1\n  fi\ndone\nif grep -r -l -a -F '/nix/store' tree; then\n  echo 'the tree names /nix/store in the files above'\n  exit 1\nfi\n# 「[Fable 5.2] laye-peer starts on a processor of 2010, which has no AVX.」\nsudo apt-get install -y qemu-user gdb\nqemu-x86_64 -cpu Westmere tree/bin/laye-peer --help | grep -- \"--listen <multiaddr>\"\n# 「[Opus 5.5] And stays up, dialing C, on T's processor (an i5-2500S, AVX without」\n# 「[Opus 5.5] AVX2) and R's: on T, 2026-12-12, c7cf6c5's peer said its did and peer and」\n# 「[Opus 5.5] died of vpbroadcastd ymm, an AVX2 instruction; --help had passed. Should it」\n# 「[Opus 5.5] die, gdb names where, from the binary before it was stripped.」\nfor cpu in Westmere SandyBridge; do\n  rm -rf peer-ci && mkdir peer-ci\n  set +e\n  (cd peer-ci && ulimit -c unlimited && timeout 20 qemu-x86_64 -cpu \"$cpu\" ../target/x86_64-unknown-linux-musl/release/laye-peer \\\n    --key key --listen /ip4/127.0.0.1/tcp/0/ws --topic laye/ci \\\n    --dial /dns4/c.sbvh.nl/tcp/443/wss/p2p/12D3KooWLrTsPf4vJh1B16jPMvG3WbvSRDVUy8GwQtUXuvDq3y7b)\n  ended=$?\n  set -e\n  if [ \"$ended\" != 124 ]; then\n    echo \"laye-peer ended ($ended) on a $cpu\"\n    for core in peer-ci/*.core; do\n      [ -e \"$core\" ] && gdb -batch -ex 'info threads' -ex 'thread apply all x/i $pc' -ex 'thread apply all bt 12' target/x86_64-unknown-linux-musl/release/laye-peer \"$core\"\n    done\n    exit 1\n  fi\n  echo \"laye-peer stayed up 20s on a $cpu\"\ndone\ntar -czf \"laye-x86_64-linux-$COMMIT.tar.gz\" -C tree .\nls -l \"laye-x86_64-linux-$COMMIT.tar.gz\"\n"
         },
@@ -70,7 +97,54 @@
         },
         {
           "name": "On the release a machine asks",
-          "run": "if ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"laye for x86_64 Linux as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye.\"\nfi\ngh release upload \"$RELEASE\" \"laye-x86_64-linux-$COMMIT.tar.gz\" --clobber\nprintf '%s\\n' \"$COMMIT\" > head\ngh release upload \"$RELEASE\" head --clobber\ngh release view \"$RELEASE\" --json assets --jq '.assets | map(select(.name != \"head\")) | sort_by(.createdAt) | reverse | .[5:] | .[].name' |\n  while read -r old; do gh release delete-asset \"$RELEASE\" \"$old\" --yes; done\n"
+          "run": "if ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"laye for x86_64 Linux and arm64 macOS as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"laye-x86_64-linux-$COMMIT.tar.gz\" --clobber\n"
+        }
+      ]
+    },
+    "tree-macos": {
+      "env": {
+        "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "RELEASE": "${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || 'built-main' }}"
+      },
+      "if": "!(github.event.action == 'closed') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)",
+      "name": "laye, as a tree a Mac is put",
+      "needs": [
+        "tree"
+      ],
+      "runs-on": "macos-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5",
+          "with": {
+            "ref": "${{ github.event.pull_request.head.sha || github.sha }}"
+          }
+        },
+        {
+          "uses": "dtolnay/rust-toolchain@stable"
+        },
+        {
+          "name": "Build laye-front, then laye-peer alone",
+          "run": "cargo build --release --locked -p laye-front\ncargo build --release --locked -p laye-peer\n"
+        },
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "name": "laye-web",
+            "path": "web"
+          }
+        },
+        {
+          "name": "The tree",
+          "run": "mkdir -p tree/bin tree/share/laye\ncp target/release/laye-front target/release/laye-peer tree/bin/\nstrip tree/bin/laye-front tree/bin/laye-peer\ncp -rL web tree/share/laye/web\nchmod -R u+w tree\nprintf '%s\\n' \"$COMMIT\" > tree/commit\nfor f in tree/bin/laye-front tree/bin/laye-peer; do\n  file \"$f\"\n  otool -L \"$f\"\n  if otool -L \"$f\" | tail -n +2 | awk '{print $1}' | grep -v -e '^/usr/lib/' -e '^/System/Library/'; then\n    echo \"$f is linked to libraries a Mac may not have\"\n    exit 1\n  fi\ndone\nif grep -r -l -a -F '/nix/store' tree; then\n  echo 'the tree names /nix/store in the files above'\n  exit 1\nfi\ntar -czf \"laye-aarch64-macos-$COMMIT.tar.gz\" -C tree .\nls -l \"laye-aarch64-macos-$COMMIT.tar.gz\"\n"
+        },
+        {
+          "name": "It starts from the tree, opened where nothing was built",
+          "run": "mkdir opened\ntar -xzf \"laye-aarch64-macos-$COMMIT.tar.gz\" -C opened\ntest \"$(cat opened/commit)\" = \"$COMMIT\"\nenv -i HOME=\"$PWD/opened\" PATH=/usr/bin:/bin opened/bin/laye-peer --help | grep -q -- \"--listen <multiaddr>\"\ntest -e opened/share/laye/web/laye_p2p_bg.wasm\necho \"laye-peer starts from the tree, and the page is beside laye-front\"\n"
+        },
+        {
+          "name": "On the release a machine asks",
+          "run": "if ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"laye for x86_64 Linux and arm64 macOS as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"laye-aarch64-macos-$COMMIT.tar.gz\" --clobber\n"
         }
       ]
     }
