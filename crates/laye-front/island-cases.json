@@ -209,7 +209,7 @@
               }
             ],
             "dataModel": {
-              "title": "Node Agent on t.localhost: I'm on the machine `t` (x86_64 Linux, kernel 6.18.66), and my working directory is `/var/lib/qntx/.qntx/agents/root/work`."
+              "title": "I'm on the machine `t` (x86_64 Linux, kernel 6.18.66), and my working directory is `/var/lib/qntx/.qntx/agents/root/work`."
             },
             "metadata": {
               "due": 1797157283

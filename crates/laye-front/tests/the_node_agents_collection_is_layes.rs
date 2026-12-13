@@ -331,7 +331,7 @@ async fn the_task_of_a_released_say_holds_what_came_of_it() {
     let shown = laye_front::island::shown(&[&answered[0]]).unwrap();
     assert_eq!(
         shown["a2ui"][0]["createSurface"]["dataModel"]["title"],
-        "Lamplighter: Up 3 days."
+        "Up 3 days."
     );
     let mut after_25 = answered[0].clone();
     after_25.without_gone(1_795_000_073 + 25 * 60);

@@ -255,6 +255,13 @@ pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
     turns.sort_by_key(|(_, t)| crate::collected::secs(&t.since));
     let title = match (lead, turns.first()) {
         (Some(lead), _) => line(&lead.waiting.first()?.says, 160),
+        // "and i see the first sentence of the last message of an agent in the live activity as the last thing"
+        //
+        // 「[Fable 5.2] The sentence alone: who answered is on the line under it, and run 49109916348 drew」
+        // 「[Fable 5.2] the sentence cut off behind the agent's name.」
+        (None, Some((_, t))) if !t.ended.is_empty() && t.state == "TASK_STATE_COMPLETED" => {
+            line(&first_sentence(&t.answered), 160)
+        }
         (None, Some((c, t))) => line(&turn_title(c, t), 160),
         (None, None) => return None,
     };
@@ -1329,6 +1336,10 @@ mod cases {
         let state = shown(&[&c]).unwrap();
         let one = component(&state, "c0");
         assert_eq!(one["title"], "Node Agent on t.localhost: I am on t.");
+        assert_eq!(
+            state["a2ui"][0]["createSurface"]["dataModel"]["title"],
+            "I am on t."
+        );
         assert_eq!(
             one["says"],
             "Node Agent on t.localhost answered 09:56 UTC · goes by itself 10:21 UTC"
