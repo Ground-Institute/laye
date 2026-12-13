@@ -301,24 +301,59 @@ async fn the_task_of_a_released_say_holds_what_came_of_it() {
     .unwrap();
     let released = held.task(&said.id).await.unwrap().unwrap();
     assert_eq!(released.state, "TASK_STATE_WORKING");
+    // "the turn that follows from releasing, the live activity needs to remain on screen until that turn has actually ended, that is the true end, not me releasing but the full end of it"
+    let runs = held.all().await.unwrap();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].waiting.is_empty());
+    assert_eq!(runs[0].turning.len(), 1);
+    assert_eq!(runs[0].turning[0].says, "how long has the box been up?");
+    assert_eq!(runs[0].turning[0].ended, "");
+    assert!(laye_front::island::shown(&[&runs[0]]).is_some());
 
     assert!(
-        held.turned(&said.id, "TASK_STATE_COMPLETED", "Up 3 days.")
-            .await
-            .unwrap()
+        held.turned(
+            &said.id,
+            "TASK_STATE_COMPLETED",
+            "Up 3 days. Nothing else to say.",
+            1_795_000_073
+        )
+        .await
+        .unwrap()
     );
+    // "and i see the first sentence of the last message of an agent in the live activity as the last thing"
+    // "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
+    let answered = held.all().await.unwrap();
+    assert_eq!(answered[0].turning[0].state, "TASK_STATE_COMPLETED");
+    assert_eq!(
+        answered[0].turning[0].answered,
+        "Up 3 days. Nothing else to say."
+    );
+    let shown = laye_front::island::shown(&[&answered[0]]).unwrap();
+    assert_eq!(
+        shown["a2ui"][0]["createSurface"]["dataModel"]["title"],
+        "Lamplighter: Up 3 days."
+    );
+    let mut after_25 = answered[0].clone();
+    after_25.without_gone(1_795_000_073 + 25 * 60);
+    assert!(laye_front::island::shown(&[&after_25]).is_none());
+    held.act(LAMPLIGHTER, None, &Act::Dismiss, PERSON, 1_795_000_100)
+        .await
+        .unwrap();
+    let dismissed = held.all().await.unwrap();
+    assert!(dismissed[0].turning.is_empty());
+    assert!(laye_front::island::shown(&[&dismissed[0]]).is_none());
     let ended = held.task(&said.id).await.unwrap().unwrap();
     assert_eq!(ended.state, "TASK_STATE_COMPLETED");
-    assert_eq!(ended.says, "Up 3 days.");
+    assert_eq!(ended.says, "Up 3 days. Nothing else to say.");
     assert_eq!(
         ended.a2a()["status"]["message"]["parts"][0]["text"],
-        "Up 3 days."
+        "Up 3 days. Nothing else to say."
     );
 
     // 「[Fable 5.2] A Task laye does not keep is none it writes.」
     assert!(
         !held
-            .turned("no-such-task", "TASK_STATE_COMPLETED", "x")
+            .turned("no-such-task", "TASK_STATE_COMPLETED", "x", 1_795_000_200)
             .await
             .unwrap()
     );
