@@ -162,6 +162,7 @@
     "push": {
       "branches": [
         "main",
+        "*-stack",
         "testdev",
         "test-delme"
       ]

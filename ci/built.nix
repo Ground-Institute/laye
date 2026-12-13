@@ -29,6 +29,7 @@ in
     # "not prod branches, something else first so its clear it will be removed later"
     push.branches = [
       "main"
+      "*-stack"
       "testdev"
       "test-delme"
     ];
