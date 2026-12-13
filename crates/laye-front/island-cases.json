@@ -1,6 +1,7 @@
 [
   {
     "case": "one message waits",
+    "event": "start",
     "state": {
       "a2ui": [
         {
@@ -73,6 +74,7 @@
   },
   {
     "case": "two messages wait",
+    "event": "update",
     "state": {
       "a2ui": [
         {
@@ -181,6 +183,7 @@
   },
   {
     "case": "the first of two was released: what is left",
+    "event": "update",
     "state": {
       "a2ui": [
         {
@@ -253,6 +256,7 @@
   },
   {
     "case": "the last one was released: nothing waits",
+    "event": "end",
     "state": {
       "a2ui": [
         {

@@ -1126,11 +1126,13 @@ mod cases {
             "2026-12-13T13:14:44Z",
             "In one sentence: which machine are you on, and what is your working directory?",
         );
+        // 「[Fable 5.2] The event is the one laye sends Apple with the state: a start where nothing stood,」
+        // 「[Fable 5.2] an update where something did, the end where nothing waits any more.」
         serde_json::json!([
-            { "case": "one message waits", "state": shown(&[&first]).unwrap() },
-            { "case": "two messages wait", "state": shown(&[&first, &second]).unwrap() },
-            { "case": "the first of two was released: what is left", "state": shown(&[&second]).unwrap() },
-            { "case": "the last one was released: nothing waits", "state": ended("nothing waits") },
+            { "case": "one message waits", "event": "start", "state": shown(&[&first]).unwrap() },
+            { "case": "two messages wait", "event": "update", "state": shown(&[&first, &second]).unwrap() },
+            { "case": "the first of two was released: what is left", "event": "update", "state": shown(&[&second]).unwrap() },
+            { "case": "the last one was released: nothing waits", "event": "end", "state": ended("nothing waits") },
         ])
     }
 
