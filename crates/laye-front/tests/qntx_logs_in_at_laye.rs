@@ -57,6 +57,7 @@ async fn laye(name: &str, root: &laye_me::Keypair, node: &laye_me::Keypair) -> S
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            pack_at: std::collections::BTreeMap::new(),
             governed: None,
             provenance: None,
             c: None,

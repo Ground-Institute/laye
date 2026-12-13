@@ -223,6 +223,7 @@ async fn laye(name: &str, etcd: &str, roots: Vec<String>, signers: Vec<String>) 
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            pack_at: std::collections::BTreeMap::new(),
             governed: None,
             provenance: None,
             c: None,

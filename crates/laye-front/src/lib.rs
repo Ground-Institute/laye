@@ -113,6 +113,10 @@ pub struct Config {
     /// The nodes, beside QNTX in front of which laye stands, that hand laye
     /// the reach a refused request lacked, by their did:key.
     pub pack_nodes: Vec<String>,
+    // "no, laye should be the only way"
+    /// 「[Fable 5.2] Where each of those nodes takes what is released for its own agent, by」
+    /// 「[Fable 5.2] its did:key: its origin, as laye reaches it.」
+    pub pack_at: std::collections::BTreeMap<String, String>,
     /// What ground's pbt says of this laye. None says it was given nothing.
     pub governed: Option<Governed>,
     /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what laye does to each Live」
@@ -546,10 +550,7 @@ fn cookie_of<'a>(parts: &'a hyper::http::request::Parts, name: &str) -> Option<&
 
 /// The person what is collected is shown to and acted on for: their passkey
 /// session, or the session mycelia's door collected for them.
-fn collecting_for(
-    inner: &Inner,
-    parts: &hyper::http::request::Parts,
-) -> Result<Who, String> {
+fn collecting_for(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who, String> {
     let bearer = parts
         .headers
         .get(hyper::header::AUTHORIZATION)
@@ -783,7 +784,9 @@ async fn as_person(
         "/laye/passkey/enrol/finish" if post => {
             let (answer, kept) = keys.enrol_finish(body, &inner.did, &inner.key, now()).await;
             match &kept {
-                Some(kept) => going_by_user(inner, answer, kept, user_kept(inner, keys, kept).await),
+                Some(kept) => {
+                    going_by_user(inner, answer, kept, user_kept(inner, keys, kept).await)
+                }
                 None => answer,
             }
         }
@@ -800,7 +803,9 @@ async fn as_person(
                 )
                 .await;
             match &kept {
-                Some(kept) => going_by_user(inner, answer, kept, user_kept(inner, keys, kept).await),
+                Some(kept) => {
+                    going_by_user(inner, answer, kept, user_kept(inner, keys, kept).await)
+                }
                 None => answer,
             }
         }
@@ -1033,7 +1038,10 @@ async fn as_person(
             let failure = received_and_passed(
                 "laye's act on what waits",
                 &answered.to_string(),
-                format!("laye took {}'s {act} on {surface} from the island", who.route),
+                format!(
+                    "laye took {}'s {act} on {surface} from the island",
+                    who.route
+                ),
             );
             return Some(json(code(status), answer_of(&failure).to_string()));
         }
@@ -1157,11 +1165,6 @@ async fn collected_for(
 /// QNTX's own agent (QNTX server/auth/laye_delivered.go).
 const DELIVERED_TO_NODE: &str = "/auth/laye/delivered";
 
-/// laye's signature for one request to QNTX.
-fn signed_for_qntx(inner: &Inner) -> Result<String, String> {
-    signed_for(inner, &inner.config.qntx_did)
-}
-
 /// 「[Opus 5.5] laye's signature for one request to the node whose did:key is `did`.」
 fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
     let t = now();
@@ -1247,7 +1250,23 @@ async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
         if !news.node {
             continue;
         }
-        let signed = match signed_for_qntx(inner) {
+        // 「[Fable 5.2] The node laye stands in front of, or the node beside it that handed what」
+        // 「[Fable 5.2] was collected: where laye.toml says that node is reached (pack_at).」
+        let (origin, node) = if news.node_did.is_empty() {
+            (inner.config.qntx.as_str(), inner.config.qntx_did.as_str())
+        } else {
+            match inner.config.pack_at.get(&news.node_did) {
+                Some(origin) => (origin.as_str(), news.node_did.as_str()),
+                None => {
+                    failed.push(format!(
+                        "{}: laye.toml says nowhere {} is reached (pack_at), so what was released for its agent stays",
+                        news.to, news.node_did
+                    ));
+                    continue;
+                }
+            }
+        };
+        let signed = match signed_for(inner, node) {
             Ok(signed) => signed,
             Err(why) => {
                 failed.push(why);
@@ -1257,7 +1276,7 @@ async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
         let body = serde_json::json!({
             "did": news.did, "to": news.to, "from": news.from, "says": news.note, "tasks": news.tasks,
         });
-        let Ok(req) = Request::post(format!("{}{DELIVERED_TO_NODE}", inner.config.qntx))
+        let Ok(req) = Request::post(format!("{origin}{DELIVERED_TO_NODE}"))
             .header(hyper::header::AUTHORIZATION, signed)
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body.to_string())))
@@ -1268,7 +1287,7 @@ async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
         let resp = match inner.client.request(req).await {
             Ok(resp) => resp,
             Err(e) => {
-                failed.push(format!("{}: QNTX did not answer: {e}", news.to));
+                failed.push(format!("{}: QNTX at {origin} did not answer: {e}", news.to));
                 continue;
             }
         };
@@ -1280,7 +1299,10 @@ async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
             .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
             .unwrap_or_default();
         if !status.is_success() {
-            failed.push(format!("{}: QNTX answered {status} {answered}", news.to));
+            failed.push(format!(
+                "{}: QNTX at {origin} answered {status} {answered}",
+                news.to
+            ));
             continue;
         }
         if let Err(why) = etcd.txn(&[], vec![etcd::Op::Delete(key.clone())]).await {
@@ -1517,11 +1539,7 @@ async fn act_on(
 ) -> (u16, serde_json::Value) {
     // 「[Opus 5.5] Whose it is, and who approves at a node, goes by their id. What is said」
     // 「[Opus 5.5] of them names the route they came in by, as it did.」
-    let (person, level, by) = (
-        who.person.as_str(),
-        who.level.as_str(),
-        who.route.as_str(),
-    );
+    let (person, level, by) = (who.person.as_str(), who.level.as_str(), who.route.as_str());
     let refused = |status: u16, why: String| shown(status, why);
     // 「[Opus 5.5] The press, read as C reads it (laye-said collected::press).」
     let (did, collection, act) = match collected::press(named, body) {
@@ -1529,10 +1547,7 @@ async fn act_on(
         Err((status, why)) => return refused(status, why),
     };
     if !held.theirs(&did, person, level).await {
-        return refused(
-            403,
-            format!("what waits for {did} is not {by}'s to act on"),
-        );
+        return refused(403, format!("what waits for {did} is not {by}'s to act on"));
     }
     // A reach line asked for is written before what waits is released: the
     // asker hears that it was written, or nothing is released.
@@ -1544,15 +1559,16 @@ async fn act_on(
     // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
     // "and if it was via a live-activity or via ag"
     let let_go = collected::By::pressed(by, level == laye_said::sessions::ROOT, from);
-    match held.act(&did, collection.as_deref(), &act, let_go, now()).await {
+    match held
+        .act(&did, collection.as_deref(), &act, let_go, now())
+        .await
+    {
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
         Err(failure) => (
             409,
-            answer_of(&failure.pass(format!(
-                "laye did what {by} asked of what waits for {did}"
-            ))),
+            answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
         ),
     }
 }
@@ -1604,11 +1620,7 @@ async fn shown_for(inner: &Inner, keys: &passkeys::Passkeys, person: &str) -> pa
 }
 
 /// 「[Opus 5.5] What a person is shown as by the one route that admitted them.」
-async fn shown_by_route(
-    inner: &Inner,
-    keys: &passkeys::Passkeys,
-    person: &str,
-) -> passkeys::Shown {
+async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) -> passkeys::Shown {
     let mut shown = passkeys::shown_of(&keys.etcd, person)
         .await
         .ok()
@@ -1931,7 +1943,10 @@ async fn user_of(etcd: &etcd::Etcd, person: &str) -> Option<String> {
     }
 }
 
-fn devices_of<'a>(inner: &'a Inner, keys: &'a passkeys::Passkeys) -> devices::Devices<'a, etcd::Etcd> {
+fn devices_of<'a>(
+    inner: &'a Inner,
+    keys: &'a passkeys::Passkeys,
+) -> devices::Devices<'a, etcd::Etcd> {
     devices::Devices {
         kept: &keys.etcd,
         approve_at: keys.at.origins.first().map_or("", String::as_str),
@@ -2393,18 +2408,18 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     // hands it here, signed as itself: it is collected, and goes when the
     // person releases it.
     if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
-        && subject == inner.config.qntx_did
+        && collects_here(inner, subject)
         && parts.method == hyper::Method::POST
         && parts.uri.path() == CONNECTOR_SAID
     {
-        return connector_said(inner, keys, &body).await;
+        return connector_said(inner, keys, subject, &body).await;
     }
 
     // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
     // 「[Fable 5.2] The node that ran the turn a released say became says how it ended, signed」
     // 「[Fable 5.2] as itself: it is kept on the say's Task, where whoever said it asks.」
     if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
-        && subject == inner.config.qntx_did
+        && collects_here(inner, subject)
         && parts.method == hyper::Method::POST
         && parts.uri.path() == TURNED
     {
@@ -2416,7 +2431,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     // 「[Fable 5.2] the node, which keeps none of what laye collected, asks here, signed as」
     // 「[Fable 5.2] itself. laye answers from what it keeps.」
     if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
-        && subject == inner.config.qntx_did
+        && collects_here(inner, subject)
         && parts.method == hyper::Method::POST
         && parts.uri.path() == TASK_ASKED
     {
@@ -2427,7 +2442,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     // 「[Opus 5.5] read: the node asks what waits for them, and presses for them, signed as」
     // 「[Opus 5.5] itself.」
     if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
-        && subject == inner.config.qntx_did
+        && collects_here(inner, subject)
         && parts.method == hyper::Method::POST
         && let Some(act) = asked_for_a_person(parts.uri.path())
     {
@@ -2599,7 +2614,10 @@ async fn asked_of_c(
         return None;
     }
     let full = parts.uri.path_and_query().map_or(path, |p| p.as_str());
-    let answered = match c.ask(&parts.method, full, &parts.headers, body.clone()).await {
+    let answered = match c
+        .ask(&parts.method, full, &parts.headers, body.clone())
+        .await
+    {
         Ok(Some(answered)) => answered,
         Ok(None) => return None,
         Err(why) => {
@@ -3058,8 +3076,21 @@ async fn task_asked(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> R
     }
 }
 
+// "if i cant approve it, it should 1. not release by itself 2. get us in a state where i can approve or deny it"
+// "no, laye should be the only way"
+/// 「[Fable 5.2] Whether laye collects what the node that signed hands it: the node laye stands」
+/// 「[Fable 5.2] in front of, and each node laye.toml names beside it (pack_nodes).」
+fn collects_here(inner: &Inner, signer: &str) -> bool {
+    signer == inner.config.qntx_did || inner.config.pack_nodes.iter().any(|n| n == signer)
+}
+
 /// Collects what a connector said to a name, and answers its Task.
-async fn connector_said(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
+async fn connector_said(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    signer: &str,
+    body: &Bytes,
+) -> Response<Body> {
     let held = collected::Collections {
         kept: &keys.etcd,
         laye: &inner.did,
@@ -3112,6 +3143,13 @@ async fn connector_said(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) 
                 person: asked.person.clone(),
                 node: asked.node,
                 quiet: asked.quiet,
+                // 「[Fable 5.2] Said to the agent of a node beside the one laye stands in front」
+                // 「[Fable 5.2] of: what is released goes to the node that handed it.」
+                node_did: if asked.node && signer != inner.config.qntx_did {
+                    signer.to_string()
+                } else {
+                    String::new()
+                },
             },
             now(),
         )
@@ -3384,8 +3422,7 @@ async fn node_card(inner: &Inner) -> Result<serde_json::Value, String> {
             String::from_utf8_lossy(&body)
         ));
     }
-    serde_json::from_slice(&body)
-        .map_err(|e| format!("{at} answered what is not a card: {e}"))
+    serde_json::from_slice(&body).map_err(|e| format!("{at} answered what is not a card: {e}"))
 }
 
 fn is_the_card(parts: &hyper::http::request::Parts) -> bool {

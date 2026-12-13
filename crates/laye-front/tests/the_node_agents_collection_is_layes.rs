@@ -202,6 +202,7 @@ async fn what_is_released_for_the_nodes_agent_is_news_laye_hands_back() {
         person: PERSON.into(),
         node: true,
         quiet: false,
+        ..Whose::default()
     };
     held.collect(
         LAMPLIGHTER,
@@ -267,6 +268,7 @@ async fn the_task_of_a_released_say_holds_what_came_of_it() {
         person: PERSON.into(),
         node: true,
         quiet: false,
+        ..Whose::default()
     };
     let said = held
         .collect(
@@ -308,7 +310,10 @@ async fn the_task_of_a_released_say_holds_what_came_of_it() {
     let ended = held.task(&said.id).await.unwrap().unwrap();
     assert_eq!(ended.state, "TASK_STATE_COMPLETED");
     assert_eq!(ended.says, "Up 3 days.");
-    assert_eq!(ended.a2a()["status"]["message"]["parts"][0]["text"], "Up 3 days.");
+    assert_eq!(
+        ended.a2a()["status"]["message"]["parts"][0]["text"],
+        "Up 3 days."
+    );
 
     // 「[Fable 5.2] A Task laye does not keep is none it writes.」
     assert!(
@@ -332,6 +337,7 @@ async fn what_wakes_nobody_is_never_due_by_itself() {
         person: PERSON.into(),
         node: true,
         quiet: true,
+        ..Whose::default()
     };
     held.collect(
         LAMPLIGHTER,
@@ -617,6 +623,7 @@ async fn what_waits_is_a_persons_by_any_route_of_their_user() {
         person: PERSON.into(),
         node: true,
         quiet: false,
+        ..Whose::default()
     };
     held.collect(
         LAMPLIGHTER,
@@ -663,4 +670,89 @@ async fn what_waits_is_a_persons_by_any_route_of_their_user() {
     for not in ["github:2", "github:3", ""] {
         assert!(held.row(not, now).await.unwrap().is_empty(), "{not}");
     }
+}
+
+// "if i cant approve it, it should 1. not release by itself 2. get us in a state where i can approve or deny it"
+// "no, laye should be the only way"
+//
+/// 「[Fable 5.2] What a node beside the one laye stands in front of hands for its own agent」
+/// 「[Fable 5.2] waits at laye as any collection does, and released is news for that node.」
+/// 「[Fable 5.2] No other node adds to what waits for that agent.」
+#[tokio::test]
+async fn what_is_released_for_the_agent_of_a_node_beside_goes_to_that_node() {
+    let etcd = etcd("node-beside").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    const ITS_AGENT: &str = "did:key:z6MkAgentOfT";
+    const NODE_T: &str = "did:key:z6MkNodeT";
+    let whose = Whose {
+        person: PERSON.into(),
+        node: true,
+        node_did: NODE_T.into(),
+        ..Whose::default()
+    };
+    held.collect(
+        ITS_AGENT,
+        "Node Agent",
+        ALDER,
+        "Alder",
+        "which machine is this?",
+        &[],
+        "c1",
+        &whose,
+        T0,
+    )
+    .await
+    .unwrap();
+    let all = held.all().await.unwrap();
+    let waits = all.iter().find(|c| c.did == ITS_AGENT).unwrap();
+    assert_eq!(waits.node_did, NODE_T);
+
+    // The node laye stands in front of hands nothing for another node's agent.
+    let front = Whose {
+        person: PERSON.into(),
+        node: true,
+        ..Whose::default()
+    };
+    let refused = held
+        .collect(
+            ITS_AGENT,
+            "Node Agent",
+            BIRCH,
+            "Birch",
+            "and this?",
+            &[],
+            "c2",
+            &front,
+            T0 + 1,
+        )
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    held.act(
+        ITS_AGENT,
+        None,
+        &Act::Release {
+            ids: Vec::new(),
+            says: None,
+        },
+        PERSON,
+        T0 + 60,
+    )
+    .await
+    .unwrap();
+    let news: Vec<News> = kv
+        .under(NEWS)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, kv)| serde_json::from_slice(&kv.value).unwrap())
+        .collect();
+    assert_eq!(news.len(), 1);
+    assert!(news[0].node);
+    assert_eq!(news[0].node_did, NODE_T);
+    assert_eq!(news[0].did, ITS_AGENT);
 }

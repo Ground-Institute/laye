@@ -103,6 +103,7 @@ async fn a_websocket_goes_through_laye_and_qntx_is_told_whose_it_is() {
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            pack_at: std::collections::BTreeMap::new(),
             governed: None,
             provenance: None,
             c: None,
