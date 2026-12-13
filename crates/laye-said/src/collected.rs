@@ -234,7 +234,6 @@ pub struct Collected {
     /// 「[Fable 5.2] laye stands in front of: what is released goes to that node.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_did: String,
-    // "which node that agent is on"
     /// 「[Fable 5.2] The name the node that runs the agent says of itself, as it handed this.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_name: String,

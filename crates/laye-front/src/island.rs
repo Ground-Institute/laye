@@ -314,25 +314,17 @@ fn goes_to(c: &Collected) -> String {
     }
 }
 
-/// 「[Fable 5.2] Who said it, by name, or by the end of its key where laye holds no name for it.」
+/// 「[Fable 5.2] Who said it, by name. A key is never shown: where laye holds no name for who said it,」
+/// 「[Fable 5.2] the line says so.」
 fn said_by(c: &Collected) -> String {
     let from = c
         .waiting
         .first()
         .map_or(c.from.as_str(), |s| s.from.as_str());
-    match from.strip_prefix("did:key:") {
-        Some(key) => {
-            let end: String = key
-                .chars()
-                .rev()
-                .take(6)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            format!("a key ending {end}")
-        }
-        None => from.to_string(),
+    if from.is_empty() || from.starts_with("did:") {
+        "a sender with no name".to_string()
+    } else {
+        from.to_string()
     }
 }
 
@@ -996,7 +988,7 @@ mod tests {
         );
         assert_eq!(
             component(&state, "c0")["says"],
-            "to Node Agent on t.sbvh.nl · from a key ending H6vVUA · by itself 13:14 UTC"
+            "to Node Agent on t.sbvh.nl · from a sender with no name · by itself 13:14 UTC"
         );
         let mut quiet = waiting("b", "", &["merged"]);
         quiet.to = "Lamplighter".into();
@@ -1087,5 +1079,74 @@ mod tests {
         assert!(!a_token("short"));
         assert!(!a_token(&"AB".repeat(32)));
         assert!(!a_token(&format!("{}/../x", "ab".repeat(32))));
+    }
+}
+
+// 「[Fable 5.2] What laye says to the island in each case a person meets, written by the code that says it」
+// 「[Fable 5.2] (island-cases.json beside this crate). The island's own check draws that file, so the picture」
+// 「[Fable 5.2] a person judges is of what laye sends. The test fails when the file and the code differ;」
+// 「[Fable 5.2] LAYE_WRITE_ISLAND_CASES=1 writes it anew.」
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod cases {
+    use super::*;
+    use crate::collected::Said as Spoken;
+
+    fn waits(id: &str, to: &str, node: &str, from: &str, due: &str, says: &str) -> Collected {
+        Collected {
+            id: id.into(),
+            to: to.into(),
+            did: format!("did:key:z{to}"),
+            due: due.into(),
+            node: !node.is_empty(),
+            node_name: node.into(),
+            waiting: vec![Spoken {
+                from: from.into(),
+                says: says.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn said() -> serde_json::Value {
+        let first = waits(
+            "a",
+            "Lamplighter",
+            "q.sbvh.nl",
+            "Nodefault",
+            "2026-12-13T12:07:34Z",
+            "Say in one sentence which machine you run on and what the hostname command prints.",
+        );
+        let second = waits(
+            "b",
+            "Node Agent",
+            "t.localhost",
+            "Nodefault",
+            "2026-12-13T13:14:44Z",
+            "In one sentence: which machine are you on, and what is your working directory?",
+        );
+        // 「[Fable 5.2] The event is the one laye sends Apple with the state: a start where nothing stood,」
+        // 「[Fable 5.2] an update where something did, the end where nothing waits any more.」
+        serde_json::json!([
+            { "case": "one message waits", "event": "start", "state": shown(&[&first]).unwrap() },
+            { "case": "two messages wait", "event": "update", "state": shown(&[&first, &second]).unwrap() },
+            { "case": "the first of two was released: what is left", "event": "update", "state": shown(&[&second]).unwrap() },
+            { "case": "the last one was released: nothing waits", "event": "end", "state": ended("nothing waits") },
+        ])
+    }
+
+    #[test]
+    fn the_cases_the_island_draws_are_what_this_code_says() {
+        let now = format!("{}\n", serde_json::to_string_pretty(&said()).unwrap());
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/island-cases.json");
+        if std::env::var("LAYE_WRITE_ISLAND_CASES").is_ok() {
+            std::fs::write(path, &now).unwrap();
+        }
+        let kept = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            kept == now,
+            "island-cases.json is not what island.rs says now: LAYE_WRITE_ISLAND_CASES=1 writes it"
+        );
     }
 }
