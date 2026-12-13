@@ -20,12 +20,19 @@ let
   closed = "github.event.action == 'closed'";
   ours = "(github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)";
   commit = "\${{ github.event.pull_request.head.sha || github.sha }}";
-  release = "\${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || 'built-main' }}";
+  # 「[Opus 5.5] A pushed branch is built onto its own release, built-<branch>: built-main for main.」
+  release = "\${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || format('built-{0}', github.ref_name) }}";
 in
 {
   name = "built";
   on = {
-    push.branches = [ "main" ];
+    # "not prod branches, something else first so its clear it will be removed later"
+    push.branches = [
+      "main"
+      "*-stack"
+      "testdev"
+      "test-delme"
+    ];
     pull_request.types = [ "opened" "synchronize" "reopened" "closed" ];
   };
   concurrency = {
