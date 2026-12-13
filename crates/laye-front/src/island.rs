@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::apns::{Apns, Said};
-use crate::collected::{Collected, Collections};
+use crate::collected::{Collected, Collections, STANDS_ANSWERED, Turning};
 use crate::etcd::{Etcd, Op};
 use laye_said::people;
 
@@ -237,41 +237,139 @@ pub fn lead<'a>(waiting: &[&'a Collected]) -> Option<&'a Collected> {
 /// 「[Opus 5.5] waits, in the order they go out. Each Approval's options act on its collection, as A2UI's」
 /// 「[Opus 5.5] action to /api/phones/action (`act_of`). The Live Activity's state is these messages.」
 pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
-    let lead = lead(waiting)?;
+    let lead = lead(waiting);
     let mut after: Vec<&Collected> = waiting
         .iter()
         .copied()
-        .filter(|c| !c.waiting.is_empty() && c.named() != lead.named())
+        .filter(|c| !c.waiting.is_empty() && lead.is_some_and(|lead| c.named() != lead.named()))
         .collect();
     after.sort_by_key(|c| match crate::collected::secs(&c.due) {
         0 => u64::MAX,
         due => due,
     });
-    let title = line(&lead.waiting.first()?.says, 160);
+    // 「[Fable 5.2] After what waits for a press: each release whose turn runs or ended, oldest first.」
+    let mut turns: Vec<(&Collected, &Turning)> = waiting
+        .iter()
+        .flat_map(|c| c.turning.iter().map(move |t| (*c, t)))
+        .collect();
+    turns.sort_by_key(|(_, t)| crate::collected::secs(&t.since));
+    let title = match (lead, turns.first()) {
+        (Some(lead), _) => line(&lead.waiting.first()?.says, 160),
+        // "and i see the first sentence of the last message of an agent in the live activity as the last thing"
+        //
+        // 「[Fable 5.2] The sentence alone: who answered is on the line under it, and run 49109916348 drew」
+        // 「[Fable 5.2] the sentence cut off behind the agent's name.」
+        (None, Some((_, t))) if !t.ended.is_empty() && t.state == "TASK_STATE_COMPLETED" => {
+            line(&first_sentence(&t.answered), 160)
+        }
+        (None, Some((c, t))) => line(&turn_title(c, t), 160),
+        (None, None) => return None,
+    };
+    let due = match (lead, turns.first()) {
+        (Some(lead), _) if lead.waiting.iter().all(|s| s.approval()) => 0,
+        (Some(lead), _) => crate::collected::secs(&lead.due),
+        // 「[Fable 5.2] An answer that leads counts down to when it goes by itself.」
+        (None, Some((_, t))) if !t.ended.is_empty() => {
+            crate::collected::secs(&t.ended) + STANDS_ANSWERED
+        }
+        _ => 0,
+    };
     // 「[Opus 5.5] As many as fit in what Apple lets a Live Activity hold, and how many more.」
-    let mut rolled: Vec<&Collected> = std::iter::once(lead).chain(after).collect();
-    let more = rolled.len().saturating_sub(ROLLED);
-    rolled.truncate(ROLLED);
+    let waits: Vec<&Collected> = lead.into_iter().chain(after).collect();
+    let all = waits.len() + turns.len();
+    let more = all.saturating_sub(ROLLED);
+    let rolled = all.min(ROLLED);
     let mut components = vec![
         serde_json::json!({ "id": "root", "component": "Pill", "title": { "@path": "/title" }, "child": "roll" }),
         serde_json::json!({
             "id": "roll", "component": "Roll",
-            "children": (0..rolled.len()).map(|at| format!("c{at}")).collect::<Vec<_>>(),
+            "children": (0..rolled).map(|at| format!("c{at}")).collect::<Vec<_>>(),
         }),
     ];
-    for (at, c) in rolled.iter().enumerate() {
-        components.push(approval(
-            &format!("c{at}"),
-            c,
-            if at + 1 == rolled.len() { more } else { 0 },
-        ));
+    let items = waits
+        .iter()
+        .map(|c| (*c, None))
+        .chain(turns.iter().map(|(c, t)| (*c, Some(*t))))
+        .take(rolled);
+    for (at, (c, turning)) in items.enumerate() {
+        let id = format!("c{at}");
+        let more = if at + 1 == rolled { more } else { 0 };
+        components.push(match turning {
+            None => approval(&id, c, more),
+            Some(t) => turn(&id, c, t, more),
+        });
     }
-    let due = if lead.waiting.iter().all(|s| s.approval()) {
-        0
-    } else {
-        crate::collected::secs(&lead.due)
-    };
     Some(surface(&title, due, components))
+}
+
+/// 「[Fable 5.2] The first sentence of what an agent answered: its first line, to where a sentence ends.」
+fn first_sentence(answered: &str) -> String {
+    let first = answered.trim().lines().next().unwrap_or_default();
+    [". ", "! ", "? "]
+        .iter()
+        .filter_map(|end| first.split_once(end).map(|(sentence, _)| (sentence, end)))
+        .min_by_key(|(sentence, _)| sentence.len())
+        .map_or_else(
+            || first.to_string(),
+            |(sentence, end)| format!("{sentence}{}", end.trim()),
+        )
+}
+
+/// 「[Fable 5.2] A release in one line: while its turn runs, what was released; once it ended, the」
+/// 「[Fable 5.2] first sentence of what the agent answered.」
+fn turn_title(c: &Collected, t: &Turning) -> String {
+    let to = goes_to(c);
+    if t.ended.is_empty() {
+        format!("{to}: {}", t.says)
+    } else if t.state == "TASK_STATE_COMPLETED" {
+        format!("{to}: {}", first_sentence(&t.answered))
+    } else {
+        format!("{to}: its turn failed")
+    }
+}
+
+// "the turn that follows from releasing, the live activity needs to remain on screen until that turn has actually ended, that is the true end, not me releasing but the full end of it"
+// "and i see the first sentence of the last message of an agent in the live activity as the last thing"
+// "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
+fn turn(id: &str, c: &Collected, t: &Turning, more: usize) -> serde_json::Value {
+    let to = goes_to(c);
+    let at = |stamped: &str| stamped.get(11..16).unwrap_or_default().to_string();
+    let (mut lines, options) = if t.ended.is_empty() {
+        (
+            vec![format!(
+                "released to {to} · its turn runs since {} UTC",
+                at(&t.since)
+            )],
+            serde_json::json!([]),
+        )
+    } else {
+        let goes = crate::collected::stamp(crate::collected::secs(&t.ended) + STANDS_ANSWERED);
+        let mut lines = vec![format!(
+            "{to} answered {} UTC · goes by itself {} UTC",
+            at(&t.ended),
+            at(&goes)
+        )];
+        if t.state != "TASK_STATE_COMPLETED" && !t.answered.is_empty() {
+            lines.push(line(&first_sentence(&t.answered), 90));
+        }
+        (
+            lines,
+            serde_json::json!([
+                { "label": DISMISS, "means": "yes", "steps": [{ "says": "dismissed" }] },
+            ]),
+        )
+    };
+    if more > 0 {
+        lines.push(format!("and {more} more waiting"));
+    }
+    serde_json::json!({
+        "id": id, "component": "Approval", "title": line(&turn_title(c, t), 90), "says": lines.join("\n"),
+        "options": options,
+        "value": { "@path": format!("/{id}") },
+        "action": { "event": { "name": "decided", "context": {
+            "to": c.did, "collection": c.id, "stands": { "@path": format!("/{id}") },
+        } } },
+    })
 }
 
 /// 「[Opus 5.5] How many collections the Roll holds: Apple lets a Live Activity's state be 4 KB.」
@@ -305,13 +403,51 @@ pub fn ended(says: &str) -> serde_json::Value {
     )
 }
 
+/// 「[Fable 5.2] Who a collection goes to: the agent's name, and the node that runs it where the node said its name.」
+fn goes_to(c: &Collected) -> String {
+    if c.node_name.is_empty() {
+        c.to.clone()
+    } else {
+        format!("{} on {}", c.to, c.node_name)
+    }
+}
+
+/// 「[Fable 5.2] Who said it, by name. A key is never shown: where laye holds no name for who said it,」
+/// 「[Fable 5.2] the line says so.」
+fn said_by(c: &Collected) -> String {
+    let from = c
+        .waiting
+        .first()
+        .map_or(c.from.as_str(), |s| s.from.as_str());
+    if from.is_empty() || from.starts_with("did:") {
+        "a sender with no name".to_string()
+    } else {
+        from.to_string()
+    }
+}
+
+// "even if we dedicate just one line to it, we would have all of this."
+/// 「[Fable 5.2] One line of a collection: who it goes to, which node that agent is on, who said it, and」
+/// 「[Fable 5.2] when it goes out by itself.」
+fn whose_line(c: &Collected) -> String {
+    let by_itself = match (c.due.get(11..16), c.waiting.iter().all(|s| s.approval())) {
+        (Some(at), false) => format!("by itself {at} UTC"),
+        _ => "not by itself".to_string(),
+    };
+    format!("to {} · from {} · {by_itself}", goes_to(c), said_by(c))
+}
+
 /// 「[Opus 5.5] One collection as an Approval: what it says first as its title, the rest a line each, and」
 /// 「[Opus 5.5] its options.」
 fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
     let mut said = c.waiting.iter().map(|s| line(&s.says, 90));
-    let title = said.next().unwrap_or_default();
+    // 「[Fable 5.2] The island draws one after the lead as its title alone: the title says who it goes to.」
+    let title = line(
+        &format!("{}: {}", goes_to(c), said.next().unwrap_or_default()),
+        90,
+    );
     let rest: Vec<String> = said.collect();
-    let mut lines: Vec<String> = if rest.len() <= 3 {
+    let rest: Vec<String> = if rest.len() <= 3 {
         rest
     } else {
         let n = rest.len() - 2;
@@ -320,19 +456,32 @@ fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
             .chain(std::iter::once(format!("and {n} more")))
             .collect()
     };
+    let mut lines: Vec<String> = std::iter::once(whose_line(c)).chain(rest).collect();
     if more > 0 {
         lines.push(format!("and {more} more waiting"));
     }
+    // "I dont want to see fake data"
+    // "i dont want to see one single edge case that i will not walk"
+    // "i want to see that i confirmed releasing something"
+    //
+    // 「[Fable 5.2] The island says an option's first step once its press is done (ios-common, Shown.swift).」
+    let to = goes_to(c);
+    let done = |says: String| serde_json::json!([{ "says": says }]);
+    // "the turn that follows from releasing, the live activity needs to remain on screen until that turn has actually ended, that is the true end, not me releasing but the full end of it"
+    //
+    // 「[Fable 5.2] A release settles as "stands": the island leaves its activity standing after the」
+    // 「[Fable 5.2] press (ios-common, WaitsPress.swift), and laye says what stands next.」
+    let stands = |says: String| serde_json::json!([{ "says": says, "settles": "stands" }]);
     let options = if c.waiting.iter().all(|s| s.approval()) {
         serde_json::json!([
-            { "label": APPROVE, "means": "yes" },
-            { "label": DENY, "means": "no" },
+            { "label": APPROVE, "means": "yes", "steps": stands(format!("approved for {to}")) },
+            { "label": DENY, "means": "no", "steps": done(format!("denied for {to}")) },
         ])
     } else {
         serde_json::json!([
-            { "label": SEND_NOW, "means": "yes" },
-            { "label": DELAY, "mark": "later" },
-            { "label": CANCEL, "means": "no" },
+            { "label": SEND_NOW, "means": "yes", "steps": stands(format!("released to {to}")) },
+            { "label": DELAY, "mark": "later", "steps": done(format!("put later for {to}")) },
+            { "label": CANCEL, "means": "no", "steps": done(format!("cancelled, nothing goes to {to}")) },
         ])
     };
     serde_json::json!({
@@ -351,6 +500,7 @@ pub const DELAY: &str = "delay";
 pub const CANCEL: &str = "cancel";
 pub const APPROVE: &str = "approve";
 pub const DENY: &str = "deny";
+pub const DISMISS: &str = "dismiss";
 
 /// 「[Opus 5.5] The act an option laye said is, or none for one it did not say.」
 pub fn act_of(option: &str) -> Option<&'static str> {
@@ -358,6 +508,7 @@ pub fn act_of(option: &str) -> Option<&'static str> {
         SEND_NOW | APPROVE => Some("release"),
         DELAY => Some("later"),
         CANCEL | DENY => Some("cancel"),
+        DISMISS => Some("dismiss"),
         _ => None,
     }
 }
@@ -479,10 +630,14 @@ pub async fn show(
 ) -> (Vec<String>, Vec<serde_json::Value>) {
     let mut failed = Vec::new();
     let mut done = Vec::new();
-    let all = match held.all().await {
+    let mut all = match held.all().await {
         Ok(all) => all,
         Err(why) => return (vec![why], done),
     };
+    // "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
+    for c in &mut all {
+        c.without_gone(now);
+    }
     let stands: Vec<(String, Stands)> = match held.kept.under(STANDS).await {
         Ok(kvs) => kvs
             .into_iter()
@@ -498,7 +653,10 @@ pub async fn show(
     // 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
     // 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
     let mut on: Vec<(String, Vec<String>, Vec<&Collected>)> = Vec::new();
-    for c in all.iter().filter(|c| !c.waiting.is_empty()) {
+    for c in all
+        .iter()
+        .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
+    {
         for route in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
             let person = match people::human(held.kept, &route).await {
                 Ok(id) => id,
@@ -729,7 +887,7 @@ mod tests {
         &state["a2ui"][0]["createSurface"]
     }
 
-    fn component<'a>(state: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    pub(super) fn component<'a>(state: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
         created(state)["components"]
             .as_array()
             .unwrap()
@@ -762,8 +920,8 @@ mod tests {
             component(&state, "roll")["children"],
             serde_json::json!(["c0", "c1"])
         );
-        assert_eq!(component(&state, "c0")["title"], "goes out next");
-        assert_eq!(component(&state, "c1")["title"], "goes out later");
+        assert_eq!(component(&state, "c0")["title"], "Cumulus: goes out next");
+        assert_eq!(component(&state, "c1")["title"], "Cumulus: goes out later");
         assert_eq!(
             created(&state)["metadata"]["due"],
             secs_of("2026-11-28T09:00:00Z") as u64
@@ -771,14 +929,17 @@ mod tests {
     }
 
     #[test]
-    fn what_is_said_is_shown_without_who_or_how_many() {
+    fn what_leads_is_what_is_said_and_who_is_one_line_under_it() {
         let one = waiting("a", "2026-11-28T09:00:00Z", &["Fuck here, about laye"]);
         let state = shown(&[&one]).unwrap();
         assert_eq!(
             created(&state)["dataModel"]["title"],
             "Fuck here, about laye"
         );
-        assert_eq!(component(&state, "c0")["says"], "");
+        assert_eq!(
+            component(&state, "c0")["says"],
+            "to Cumulus · from Fuck · by itself 09:00 UTC"
+        );
     }
 
     #[test]
@@ -919,12 +1080,40 @@ mod tests {
     fn past_three_lines_after_it_is_said_as_how_many_more() {
         let c = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3", "4", "5"]);
         let state = shown(&[&c]).unwrap();
-        assert_eq!(component(&state, "c0")["title"], "0");
-        assert_eq!(component(&state, "c0")["says"], "1\n2\nand 3 more");
+        assert_eq!(component(&state, "c0")["title"], "Cumulus: 0");
+        assert_eq!(
+            component(&state, "c0")["says"],
+            "to Cumulus · from Fuck · by itself 09:00 UTC\n1\n2\nand 3 more"
+        );
         let four = waiting("a", "2026-11-28T09:00:00Z", &["0", "1", "2", "3"]);
         assert_eq!(
             component(&shown(&[&four]).unwrap(), "c0")["says"],
-            "1\n2\n3"
+            "to Cumulus · from Fuck · by itself 09:00 UTC\n1\n2\n3"
+        );
+    }
+
+    // "even if we dedicate just one line to it, we would have all of this."
+    #[test]
+    fn each_one_says_who_it_goes_to_on_which_node_from_whom_and_when() {
+        let mut c = waiting("a", "2026-12-13T13:14:44Z", &["which machine are you on?"]);
+        c.to = "Node Agent".into();
+        c.node = true;
+        c.node_name = "t.sbvh.nl".into();
+        c.waiting[0].from = "did:key:z6MkjobfWJaAgN15skqAe74aCfFRo8xSFEAgoUjQPfH6vVUA".into();
+        let state = shown(&[&c]).unwrap();
+        assert_eq!(
+            component(&state, "c0")["title"],
+            "Node Agent on t.sbvh.nl: which machine are you on?"
+        );
+        assert_eq!(
+            component(&state, "c0")["says"],
+            "to Node Agent on t.sbvh.nl · from a sender with no name · by itself 13:14 UTC"
+        );
+        let mut quiet = waiting("b", "", &["merged"]);
+        quiet.to = "Lamplighter".into();
+        assert_eq!(
+            component(&shown(&[&quiet]).unwrap(), "c0")["says"],
+            "to Lamplighter · from Fuck · not by itself"
         );
     }
 
@@ -1009,5 +1198,204 @@ mod tests {
         assert!(!a_token("short"));
         assert!(!a_token(&"AB".repeat(32)));
         assert!(!a_token(&format!("{}/../x", "ab".repeat(32))));
+    }
+}
+
+// "I dont want to see fake data"
+// "i dont want to see one single edge case that i will not walk"
+// "i want to see that i confirmed releasing something"
+//
+// 「[Fable 5.2] What laye says to the island in each case a person meets, written by the code that says it」
+// 「[Fable 5.2] (island-cases.json beside this crate). The island's own check draws that file, so the picture」
+// 「[Fable 5.2] a person judges is of what laye sends. The test fails when the file and the code differ;」
+// 「[Fable 5.2] LAYE_WRITE_ISLAND_CASES=1 writes it anew.」
+#[cfg(test)]
+#[allow(clippy::indexing_slicing, clippy::unwrap_used)]
+mod cases {
+    use super::tests::component;
+    use super::*;
+    use crate::collected::Said as Spoken;
+
+    fn waits(id: &str, to: &str, node: &str, from: &str, due: &str, says: &str) -> Collected {
+        Collected {
+            id: id.into(),
+            to: to.into(),
+            did: format!("did:key:z{to}"),
+            due: due.into(),
+            node: !node.is_empty(),
+            node_name: node.into(),
+            waiting: vec![Spoken {
+                from: from.into(),
+                says: says.into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn said() -> serde_json::Value {
+        let first = waits(
+            "a",
+            "Lamplighter",
+            "q.sbvh.nl",
+            "Nodefault",
+            "2026-12-13T12:07:34Z",
+            "Say in one sentence which machine you run on and what the hostname command prints.",
+        );
+        let second = waits(
+            "b",
+            "Node Agent",
+            "t.localhost",
+            "Nodefault",
+            "2026-12-13T13:14:44Z",
+            "In one sentence: which machine are you on, and what is your working directory?",
+        );
+        // 「[Fable 5.2] One message, walked from waiting to gone; then two waiting. The answer is the one T's」
+        // 「[Fable 5.2] Node Agent gave on 2026-12-13. The event is the one laye sends Apple with the state.」
+        let turns = |ended: &str| {
+            let mut turn = Turning {
+                tasks: vec!["t".into()],
+                says: second.waiting.first().unwrap().says.clone(),
+                since: "2026-12-13T09:56:10Z".into(),
+                ..Turning::default()
+            };
+            if !ended.is_empty() {
+                turn.ended = ended.into();
+                turn.state = "TASK_STATE_COMPLETED".into();
+                turn.answered = "I'm on the machine `t` (x86_64 Linux, kernel 6.18.66), and my working directory is `/var/lib/qntx/.qntx/agents/root/work`.".into();
+            }
+            let mut c = second.clone();
+            c.waiting.clear();
+            c.turning = vec![turn];
+            c
+        };
+        let (runs, answered) = (turns(""), turns("2026-12-13T09:56:23Z"));
+        let at = crate::collected::secs;
+        serde_json::json!([
+            // 「[Fable 5.2] `at` is the moment each case is seen at, so whoever draws it draws the time left」
+            // 「[Fable 5.2] as it was then: 07:14:44 is when T's say was collected, 09:56:10 when it was released,」
+            // 「[Fable 5.2] 09:56:23 when its turn ended.」
+            { "case": "a message waits", "event": "start", "at": at("2026-12-13T07:14:44Z"), "state": shown(&[&second]).unwrap() },
+            { "case": "it was released: its turn runs", "event": "update", "at": at("2026-12-13T09:56:10Z"), "state": shown(&[&runs]).unwrap() },
+            { "case": "its turn ended: what the agent answered", "event": "update", "at": at("2026-12-13T09:56:23Z"), "state": shown(&[&answered]).unwrap() },
+            { "case": "the answer was dismissed, or 25 minutes passed", "event": "end", "at": at("2026-12-13T10:21:23Z"), "state": ended("nothing waits") },
+            { "case": "two messages wait", "event": "start", "at": at("2026-12-13T07:14:44Z"), "state": shown(&[&first, &second]).unwrap() },
+        ])
+    }
+
+    // "the turn that follows from releasing, the live activity needs to remain on screen until that turn has actually ended, that is the true end, not me releasing but the full end of it"
+    #[test]
+    fn what_was_released_stands_while_its_turn_runs() {
+        let mut c = waits(
+            "a",
+            "Node Agent",
+            "t.localhost",
+            "Nodefault",
+            "",
+            "which machine?",
+        );
+        c.waiting.clear();
+        assert!(shown(&[&c]).is_none());
+        c.turning = vec![Turning {
+            tasks: vec!["t".into()],
+            says: "which machine?".into(),
+            since: "2026-12-13T09:56:10Z".into(),
+            ..Turning::default()
+        }];
+        let state = shown(&[&c]).unwrap();
+        let one = component(&state, "c0");
+        assert_eq!(one["title"], "Node Agent on t.localhost: which machine?");
+        assert_eq!(
+            one["says"],
+            "released to Node Agent on t.localhost · its turn runs since 09:56 UTC"
+        );
+        assert_eq!(one["options"], serde_json::json!([]));
+    }
+
+    // "and i see the first sentence of the last message of an agent in the live activity as the last thing"
+    // "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
+    #[test]
+    fn a_turn_that_ended_stands_as_the_agents_first_sentence_to_dismiss_for_25_minutes() {
+        let mut c = waits(
+            "a",
+            "Node Agent",
+            "t.localhost",
+            "Nodefault",
+            "",
+            "which machine?",
+        );
+        c.waiting.clear();
+        c.turning = vec![Turning {
+            tasks: vec!["t".into()],
+            says: "which machine?".into(),
+            since: "2026-12-13T09:56:10Z".into(),
+            ended: "2026-12-13T09:56:23Z".into(),
+            state: "TASK_STATE_COMPLETED".into(),
+            answered: "I am on t. My working directory is /var/lib/qntx.\nMore.".into(),
+        }];
+        let state = shown(&[&c]).unwrap();
+        let one = component(&state, "c0");
+        assert_eq!(one["title"], "Node Agent on t.localhost: I am on t.");
+        assert_eq!(
+            state["a2ui"][0]["createSurface"]["dataModel"]["title"],
+            "I am on t."
+        );
+        assert_eq!(
+            one["says"],
+            "Node Agent on t.localhost answered 09:56 UTC · goes by itself 10:21 UTC"
+        );
+        assert_eq!(one["options"][0]["label"], DISMISS);
+        assert_eq!(act_of(DISMISS), Some("dismiss"));
+        let ended = crate::collected::secs("2026-12-13T09:56:23Z");
+        let mut at_24 = c.clone();
+        at_24.without_gone(ended + 24 * 60);
+        assert_eq!(at_24.turning.len(), 1);
+        let mut at_25 = c.clone();
+        at_25.without_gone(ended + 25 * 60);
+        assert!(at_25.turning.is_empty());
+        assert!(shown(&[&at_25]).is_none());
+    }
+
+    #[test]
+    fn once_pressed_each_option_says_what_became_of_it() {
+        let one = waits(
+            "a",
+            "Lamplighter",
+            "q.sbvh.nl",
+            "Nodefault",
+            "2026-12-13T12:07:34Z",
+            "hello",
+        );
+        let state = shown(&[&one]).unwrap();
+        let said: Vec<String> = state["a2ui"][0]["createSurface"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["component"] == "Approval")
+            .flat_map(|c| c["options"].as_array().unwrap().clone())
+            .map(|o| o["steps"][0]["says"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "released to Lamplighter on q.sbvh.nl",
+                "put later for Lamplighter on q.sbvh.nl",
+                "cancelled, nothing goes to Lamplighter on q.sbvh.nl"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cases_the_island_draws_are_what_this_code_says() {
+        let now = format!("{}\n", serde_json::to_string_pretty(&said()).unwrap());
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/island-cases.json");
+        if std::env::var("LAYE_WRITE_ISLAND_CASES").is_ok() {
+            std::fs::write(path, &now).unwrap();
+        }
+        let kept = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            kept == now,
+            "island-cases.json is not what island.rs says now: LAYE_WRITE_ISLAND_CASES=1 writes it"
+        );
     }
 }

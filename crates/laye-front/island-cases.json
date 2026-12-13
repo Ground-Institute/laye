@@ -1,0 +1,403 @@
+[
+  {
+    "at": 1797146084,
+    "case": "a message waits",
+    "event": "start",
+    "state": {
+      "a2ui": [
+        {
+          "createSurface": {
+            "catalogId": "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json",
+            "components": [
+              {
+                "child": "roll",
+                "component": "Pill",
+                "id": "root",
+                "title": {
+                  "@path": "/title"
+                }
+              },
+              {
+                "children": [
+                  "c0"
+                ],
+                "component": "Roll",
+                "id": "roll"
+              },
+              {
+                "action": {
+                  "event": {
+                    "context": {
+                      "collection": "b",
+                      "stands": {
+                        "@path": "/c0"
+                      },
+                      "to": "did:key:zNode Agent"
+                    },
+                    "name": "decided"
+                  }
+                },
+                "component": "Approval",
+                "id": "c0",
+                "options": [
+                  {
+                    "label": "send now",
+                    "means": "yes",
+                    "steps": [
+                      {
+                        "says": "released to Node Agent on t.localhost",
+                        "settles": "stands"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "delay",
+                    "mark": "later",
+                    "steps": [
+                      {
+                        "says": "put later for Node Agent on t.localhost"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "cancel",
+                    "means": "no",
+                    "steps": [
+                      {
+                        "says": "cancelled, nothing goes to Node Agent on t.localhost"
+                      }
+                    ]
+                  }
+                ],
+                "says": "to Node Agent on t.localhost · from Nodefault · by itself 13:14 UTC",
+                "title": "Node Agent on t.localhost: In one sentence: which machine are you on, and what is your wor…",
+                "value": {
+                  "@path": "/c0"
+                }
+              }
+            ],
+            "dataModel": {
+              "title": "In one sentence: which machine are you on, and what is your working directory?"
+            },
+            "metadata": {
+              "due": 1797167684
+            },
+            "surfaceId": "laye/waits"
+          },
+          "version": "1.0"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1797155770,
+    "case": "it was released: its turn runs",
+    "event": "update",
+    "state": {
+      "a2ui": [
+        {
+          "createSurface": {
+            "catalogId": "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json",
+            "components": [
+              {
+                "child": "roll",
+                "component": "Pill",
+                "id": "root",
+                "title": {
+                  "@path": "/title"
+                }
+              },
+              {
+                "children": [
+                  "c0"
+                ],
+                "component": "Roll",
+                "id": "roll"
+              },
+              {
+                "action": {
+                  "event": {
+                    "context": {
+                      "collection": "b",
+                      "stands": {
+                        "@path": "/c0"
+                      },
+                      "to": "did:key:zNode Agent"
+                    },
+                    "name": "decided"
+                  }
+                },
+                "component": "Approval",
+                "id": "c0",
+                "options": [],
+                "says": "released to Node Agent on t.localhost · its turn runs since 09:56 UTC",
+                "title": "Node Agent on t.localhost: In one sentence: which machine are you on, and what is your wor…",
+                "value": {
+                  "@path": "/c0"
+                }
+              }
+            ],
+            "dataModel": {
+              "title": "Node Agent on t.localhost: In one sentence: which machine are you on, and what is your working directory?"
+            },
+            "metadata": {
+              "due": 0
+            },
+            "surfaceId": "laye/waits"
+          },
+          "version": "1.0"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1797155783,
+    "case": "its turn ended: what the agent answered",
+    "event": "update",
+    "state": {
+      "a2ui": [
+        {
+          "createSurface": {
+            "catalogId": "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json",
+            "components": [
+              {
+                "child": "roll",
+                "component": "Pill",
+                "id": "root",
+                "title": {
+                  "@path": "/title"
+                }
+              },
+              {
+                "children": [
+                  "c0"
+                ],
+                "component": "Roll",
+                "id": "roll"
+              },
+              {
+                "action": {
+                  "event": {
+                    "context": {
+                      "collection": "b",
+                      "stands": {
+                        "@path": "/c0"
+                      },
+                      "to": "did:key:zNode Agent"
+                    },
+                    "name": "decided"
+                  }
+                },
+                "component": "Approval",
+                "id": "c0",
+                "options": [
+                  {
+                    "label": "dismiss",
+                    "means": "yes",
+                    "steps": [
+                      {
+                        "says": "dismissed"
+                      }
+                    ]
+                  }
+                ],
+                "says": "Node Agent on t.localhost answered 09:56 UTC · goes by itself 10:21 UTC",
+                "title": "Node Agent on t.localhost: I'm on the machine `t` (x86_64 Linux, kernel 6.18.66), and my w…",
+                "value": {
+                  "@path": "/c0"
+                }
+              }
+            ],
+            "dataModel": {
+              "title": "I'm on the machine `t` (x86_64 Linux, kernel 6.18.66), and my working directory is `/var/lib/qntx/.qntx/agents/root/work`."
+            },
+            "metadata": {
+              "due": 1797157283
+            },
+            "surfaceId": "laye/waits"
+          },
+          "version": "1.0"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1797157283,
+    "case": "the answer was dismissed, or 25 minutes passed",
+    "event": "end",
+    "state": {
+      "a2ui": [
+        {
+          "createSurface": {
+            "catalogId": "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json",
+            "components": [
+              {
+                "child": "roll",
+                "component": "Pill",
+                "id": "root",
+                "title": {
+                  "@path": "/title"
+                }
+              },
+              {
+                "children": [],
+                "component": "Roll",
+                "id": "roll"
+              }
+            ],
+            "dataModel": {
+              "title": "nothing waits"
+            },
+            "metadata": {
+              "due": 0
+            },
+            "surfaceId": "laye/waits"
+          },
+          "version": "1.0"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1797146084,
+    "case": "two messages wait",
+    "event": "start",
+    "state": {
+      "a2ui": [
+        {
+          "createSurface": {
+            "catalogId": "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json",
+            "components": [
+              {
+                "child": "roll",
+                "component": "Pill",
+                "id": "root",
+                "title": {
+                  "@path": "/title"
+                }
+              },
+              {
+                "children": [
+                  "c0",
+                  "c1"
+                ],
+                "component": "Roll",
+                "id": "roll"
+              },
+              {
+                "action": {
+                  "event": {
+                    "context": {
+                      "collection": "a",
+                      "stands": {
+                        "@path": "/c0"
+                      },
+                      "to": "did:key:zLamplighter"
+                    },
+                    "name": "decided"
+                  }
+                },
+                "component": "Approval",
+                "id": "c0",
+                "options": [
+                  {
+                    "label": "send now",
+                    "means": "yes",
+                    "steps": [
+                      {
+                        "says": "released to Lamplighter on q.sbvh.nl",
+                        "settles": "stands"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "delay",
+                    "mark": "later",
+                    "steps": [
+                      {
+                        "says": "put later for Lamplighter on q.sbvh.nl"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "cancel",
+                    "means": "no",
+                    "steps": [
+                      {
+                        "says": "cancelled, nothing goes to Lamplighter on q.sbvh.nl"
+                      }
+                    ]
+                  }
+                ],
+                "says": "to Lamplighter on q.sbvh.nl · from Nodefault · by itself 12:07 UTC",
+                "title": "Lamplighter on q.sbvh.nl: Say in one sentence which machine you run on and what the hostna…",
+                "value": {
+                  "@path": "/c0"
+                }
+              },
+              {
+                "action": {
+                  "event": {
+                    "context": {
+                      "collection": "b",
+                      "stands": {
+                        "@path": "/c1"
+                      },
+                      "to": "did:key:zNode Agent"
+                    },
+                    "name": "decided"
+                  }
+                },
+                "component": "Approval",
+                "id": "c1",
+                "options": [
+                  {
+                    "label": "send now",
+                    "means": "yes",
+                    "steps": [
+                      {
+                        "says": "released to Node Agent on t.localhost",
+                        "settles": "stands"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "delay",
+                    "mark": "later",
+                    "steps": [
+                      {
+                        "says": "put later for Node Agent on t.localhost"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "cancel",
+                    "means": "no",
+                    "steps": [
+                      {
+                        "says": "cancelled, nothing goes to Node Agent on t.localhost"
+                      }
+                    ]
+                  }
+                ],
+                "says": "to Node Agent on t.localhost · from Nodefault · by itself 13:14 UTC",
+                "title": "Node Agent on t.localhost: In one sentence: which machine are you on, and what is your wor…",
+                "value": {
+                  "@path": "/c1"
+                }
+              }
+            ],
+            "dataModel": {
+              "title": "Say in one sentence which machine you run on and what the hostname command prints."
+            },
+            "metadata": {
+              "due": 1797163654
+            },
+            "surfaceId": "laye/waits"
+          },
+          "version": "1.0"
+        }
+      ]
+    }
+  }
+]

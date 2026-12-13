@@ -35,6 +35,10 @@ struct File {
     apns: Option<laye_front::apns::ApnsAt>,
     #[serde(default)]
     pack_nodes: Vec<String>,
+    /// 「[Fable 5.2] Where each of pack_nodes takes what is released for its own agent: its」
+    /// 「[Fable 5.2] did:key, and its origin as laye reaches it.」
+    #[serde(default)]
+    pack_at: std::collections::BTreeMap<String, String>,
     /// The file `ground laye json` wrote: what ground's pbt says of this laye.
     #[serde(default)]
     governed_by: Option<PathBuf>,
@@ -192,6 +196,11 @@ async fn main() {
             web: file.web,
             apns: file.apns,
             pack_nodes: file.pack_nodes,
+            pack_at: file
+                .pack_at
+                .into_iter()
+                .map(|(did, origin)| (did, origin.trim_end_matches('/').to_string()))
+                .collect(),
             governed,
             provenance: file.provenance.map(|at| laye_front::ProvenanceAt {
                 origin: at.origin.trim_end_matches('/').to_string(),

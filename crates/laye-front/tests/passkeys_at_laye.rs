@@ -280,6 +280,7 @@ async fn laye_behind(
             web: None,
             apns: None,
             pack_nodes: Vec::new(),
+            pack_at: std::collections::BTreeMap::new(),
             governed: administrator.map(|who| laye_front::Governed {
                 url: AT_RP.into(),
                 org: "Ground-Institute".into(),
