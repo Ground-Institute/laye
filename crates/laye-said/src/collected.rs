@@ -263,19 +263,19 @@ pub struct Whose {
 /// 「[Fable 5.2] A release and the turn it became, kept with the collection it was released from.」
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Turning {
-    /// The Tasks of the says that were released together.
+    /// 「[Fable 5.2] The Tasks of the says that were released together.」
     pub tasks: Vec<String>,
-    /// What was released, the first of it.
+    /// 「[Fable 5.2] What was released, the first of it.」
     pub says: String,
-    /// When it was released.
+    /// 「[Fable 5.2] When it was released.」
     pub since: String,
-    /// When the turn ended; empty while it runs.
+    /// 「[Fable 5.2] When the turn ended; empty while it runs.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ended: String,
-    /// TASK_STATE_*, as the node said the turn ended.
+    /// 「[Fable 5.2] TASK_STATE_*, as the node said the turn ended.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub state: String,
-    /// What the agent answered, its beginning.
+    /// 「[Fable 5.2] What the agent answered, its beginning.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub answered: String,
 }
