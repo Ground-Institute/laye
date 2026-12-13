@@ -237,6 +237,10 @@ pub struct Collected {
     /// 「[Fable 5.2] The name the node that runs the agent says of itself, as it handed this.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_name: String,
+    /// 「[Fable 5.2] What was released from it and has not been dismissed: each turn that runs, and」
+    /// 「[Fable 5.2] each that ended with what the agent answered.」
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turning: Vec<Turning>,
 }
 
 /// Whose a collected thing is, past who it is for: the person who sees it,
@@ -250,6 +254,44 @@ pub struct Whose {
     pub node_did: String,
     /// 「[Fable 5.2] The name that node says of itself.」
     pub node_name: String,
+}
+
+// "the turn that follows from releasing, the live activity needs to remain on screen until that turn has actually ended, that is the true end, not me releasing but the full end of it"
+// "and i see the first sentence of the last message of an agent in the live activity as the last thing"
+// "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
+//
+/// 「[Fable 5.2] A release and the turn it became, kept with the collection it was released from.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Turning {
+    /// The Tasks of the says that were released together.
+    pub tasks: Vec<String>,
+    /// What was released, the first of it.
+    pub says: String,
+    /// When it was released.
+    pub since: String,
+    /// When the turn ended; empty while it runs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ended: String,
+    /// TASK_STATE_*, as the node said the turn ended.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// What the agent answered, its beginning.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answered: String,
+}
+
+// "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
+pub const STANDS_ANSWERED: u64 = 25 * 60;
+
+/// 「[Fable 5.2] How much of an answer is kept with the collection: the island shows its first sentence.」
+const ANSWER_KEPT: usize = 600;
+
+impl Collected {
+    /// 「[Fable 5.2] Without the turns that ended longer ago than STANDS_ANSWERED.」
+    pub fn without_gone(&mut self, now: u64) {
+        self.turning
+            .retain(|t| t.ended.is_empty() || secs(&t.ended) + STANDS_ANSWERED > now);
+    }
 }
 
 /// A Task laye answered with, and where it is.
@@ -618,6 +660,8 @@ pub enum Act {
     Later,
     /// Never delivered: one thing by its id, or all of it.
     Cancel { id: Option<String> },
+    /// 「[Fable 5.2] The turns that ended, with what was answered, are seen: they go.」
+    Dismiss,
     /// What one thing says, from now on.
     Edit { id: String, says: String },
 }
@@ -643,6 +687,7 @@ fn touches(c: &Collected, act: &Act) -> bool {
         Act::Release { .. } | Act::Cancel { id: None } | Act::Hold { .. } | Act::Later => {
             !c.waiting.is_empty()
         }
+        Act::Dismiss => c.turning.iter().any(|t| !t.ended.is_empty()),
     }
 }
 
@@ -1005,6 +1050,15 @@ impl<K: Store> Collections<'_, K> {
             match act {
                 Act::Hold { until } => held.held_until = stamp(*until),
                 Act::Later => held.held_until = stamp(held.due_at().max(now) + WAIT),
+                Act::Dismiss => {
+                    if !held.turning.iter().any(|t| !t.ended.is_empty()) {
+                        return Err(not_done(
+                            format!("no turn of {} has ended to dismiss", held.to),
+                            "",
+                        ));
+                    }
+                    held.turning.retain(|t| t.ended.is_empty());
+                }
                 Act::Edit { id, says } => {
                     let one = held
                         .waiting
@@ -1138,6 +1192,16 @@ impl<K: Store> Collections<'_, K> {
             node: held.node,
             node_did: held.node_did.clone(),
         };
+        // 「[Fable 5.2] Only where a node runs the turn and says how it ended (turned): anything else」
+        // 「[Fable 5.2] would stand as running with nobody to say it ended.」
+        if held.node && !news.tasks.is_empty() {
+            held.turning.push(Turning {
+                tasks: news.tasks.clone(),
+                says: going.first().map(|s| s.says.clone()).unwrap_or_default(),
+                since: stamp(now),
+                ..Turning::default()
+            });
+        }
         let mut ops = vec![Op::Put(format!("{NEWS}{id}"), to_json(&news)?)];
         for one in going {
             ops.push(
@@ -1245,7 +1309,13 @@ impl<K: Store> Collections<'_, K> {
     /// 「[Fable 5.2] How the turn a released say became stands or ended, as the node that ran」
     /// 「[Fable 5.2] it says: kept on the say's own Task, so whoever said it asks after that」
     /// 「[Fable 5.2] one Task and is told what came of it. Whether laye keeps such a Task.」
-    pub async fn turned(&self, id: &str, state: &str, says: &str) -> Result<bool, String> {
+    pub async fn turned(
+        &self,
+        id: &str,
+        state: &str,
+        says: &str,
+        now: u64,
+    ) -> Result<bool, String> {
         let Some(mut tasked) = self.task(id).await? else {
             return Ok(false);
         };
@@ -1257,6 +1327,36 @@ impl<K: Store> Collections<'_, K> {
                 vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?)],
             )
             .await?;
+        // 「[Fable 5.2] The release this Task was part of ended here: it stands with what the agent answered.」
+        if state != "TASK_STATE_WORKING" && state != "TASK_STATE_SUBMITTED" {
+            let runs = |t: &Turning| t.ended.is_empty() && t.tasks.iter().any(|task| task == id);
+            for _ in 0..TRIES {
+                let Some(mut kept) = self
+                    .of(&tasked.did)
+                    .await?
+                    .into_iter()
+                    .find(|k| k.c.turning.iter().any(runs))
+                else {
+                    break;
+                };
+                for turn in kept.c.turning.iter_mut().filter(|t| runs(t)) {
+                    turn.ended = stamp(now);
+                    turn.state = state.into();
+                    turn.answered = says.chars().take(ANSWER_KEPT).collect();
+                }
+                kept.c.without_gone(now);
+                if self
+                    .kept
+                    .txn(
+                        &[(&kept.key, kept.revision)],
+                        vec![Op::Put(kept.key.clone(), to_json(&kept.c)?)],
+                    )
+                    .await?
+                {
+                    break;
+                }
+            }
+        }
         Ok(true)
     }
 
@@ -1506,6 +1606,7 @@ pub fn press(
         },
         "later" => Act::Later,
         "cancel" => Act::Cancel { id: asked.id },
+        "dismiss" => Act::Dismiss,
         "hold" => match asked.until.as_deref().map(secs) {
             Some(until) if until > 0 => Act::Hold { until },
             _ => return Err((400, "hold takes until, as RFC 3339".into())),
@@ -1517,7 +1618,7 @@ pub fn press(
         other => {
             return Err((
                 400,
-                format!("{other:?} is no act: release, hold, later, cancel, edit"),
+                format!("{other:?} is no act: release, hold, later, cancel, dismiss, edit"),
             ));
         }
     };

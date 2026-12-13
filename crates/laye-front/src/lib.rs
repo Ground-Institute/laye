@@ -2912,7 +2912,7 @@ async fn turned(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Respo
     };
     let mut kept = 0;
     for id in &asked.tasks {
-        match held.turned(id, &asked.state, &asked.says).await {
+        match held.turned(id, &asked.state, &asked.says, now()).await {
             Ok(true) => kept += 1,
             Ok(false) => {}
             Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
