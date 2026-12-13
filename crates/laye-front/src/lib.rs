@@ -2939,7 +2939,6 @@ struct ConnectorSaid {
     /// Said to QNTX's own agent: what is released goes to QNTX (hand_to_node).
     #[serde(default)]
     node: bool,
-    // "which node that agent is on"
     /// 「[Fable 5.2] The name the node that hands this says of itself.」
     #[serde(default)]
     node_name: String,
