@@ -60,6 +60,7 @@ fn config(qntx: SocketAddr, dir: &std::path::Path, governed: Option<Governed>) -
         web: None,
         apns: None,
         pack_nodes: Vec::new(),
+        pack_at: std::collections::BTreeMap::new(),
         governed,
         provenance: None,
         c: None,

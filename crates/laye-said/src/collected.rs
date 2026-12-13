@@ -229,6 +229,11 @@ pub struct Collected {
     /// released goes to the node, which runs it as the agent's turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub node: bool,
+    // "no, laye should be the only way"
+    /// 「[Fable 5.2] The node that runs the agent, by its did:key, where it is not the one」
+    /// 「[Fable 5.2] laye stands in front of: what is released goes to that node.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node_did: String,
 }
 
 /// Whose a collected thing is, past who it is for: the person who sees it,
@@ -238,6 +243,8 @@ pub struct Whose {
     pub person: String,
     pub node: bool,
     pub quiet: bool,
+    /// 「[Fable 5.2] The node that runs the agent, where it is not the one laye stands in front of.」
+    pub node_did: String,
 }
 
 /// A Task laye answered with, and where it is.
@@ -291,6 +298,9 @@ pub struct News {
     /// For the node's own agent: laye hands it to the node (lib.rs, hand_to_node).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub node: bool,
+    /// 「[Fable 5.2] The node it is handed to, where it is not the one laye stands in front of.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node_did: String,
 }
 
 pub fn stamp(at: u64) -> String {
@@ -758,6 +768,17 @@ impl<K: Store> Collections<'_, K> {
         whose: &Whose,
         now: u64,
     ) -> Result<Tasked, String> {
+        // 「[Fable 5.2] An agent is one node's: what waits for it at another node's hand is」
+        // 「[Fable 5.2] not added to, so what is released never goes to a node that does not run it.」
+        if whose.node {
+            for kept in self.of(did).await? {
+                if kept.c.node && kept.c.node_did != whose.node_did {
+                    return Err(format!(
+                        "{called} is the agent of another node than the one that hands this: it was not collected"
+                    ));
+                }
+            }
+        }
         let task = task_id();
         let as_itself = crate::wire::as_itself(says);
         let as_said = if as_itself == says {
@@ -788,6 +809,9 @@ impl<K: Store> Collections<'_, K> {
                 held.person = whose.person.clone();
             }
             held.node |= whose.node;
+            if whose.node {
+                held.node_did = whose.node_did.clone();
+            }
             held.settle();
             let tasked = Tasked {
                 id: task.clone(),
@@ -1106,6 +1130,7 @@ impl<K: Store> Collections<'_, K> {
                 .collect(),
             until: now + ON_THE_ROW,
             node: held.node,
+            node_did: held.node_did.clone(),
         };
         let mut ops = vec![Op::Put(format!("{NEWS}{id}"), to_json(&news)?)];
         for one in going {
@@ -1221,7 +1246,10 @@ impl<K: Store> Collections<'_, K> {
         tasked.state = state.into();
         tasked.says = says.into();
         self.kept
-            .txn(&[], vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?)])
+            .txn(
+                &[],
+                vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?)],
+            )
             .await?;
         Ok(true)
     }
@@ -1284,7 +1312,10 @@ impl<K: Store> Collections<'_, K> {
             }
         }
         if let Some(yes) = self.yes_of(did).await?
-            && let Some(shown) = self.kept.get(&format!("{PEOPLE}{}", yes.shown_by())).await?
+            && let Some(shown) = self
+                .kept
+                .get(&format!("{PEOPLE}{}", yes.shown_by()))
+                .await?
             && let Some(name) = serde_json::from_slice::<Value>(&shown.value)
                 .ok()
                 .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string))
