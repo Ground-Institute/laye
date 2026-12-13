@@ -234,6 +234,10 @@ pub struct Collected {
     /// 「[Fable 5.2] laye stands in front of: what is released goes to that node.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_did: String,
+    // "which node that agent is on"
+    /// 「[Fable 5.2] The name the node that runs the agent says of itself, as it handed this.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub node_name: String,
 }
 
 /// Whose a collected thing is, past who it is for: the person who sees it,
@@ -245,6 +249,8 @@ pub struct Whose {
     pub quiet: bool,
     /// 「[Fable 5.2] The node that runs the agent, where it is not the one laye stands in front of.」
     pub node_did: String,
+    /// 「[Fable 5.2] The name that node says of itself.」
+    pub node_name: String,
 }
 
 /// A Task laye answered with, and where it is.
@@ -811,6 +817,7 @@ impl<K: Store> Collections<'_, K> {
             held.node |= whose.node;
             if whose.node {
                 held.node_did = whose.node_did.clone();
+                held.node_name = whose.node_name.clone();
             }
             held.settle();
             let tasked = Tasked {
