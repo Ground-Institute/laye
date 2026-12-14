@@ -394,30 +394,8 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             // "the problem is simple comprehension, i dont have it the way its given to me"
             // 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this」
             // 「[Opus 5.5] laye keeps none yet, so an agent C admitted is known here by its name.」
-            if ticks.is_multiple_of(ROUTES_TO_C)
-                && let (Some(c), Some(names)) = (&inner.c, &inner.names)
-            {
-                match c.admitted(&inner.key, &inner.did, now()).await {
-                    Ok(handed) => {
-                        let (mut kept, mut already) = (0, 0);
-                        for (key, value) in handed {
-                            let put = etcd::Op::Put(key.clone(), value.into_bytes());
-                            match names.kept.txn(&[(&key, 0)], vec![put]).await {
-                                Ok(true) => kept += 1,
-                                Ok(false) => already += 1,
-                                Err(why) => {
-                                    eprintln!(
-                                        "laye-front: {key}, which C admitted, was not kept: {why}"
-                                    )
-                                }
-                            }
-                        }
-                        eprintln!(
-                            "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
-                        );
-                    }
-                    Err(why) => eprintln!("laye-front: what C admitted was not taken: {why}"),
-                }
+            if ticks.is_multiple_of(ROUTES_TO_C) {
+                keep_what_c_admitted(&inner).await;
             }
             if ticks.is_multiple_of(60)
                 && let Some(keys) = &inner.passkeys
@@ -988,7 +966,10 @@ async fn as_person(
                     ));
                 }
             };
-            let Some((did, id)) = path[APP_ASKED.len()..].rsplit_once('/') else {
+            let Some((did, id)) = path
+                .get(APP_ASKED.len()..)
+                .and_then(|rest| rest.rsplit_once('/'))
+            else {
                 return Some(said(
                     StatusCode::NOT_FOUND,
                     format!("a question is asked after at {APP_ASKED}<did>/<id>"),
@@ -1570,7 +1551,9 @@ fn approved_is_done(path: &str, status: StatusCode) -> bool {
 }
 
 /// What a person does with what waits for an agent.
-const ACTS: [&str; 7] = ["release", "hold", "later", "cancel", "edit", "choose", "next"];
+const ACTS: [&str; 7] = [
+    "release", "hold", "later", "cancel", "edit", "choose", "next",
+];
 
 /// A person's act on what waits for one agent:
 /// {"did", "act": release|hold|later|cancel|edit, "collection", "ids", "says", "until", "id"}.
@@ -1607,16 +1590,14 @@ async fn act_on(
     // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
     // "and if it was via a live-activity or via ag"
     let let_go = collected::By::pressed(by, level == laye_said::sessions::ROOT, from);
-    let on_a_question = matches!(
-        act,
-        collected::Act::Choose { .. } | collected::Act::Next
-    ) || held.all().await.is_ok_and(|all| {
-        all.iter().any(|c| {
-            c.did == did
-                && collection.as_deref().is_none_or(|id| c.id == id)
-                && c.waiting.iter().any(|s| s.asked.is_some())
-        })
-    });
+    let on_a_question = matches!(act, collected::Act::Choose { .. } | collected::Act::Next)
+        || held.all().await.is_ok_and(|all| {
+            all.iter().any(|c| {
+                c.did == did
+                    && collection.as_deref().is_none_or(|id| c.id == id)
+                    && c.waiting.iter().any(|s| s.asked.is_some())
+            })
+        });
     let acted = held
         .act(&did, collection.as_deref(), &act, let_go, now())
         .await;
@@ -2951,6 +2932,39 @@ async fn key_unknown(
     }
 }
 
+// "the problem is simple comprehension, i dont have it the way its given to me"
+/// 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this laye keeps」
+/// 「[Opus 5.5] none yet, so an agent C admitted is known here by its name. False where there is no」
+/// 「[Opus 5.5] C, or C was not reached.」
+async fn keep_what_c_admitted(inner: &Inner) -> bool {
+    let (Some(c), Some(names)) = (&inner.c, &inner.names) else {
+        return false;
+    };
+    match c.admitted(&inner.key, &inner.did, now()).await {
+        Ok(handed) => {
+            let (mut kept, mut already) = (0, 0);
+            for (key, value) in handed {
+                let put = etcd::Op::Put(key.clone(), value.into_bytes());
+                match names.kept.txn(&[(&key, 0)], vec![put]).await {
+                    Ok(true) => kept += 1,
+                    Ok(false) => already += 1,
+                    Err(why) => {
+                        eprintln!("laye-front: {key}, which C admitted, was not kept: {why}")
+                    }
+                }
+            }
+            eprintln!(
+                "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
+            );
+            true
+        }
+        Err(why) => {
+            eprintln!("laye-front: what C admitted was not taken: {why}");
+            false
+        }
+    }
+}
+
 /// 「[Opus 5.5] Where a session asks its person (POST), asks after the answer (GET /<id>), and」
 /// 「[Opus 5.5] says its terminal took the answer first (POST /<id>/answered) (Ground-Code source/asked.d).」
 pub const ASKED_PATH: &str = "/laye/asked";
@@ -3019,7 +3033,10 @@ async fn asked(
                         "laye-front: {subject}'s question {id} was answered in its terminal: the phone no longer shows it"
                     );
                     shown_now(inner, &held).await;
-                    json(StatusCode::OK, serde_json::json!({ "answered": id }).to_string())
+                    json(
+                        StatusCode::OK,
+                        serde_json::json!({ "answered": id }).to_string(),
+                    )
                 }
                 Ok(false) => said(
                     StatusCode::NOT_FOUND,
@@ -3037,7 +3054,14 @@ async fn asked(
             );
         }
     }
-    match held.admitted(subject).await {
+    // 「[Opus 5.5] C admits sessions, and what it admitted is kept here every ROUTES_TO_C ticks. On」
+    // 「[Opus 5.5] 2026-12-14 a session asked 30 s after it started, before that, and was answered 403:」
+    // 「[Opus 5.5] a session that is not admitted here yet is asked of C at once.」
+    let admitted = match held.admitted(subject).await {
+        Ok(false) if keep_what_c_admitted(inner).await => held.admitted(subject).await,
+        other => other,
+    };
+    match admitted {
         Ok(true) => {}
         Ok(false) => {
             return said(
