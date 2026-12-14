@@ -299,7 +299,86 @@ pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
             Some(t) => turn(&id, c, t, more),
         });
     }
-    Some(surface(&title, due, components))
+    let mut state = surface(&title, due, components);
+    // "i see the island as a way to open the App and decide in the App via its own element"
+    // 「[Opus 5.5] A question that stands opens the App at itself (ios-common WaitsAttributes, link): there」
+    // 「[Opus 5.5] every option is drawn with its words, and the person's own words have a field.」
+    if let Some((c, said)) = waits
+        .iter()
+        .take(rolled)
+        .find_map(|c| c.waiting.iter().find(|s| s.asked.is_some()).map(|s| (*c, s)))
+    {
+        state["link"] = asked_link(&c.did, &said.id).into();
+    }
+    Some(state)
+}
+
+/// 「[Opus 5.5] Where in the App the question `id` of `did` opens: laye://asked/<did>/<id>.」
+pub fn asked_link(did: &str, id: &str) -> String {
+    format!("asked/{did}/{id}")
+}
+
+/// 「[Opus 5.5] The name of the App's press on a question (asked_surface), as `decided` is the island's.」
+pub const ANSWERED_EVENT: &str = "answered";
+
+// "but it would work in the App, which is where i want it to be"
+/// 「[Opus 5.5] The question `c` holds, as the App draws it: A2UI's basic catalog, drawn by」
+/// 「[Opus 5.5] @teranos/elements (content/surface.ts). Its options each with their words, more than one」
+/// 「[Opus 5.5] to choose where the question takes more, a field for the person's own words, and deny.」
+/// 「[Opus 5.5] None where `c` holds no question.」
+pub fn asked_surface(c: &Collected) -> Option<serde_json::Value> {
+    let said = c.waiting.iter().find(|s| s.asked.is_some())?;
+    let asked = said.asked.as_ref()?;
+    let q = asked.question()?;
+    let to = goes_to(c);
+    let (at, of) = (asked.answers.len() + 1, asked.questions.len());
+    let context = |option: &str| {
+        serde_json::json!({
+            "to": c.did, "collection": c.id, "id": said.id, "option": option,
+            "picked": { "@path": "/picked" }, "own": { "@path": "/own" },
+        })
+    };
+    let options: Vec<serde_json::Value> = q
+        .options
+        .iter()
+        .map(|o| {
+            let label = if o.description.trim().is_empty() {
+                o.label.clone()
+            } else {
+                format!("{} — {}", o.label, o.description)
+            };
+            serde_json::json!({ "label": label, "value": o.label })
+        })
+        .collect();
+    let head = if q.header.trim().is_empty() {
+        format!("{to} asks you · question {at} of {of}")
+    } else {
+        format!("{to} asks you · question {at} of {of} · {}", q.header)
+    };
+    Some(serde_json::json!({ "a2ui": [{
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": format!("laye/asked/{}", said.id),
+            "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            "dataModel": { "picked": [], "own": "" },
+            "components": [
+                { "id": "root", "component": "Column", "children": ["head", "question", "options", "own", "presses"] },
+                { "id": "head", "component": "Text", "variant": "caption", "text": head },
+                { "id": "question", "component": "Text", "text": q.question },
+                { "id": "options", "component": "ChoicePicker",
+                  "variant": if q.multi_select { "multipleSelection" } else { "mutuallyExclusive" },
+                  "options": options, "value": { "@path": "/picked" } },
+                { "id": "own", "component": "TextField", "label": "Or in your own words", "value": { "@path": "/own" } },
+                { "id": "presses", "component": "Row", "children": ["send", "deny"] },
+                { "id": "send", "component": "Button", "child": "send-says",
+                  "action": { "event": { "name": ANSWERED_EVENT, "context": context(ANSWER) } } },
+                { "id": "send-says", "component": "Text", "text": "send" },
+                { "id": "deny", "component": "Button", "child": "deny-says",
+                  "action": { "event": { "name": ANSWERED_EVENT, "context": context(DENY) } } },
+                { "id": "deny-says", "component": "Text", "text": DENY },
+            ],
+        },
+    }] }))
 }
 
 /// 「[Fable 5.2] The first sentence of what an agent answered: its first line, to where a sentence ends.」
@@ -440,6 +519,13 @@ fn whose_line(c: &Collected) -> String {
 /// 「[Opus 5.5] One collection as an Approval: what it says first as its title, the rest a line each, and」
 /// 「[Opus 5.5] its options.」
 fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
+    if let Some((said, asked)) = c
+        .waiting
+        .iter()
+        .find_map(|s| s.asked.as_ref().map(|a| (s, a)))
+    {
+        return question(id, c, said, asked, more);
+    }
     let mut said = c.waiting.iter().map(|s| line(&s.says, 90));
     // 「[Fable 5.2] The island draws one after the lead as its title alone: the title says who it goes to.」
     let title = line(
@@ -494,7 +580,64 @@ fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
     })
 }
 
+// "the next time i will be randomly facing a multiple choice question in a terminal screen in tmux on my laptop, while i am somewhere else"
+// "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+/// 「[Opus 5.5] A session's question as an Approval: the question its title, the option shown now」
+/// 「[Opus 5.5] and its description under it, and three presses, as the island draws them: this one」
+/// 「[Opus 5.5] (yes), the next option (later), deny the question (no). The label of the option」
+/// 「[Opus 5.5] shown rides in the press, so a press answers only what the person saw.」
+fn question(
+    id: &str,
+    c: &Collected,
+    said: &crate::collected::Said,
+    asked: &crate::collected::Asked,
+    more: usize,
+) -> serde_json::Value {
+    let to = goes_to(c);
+    let (at, of) = (asked.answers.len() + 1, asked.questions.len());
+    let options = asked.question().map_or(0, |q| q.options.len());
+    let choice = asked.choice().cloned().unwrap_or_default();
+    let title = line(&format!("{to} asks: {}", said.says), 90);
+    let shown = if choice.description.trim().is_empty() {
+        choice.label.clone()
+    } else {
+        format!("{} — {}", choice.label, choice.description)
+    };
+    let mut lines = vec![
+        line(&shown, 90),
+        format!(
+            "option {} of {options} · question {at} of {of} · ✓ this · ⏲ next · ⊘ deny",
+            asked.shown + 1
+        ),
+    ];
+    if more > 0 {
+        lines.push(format!("and {more} more waiting"));
+    }
+    let last = at == of;
+    let chose = if last {
+        serde_json::json!([{ "says": format!("answered {to}: {}", choice.label) }])
+    } else {
+        serde_json::json!([{ "says": format!("{}, then question {}", choice.label, at + 1), "settles": "stands" }])
+    };
+    serde_json::json!({
+        "id": id, "component": "Approval", "title": title, "says": lines.join("\n"),
+        "options": [
+            { "label": CHOOSE, "means": "yes", "steps": chose },
+            { "label": NEXT, "mark": "later", "steps": [{ "says": "the next option", "settles": "stands" }] },
+            { "label": DENY, "means": "no", "steps": [{ "says": format!("denied {to}'s question") }] },
+        ],
+        "value": { "@path": format!("/{id}") },
+        "action": { "event": { "name": "decided", "context": {
+            "to": c.did, "collection": c.id, "choice": choice.label, "stands": { "@path": format!("/{id}") },
+        } } },
+    })
+}
+
 /// 「[Opus 5.5] The options laye says, and the act each is on the collection (lib.rs, act_on).」
+pub const CHOOSE: &str = "this one";
+/// 「[Opus 5.5] The App's send on a question: what was picked, or the person's own words.」
+pub const ANSWER: &str = "answer";
+pub const NEXT: &str = "next";
 pub const SEND_NOW: &str = "send now";
 pub const DELAY: &str = "delay";
 pub const CANCEL: &str = "cancel";
@@ -509,6 +652,8 @@ pub fn act_of(option: &str) -> Option<&'static str> {
         DELAY => Some("later"),
         CANCEL | DENY => Some("cancel"),
         DISMISS => Some("dismiss"),
+        CHOOSE => Some("choose"),
+        NEXT => Some("next"),
         _ => None,
     }
 }
@@ -527,6 +672,10 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     if text("/version") != Some("1.0") || !said.get("action").is_some_and(|a| a.is_object()) {
         return Err((surface, "a press is A2UI 1.0's action message".into()));
     }
+    // 「[Opus 5.5] A press in the App on a question (asked_surface): what was picked or typed is the answer.」
+    if text("/action/name") == Some(ANSWERED_EVENT) {
+        return answered_in_app(&said, surface);
+    }
     let option = text("/action/context/stands/option").unwrap_or_default();
     let Some(act) = act_of(option) else {
         return Err((surface, format!("{option:?} is no option laye said")));
@@ -540,11 +689,58 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
             "a press names the collection it acts on: to and collection".into(),
         ));
     };
-    Ok((
-        surface,
-        act,
-        serde_json::json!({ "to": to, "collection": collection }),
-    ))
+    // 「[Opus 5.5] A press on a question carries the option it was drawn with: only that is chosen.」
+    let mut asked = serde_json::json!({ "to": to, "collection": collection });
+    if act == "choose"
+        && let Some(choice) = text("/action/context/choice")
+    {
+        asked["says"] = choice.into();
+    }
+    Ok((surface, act, asked))
+}
+
+/// 「[Opus 5.5] The App's press on a question, read: deny is cancel; send is the person's own words where」
+/// 「[Opus 5.5] they wrote any (edit), else what they picked (choose), the options said with ", " between.」
+fn answered_in_app(
+    said: &serde_json::Value,
+    surface: String,
+) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
+    let context = &said["action"]["context"];
+    let (Some(to), Some(collection), Some(id)) = (
+        context["to"].as_str(),
+        context["collection"].as_str(),
+        context["id"].as_str(),
+    ) else {
+        return Err((
+            surface,
+            "a press on a question names it: to, collection and id".into(),
+        ));
+    };
+    let mut asked = serde_json::json!({ "to": to, "collection": collection, "id": id });
+    let act = match context["option"].as_str().unwrap_or_default() {
+        DENY => "cancel",
+        ANSWER => {
+            let own = context["own"].as_str().unwrap_or_default().trim();
+            let picked: Vec<&str> = context["picked"]
+                .as_array()
+                .map(|p| p.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            if !own.is_empty() {
+                asked["says"] = own.into();
+                "edit"
+            } else if !picked.is_empty() {
+                asked["says"] = picked.join(", ").into();
+                "choose"
+            } else {
+                return Err((
+                    surface,
+                    "nothing was picked and nothing written: pick an option, or write your own".into(),
+                ));
+            }
+        }
+        other => return Err((surface, format!("{other:?} is no press on a question laye said"))),
+    };
+    Ok((surface, act, asked))
 }
 
 /// "yes, i want the live activity, its the point, an agent could know this"
@@ -595,6 +791,9 @@ pub fn told(event: &str, person: &str, waiting: &[&Collected], now: u64) -> Vec<
     rows
 }
 
+/// 「[Opus 5.5] Held while what waits is made what stands (show).」
+static SHOWING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// A mark of what one shows, so it is said again only when it changed.
 pub fn mark(shown: &serde_json::Value) -> String {
     let sum = Sha256::digest(shown.to_string().as_bytes());
@@ -628,6 +827,9 @@ pub async fn show(
     roots: &[String],
     now: u64,
 ) -> (Vec<String>, Vec<serde_json::Value>) {
+    // 「[Opus 5.5] One showing at a time: a question is shown as it is asked and pressed, beside」
+    // 「[Opus 5.5] the tick, and two at once would each start what the other did not see started.」
+    let _one = SHOWING.lock().await;
     let mut failed = Vec::new();
     let mut done = Vec::new();
     let mut all = match held.all().await {
@@ -829,6 +1031,7 @@ pub async fn show(
                 }
             }
             Ok(_) => {
+                eprintln!("laye-front: what waits on {person} moved on a phone of theirs");
                 let waiting: &[&Collected] = on
                     .iter()
                     .find(|(p, routes, _)| *p == person || routes.contains(&person))
