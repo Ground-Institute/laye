@@ -40,6 +40,13 @@
             "children": [
               "transcript",
               "line",
+              "asking"
+            ],
+            "component": "Column",
+            "id": "root"
+          },
+          {
+            "children": [
               "head",
               "question",
               "options",
@@ -47,7 +54,7 @@
               "presses"
             ],
             "component": "Column",
-            "id": "root"
+            "id": "asking"
           },
           {
             "children": [
@@ -102,6 +109,7 @@
             "component": "TextField",
             "id": "own",
             "label": "your own words",
+            "placeholder": "your own words",
             "value": {
               "@path": "/own"
             }

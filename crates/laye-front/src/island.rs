@@ -386,7 +386,7 @@ pub fn asked_surface(c: &Collected) -> Option<serde_json::Value> {
         })
         .collect();
     let (was, now) = provenance(asked);
-    let mut root = vec!["line", "head", "question", "options", "own", "presses"];
+    let mut root = vec!["line", "asking"];
     let mut components = vec![];
     if !asked.said.is_empty() {
         root.insert(0, "transcript");
@@ -411,6 +411,7 @@ pub fn asked_surface(c: &Collected) -> Option<serde_json::Value> {
     }
     components.extend([
         serde_json::json!({ "id": "root", "component": "Column", "children": root }),
+        serde_json::json!({ "id": "asking", "component": "Column", "children": ["head", "question", "options", "own", "presses"] }),
         serde_json::json!({ "id": "line", "component": "Row", "justify": "end", "children": ["line-was", "line-now"] }),
         serde_json::json!({ "id": "line-was", "component": "Text", "variant": "caption", "text": was }),
         serde_json::json!({ "id": "line-now", "component": "Text", "text": now }),
@@ -419,7 +420,7 @@ pub fn asked_surface(c: &Collected) -> Option<serde_json::Value> {
         serde_json::json!({ "id": "options", "component": "ChoicePicker",
           "variant": if q.multi_select { "multipleSelection" } else { "mutuallyExclusive" },
           "options": options, "value": { "@path": "/picked" } }),
-        serde_json::json!({ "id": "own", "component": "TextField", "label": "your own words", "value": { "@path": "/own" } }),
+        serde_json::json!({ "id": "own", "component": "TextField", "label": "your own words", "placeholder": "your own words", "value": { "@path": "/own" } }),
         serde_json::json!({ "id": "presses", "component": "Row", "children": ["send", "deny"] }),
         serde_json::json!({ "id": "send", "component": "Button", "child": "send-says",
           "action": { "event": { "name": ANSWERED_EVENT, "context": context(ANSWER) } } }),
@@ -1749,17 +1750,10 @@ mod cases {
             .iter()
             .map(|c| c.as_str().unwrap())
             .collect();
+        assert_eq!(root, ["transcript", "line", "asking"]);
         assert_eq!(
-            root,
-            [
-                "transcript",
-                "line",
-                "head",
-                "question",
-                "options",
-                "own",
-                "presses"
-            ]
+            component(&state, "asking")["children"],
+            serde_json::json!(["head", "question", "options", "own", "presses"])
         );
         assert_eq!(component(&state, "who0")["text"], "you");
         assert_eq!(component(&state, "who1")["text"], "Fia");

@@ -77,3 +77,57 @@ sacred-error.opened {
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+   「[Opus 5.5] A question the island opened (laye.js, answering) is the whole page, as the artifact the person」
+   「[Opus 5.5] agreed draws it (laye App: a question waits): what was said, the provenance line, and the question.」 */
+main:has(#asked > *) {
+  inset: 0;
+  left: 0;
+  transform: none;
+  width: 100%;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  padding: calc(40px + env(safe-area-inset-top)) 12px calc(28px + env(safe-area-inset-bottom));
+  background: #050608;
+  border: none;
+  text-align: left;
+}
+main:has(#asked > *) > :not(#asked):not(#said) { display: none; }
+#asked { flex: 1; display: flex; min-height: 0; }
+#asked > * { flex: 1; display: flex; }
+#asked [data-surface-component="root"] { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#asked [data-surface-component="transcript"] {
+  height: 360px; box-sizing: border-box; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; background: rgba(20, 22, 28, 0.6); border: 1px solid #2a2c33; border-radius: 14px;
+  -webkit-user-select: text; user-select: text;
+}
+#asked [data-surface-component^="who"] { font-size: 12px; color: #9a9aab; }
+#asked [data-surface-component^="says"] { font-size: 13px; line-height: 1.45; color: #ddd; white-space: pre-wrap; }
+#asked [data-surface-component="line"] {
+  height: 34px; box-sizing: border-box; display: flex; align-items: center; justify-content: flex-end;
+  padding: 0 12px; border-radius: 10px; background: #0c0d11; border: 1px solid #2a2c33;
+  font-size: 12px; color: #9a9aab; white-space: nowrap; overflow: hidden;
+}
+#asked [data-surface-component="line-now"] { color: #eee; }
+#asked [data-surface-component="asking"] {
+  flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px;
+  background: rgba(20, 22, 28, 0.6); border: 1px solid #2a2c33; border-radius: 14px;
+}
+#asked [data-surface-component="head"] { font-size: 12px; color: #9a9aab; }
+#asked [data-surface-component="question"] { font-size: 15px; line-height: 1.4; color: #eee; }
+#asked [data-surface-component="options"] button {
+  min-height: 48px; box-sizing: border-box; padding: 8px 12px; color: #ddd;
+  background: #16171c; border: 1px solid #2a2c33; border-radius: 10px;
+}
+#asked [data-surface-component="options"] button[aria-pressed="true"] { background: #23252c; border-color: #9a9aab; }
+#asked [data-surface-component="own"] input {
+  width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px;
+  background: #0c0d11; color: #eee; border: 1px solid #3a3c44; border-radius: 10px; font: inherit;
+}
+#asked [data-surface-component="presses"] { margin-top: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#asked [data-surface-component="presses"] button {
+  height: 44px; width: 100%; background: #16171c; color: #ddd; border: 1px solid #3a3c44; border-radius: 10px;
+}
+#asked [data-surface-component="deny"] button { color: #f88; }
