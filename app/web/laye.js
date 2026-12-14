@@ -256,6 +256,43 @@ async function arrived(url) {
   if (at.host === 'door') return cameBack(url);
   if (at.host === 'sign') return signIn(at.search.replace(/^\?/, ''));
   if (at.host === 'error') return opened(at.searchParams.get('e') ?? '');
+  if (at.host === 'asked') return answering(at.pathname.replace(/^\//, ''));
+}
+
+// "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+// "i see the island as a way to open the App and decide in the App via its own element"
+// 「[Opus 5.5] A tap on the island opens laye://asked/<did>/<id> (laye island.rs, asked_link): the question laye」
+// 「[Opus 5.5] answers there, drawn by @teranos/elements' surface (app/elements.sh), in the session this page holds.」
+// 「[Opus 5.5] Send and deny are A2UI's action, to laye as the island's presses go (/api/phones/action).」
+const ASKED = '/api/laye/asked/';
+const ACTION = '/api/phones/action';
+
+async function answering(rest) {
+  const session = localStorage.getItem(SESSION);
+  if (!session) { await failed('opening the question ' + rest, new Error('this page holds no laye session: sign in first')); return; }
+  const by = { Authorization: 'Bearer ' + session };
+  const got = await ask(LAYE + ASKED + rest, { headers: by });
+  const text = await got.text();
+  const place = document.getElementById('asked');
+  if (got.status === 410) { place.replaceChildren(); said(JSON.parse(text).gone); return; }
+  if (!got.ok) { await refused('laye ' + ASKED + rest, text, 'the app asked laye for the question and was answered ' + got.status); return; }
+  const { surfaceFrom } = await import('./elements/surface.js');
+  const surface = surfaceFrom({
+    messages: JSON.parse(text).a2ui,
+    onAction: async (action) => {
+      const sent = await ask(LAYE + ACTION, {
+        method: 'POST',
+        headers: { ...by, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: '1.0', action }),
+      });
+      const back = await sent.text();
+      if (!sent.ok) { await refused('laye ' + ACTION, back, 'the app sent what was pressed on the question and was answered ' + sent.status); return; }
+      place.replaceChildren();
+      said(action.context?.option === 'deny' ? 'denied' : 'answered');
+    },
+  });
+  said('');
+  place.replaceChildren(surface.element);
 }
 
 // "and pressing it sould open up the bigger one on the laye app. the bigger expanded full callchain error , ready for me to take a screenshot of"

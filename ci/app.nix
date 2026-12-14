@@ -19,6 +19,16 @@ let
       echo "$PWD/wasm-bindgen-${wasmBindgen}-${arch}" >> "$GITHUB_PATH"
     '';
   };
+  # 「[Opus 5.5] The bun app/elements.sh builds elements' surface into the page with.」
+  bunVersion = "1.3.9";
+  bun = arch: {
+    name = "bun ${bunVersion}";
+    run = ''
+      curl -sSL -o bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${bunVersion}/bun-${arch}.zip"
+      unzip -q bun.zip
+      echo "$PWD/bun-${arch}" >> "$GITHUB_PATH"
+    '';
+  };
   rust = targets: components: {
     id = "rust";
     uses = "dtolnay/rust-toolchain@stable";
@@ -95,6 +105,7 @@ in
         (rust "wasm32-unknown-unknown" null)
         (cache "scene")
         (bindgen "x86_64-unknown-linux-musl")
+        (bun "linux-x64")
         {
           name = "The scene, into the page";
           run = "app/scene.sh";
@@ -109,6 +120,7 @@ in
             mkdir -p screens
             node app/ci/screens.mjs 9333 http://127.0.0.1:8932/web/index.html 8000:screens/laye.png
             node app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/known.html 4000:screens/becoming.png 30000:screens/known.png
+            node app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/asked.html 3000:screens/asked.png
           '';
         }
         {
@@ -146,6 +158,7 @@ in
       };
       prepare = [
         (bindgen "aarch64-apple-darwin")
+        (bun "darwin-aarch64")
         {
           name = "The scene, into the page";
           run = "./scene.sh";

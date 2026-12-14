@@ -118,6 +118,21 @@ pub struct Asked {
     pub answers: Vec<String>,
     #[serde(default)]
     pub shown: usize,
+    // "the provenance line being accurate in it is important to me."
+    /// 「[Opus 5.5] The session's provenance line before the turn it asks in, as `pdk lines --method signals` draws」
+    /// 「[Opus 5.5] it (sbvh-nl/QNTX-Provenance crates/pdk).」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub line: String,
+    /// 「[Opus 5.5] What was said in the session before it asked, the last of it, in order.」
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Spoken>,
+}
+
+/// 「[Opus 5.5] One thing said in a session: who said it (the person, or the session by its name) and what.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Spoken {
+    pub who: String,
+    pub says: String,
 }
 
 impl Asked {
