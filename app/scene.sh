@@ -17,3 +17,4 @@ fi
   --target web --out-dir "$here/web/scene" --no-typescript
 
 "$here/sacred-error.sh"
+"$here/elements.sh"

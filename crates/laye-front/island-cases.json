@@ -399,5 +399,52 @@
         }
       ]
     }
+  },
+  {
+    "at": 1797247080,
+    "case": "a session asks a question",
+    "event": "start",
+    "state": {
+      "a2ui": [
+        {
+          "createSurface": {
+            "catalogId": "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json",
+            "components": [
+              {
+                "child": "roll",
+                "component": "Pill",
+                "id": "root",
+                "title": {
+                  "@path": "/title"
+                }
+              },
+              {
+                "children": [
+                  "c0"
+                ],
+                "component": "Roll",
+                "id": "roll"
+              },
+              {
+                "component": "Approval",
+                "id": "c0",
+                "options": [],
+                "says": "Fia asks · 1 of 2",
+                "title": "TEST QUIZ: which test colour?"
+              }
+            ],
+            "dataModel": {
+              "title": "TEST QUIZ: which test colour?"
+            },
+            "metadata": {
+              "due": 0
+            },
+            "surfaceId": "laye/waits"
+          },
+          "version": "1.0"
+        }
+      ],
+      "link": "asked/did:key:zFia/q"
+    }
   }
 ]

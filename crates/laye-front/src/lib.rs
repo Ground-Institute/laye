@@ -2976,6 +2976,13 @@ pub const APP_ASKED: &str = "/api/laye/asked/";
 #[derive(Deserialize)]
 struct Asking {
     questions: Vec<collected::Question>,
+    // "the provenance line being accurate in it is important to me."
+    /// 「[Opus 5.5] Beside AskUserQuestion's input, what the session hands with it (ground asked.d): its provenance line」
+    /// 「[Opus 5.5] before the turn it asks in, and the last of what was said, which the App draws above the question.」
+    #[serde(default)]
+    line: String,
+    #[serde(default)]
+    said: Vec<collected::Spoken>,
 }
 
 // "the next time i will be randomly facing a multiple choice question in a terminal screen in tmux on my laptop, while i am somewhere else"
@@ -3073,8 +3080,13 @@ async fn asked(
     }
     let questions = match serde_json::from_slice::<Asking>(body)
         .map_err(|e| format!("what is asked is AskUserQuestion's input, with its questions: {e}"))
-        .and_then(|a| collected::Asked::of(a.questions))
-    {
+        .and_then(|a| {
+            collected::Asked::of(a.questions).map(|asked| collected::Asked {
+                line: a.line,
+                said: a.said,
+                ..asked
+            })
+        }) {
         Ok(questions) => questions,
         Err(why) => return said(StatusCode::BAD_REQUEST, why),
     };
