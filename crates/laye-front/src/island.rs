@@ -303,12 +303,14 @@ pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
     // "i see the island as a way to open the App and decide in the App via its own element"
     // 「[Opus 5.5] A question that stands opens the App at itself (ios-common WaitsAttributes, link): there」
     // 「[Opus 5.5] every option is drawn with its words, and the person's own words have a field.」
-    if let Some((c, said)) = waits
-        .iter()
-        .take(rolled)
-        .find_map(|c| c.waiting.iter().find(|s| s.asked.is_some()).map(|s| (*c, s)))
+    if let Some((c, said)) = waits.iter().take(rolled).find_map(|c| {
+        c.waiting
+            .iter()
+            .find(|s| s.asked.is_some())
+            .map(|s| (*c, s))
+    }) && let Some(fields) = state.as_object_mut()
     {
-        state["link"] = asked_link(&c.did, &said.id).into();
+        fields.insert("link".into(), asked_link(&c.did, &said.id).into());
     }
     Some(state)
 }
@@ -693,8 +695,9 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     let mut asked = serde_json::json!({ "to": to, "collection": collection });
     if act == "choose"
         && let Some(choice) = text("/action/context/choice")
+        && let Some(fields) = asked.as_object_mut()
     {
-        asked["says"] = choice.into();
+        fields.insert("says".into(), choice.into());
     }
     Ok((surface, act, asked))
 }
@@ -705,11 +708,14 @@ fn answered_in_app(
     said: &serde_json::Value,
     surface: String,
 ) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
-    let context = &said["action"]["context"];
+    let context = said
+        .pointer("/action/context")
+        .unwrap_or(&serde_json::Value::Null);
+    let field = |name: &str| context.get(name);
     let (Some(to), Some(collection), Some(id)) = (
-        context["to"].as_str(),
-        context["collection"].as_str(),
-        context["id"].as_str(),
+        field("to").and_then(|v| v.as_str()),
+        field("collection").and_then(|v| v.as_str()),
+        field("id").and_then(|v| v.as_str()),
     ) else {
         return Err((
             surface,
@@ -717,28 +723,41 @@ fn answered_in_app(
         ));
     };
     let mut asked = serde_json::json!({ "to": to, "collection": collection, "id": id });
-    let act = match context["option"].as_str().unwrap_or_default() {
+    let act = match field("option").and_then(|v| v.as_str()).unwrap_or_default() {
         DENY => "cancel",
         ANSWER => {
-            let own = context["own"].as_str().unwrap_or_default().trim();
-            let picked: Vec<&str> = context["picked"]
-                .as_array()
+            let own = field("own")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .trim();
+            let picked: Vec<&str> = field("picked")
+                .and_then(|v| v.as_array())
                 .map(|p| p.iter().filter_map(|v| v.as_str()).collect())
                 .unwrap_or_default();
             if !own.is_empty() {
-                asked["says"] = own.into();
+                if let Some(fields) = asked.as_object_mut() {
+                    fields.insert("says".into(), own.into());
+                }
                 "edit"
             } else if !picked.is_empty() {
-                asked["says"] = picked.join(", ").into();
+                if let Some(fields) = asked.as_object_mut() {
+                    fields.insert("says".into(), picked.join(", ").into());
+                }
                 "choose"
             } else {
                 return Err((
                     surface,
-                    "nothing was picked and nothing written: pick an option, or write your own".into(),
+                    "nothing was picked and nothing written: pick an option, or write your own"
+                        .into(),
                 ));
             }
         }
-        other => return Err((surface, format!("{other:?} is no press on a question laye said"))),
+        other => {
+            return Err((
+                surface,
+                format!("{other:?} is no press on a question laye said"),
+            ));
+        }
     };
     Ok((surface, act, asked))
 }
