@@ -23,21 +23,21 @@ github:1 released this to you from ag: Weft and Thole said it, the first at 11:2
 
 - 「[Fable 5.2] `ROOT`, when the person who pressed is root at this laye.」
 - 「[Fable 5.2] `Released by itself, as it was due`, when no person pressed and laye delivered what was due.」
-### From where
+### from Where
 
 "and if it was via a live-activity or via ag"
 
 「[Fable 5.2] laye says where the press was made by the path it arrived at. Where the path does not say, the sentence has no "from".」
 
-| 「[Fable 5.2] The press arrives at」 | Who presses there                                   | 「[Fable 5.2] Said as」 |
-| ---------------------------------- | --------------------------------------------------- | --------------------- |
-| `/api/phones/action`               | the island, as A2UI's action                        | `from the island`     |
-| `/laye/collected/<act>`            | ag, through mycelia (mycelia.d, `layePressUrlInto`) | `from ag`             |
-| `/laye/collected/act`              | laye's own page                                     | `from laye's page`    |
-| `/api/laye/collected/<act>`        | laye is not told                                    | 「[Fable 5.2] nothing」 |
-| `/laye/collected/for/<act>`        | a node, for a person it admitted                    | 「[Fable 5.2] nothing」 |
+| The press arrives at        | Who presses there                                   | Said as            |
+| --------------------------- | --------------------------------------------------- | ------------------ |
+| `/api/phones/action`        | the island, as A2UI's action                        | `from the island`  |
+| `/laye/collected/<act>`     | ag, through mycelia (mycelia.d, `layePressUrlInto`) | `from ag`          |
+| `/laye/collected/act`       | laye's own page                                     | `from laye's page` |
+| `/api/laye/collected/<act>` | laye is not told                                    | nothing            |
+| `/laye/collected/for/<act>` | a node, for a person it admitted                    | nothing            |
 
-### 「[Fable 5.2] Who said it, and when」
+### and When
 
 "and if it was said the previous day or its a very old collect, it may be stated in it as well."
 
