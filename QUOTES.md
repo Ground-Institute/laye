@@ -72,7 +72,8 @@ saying a named Agent of Bob (Robert)
 is allowed to speak 
 to a named Agent of Alice (Allister) 
 and how much
-and under what authorization (does it require another finger press or not, do you want it to be managed by laye collected sends or something else.)
+and under what authorization (does it require another finger press or not, 
+do you want it to be managed by laye collected sends or something else.)
 ##### P2P2A2A_Q_023
 The intended act of speaking happening 
 and the the word [[RELEASED]] 
