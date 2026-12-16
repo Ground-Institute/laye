@@ -14,7 +14,8 @@ For example:
 - While you are doing a mountain-trail run that would take 4+ hours, but you still want to be accessible to an agent in scenarios that demand resolution now, so you see it on your smartwatch, and to approve is two presses on a real button on a haptic ring, and you will see how it progresses as you do your mountain-trail run. Calmly.
 ##### P2P2A2A_Q_003
 So, my of idea of ground institute is 
-that it's a place where multiple people come together who all use agents in some capacity.
+that it's a place where multiple people come together 
+who all use agents in some capacity.
 And need those agents to be governed in how they interact.
 ##### P2P2A2A_Q_004
 Every person participant, 
