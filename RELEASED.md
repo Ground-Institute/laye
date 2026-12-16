@@ -1,8 +1,6 @@
 # What goes to an agent begins with who let it go
 
 "ROOT released this to you from the island: Weft said it at 11:25."
-
-
 ## Why
 
 "only if i did not release it, then it can say it was released by itself."
@@ -20,9 +18,7 @@ ROOT released this to you: Weft said it on 2026-12-06 at 23:10.
 github:1 released this to you from ag: Weft and Thole said it, the first at 11:25.
 ```
 
-「[Fable 5.2] A person who writes what goes themselves (`says` on a release) is delivered as they wrote it, with no sentence before it.」
-
-### 「[Fable 5.2] Who let it go」
+### Who let it go
 
 "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
 
