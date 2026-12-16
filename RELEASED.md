@@ -45,7 +45,7 @@ github:1 released this to you from ag: Weft and Thole said it, the first at 11:2
 - 「[Fable 5.2] Several: each agent's name once, in the order they first spoke, and the time of the first.」
 - 「[Fable 5.2] The day is said when it is not the day it goes on. Times are UTC, as the stamps under the sentence are.」
 
-## 「[Fable 5.2] Where it is written」
+## Where it is written
 
 - 「[Fable 5.2] `crates/laye-said/src/collected.rs`: `By` is who let it go and from where, `let_go` writes the sentence, `as_one_thing` puts what was said under it.」
 - 「[Fable 5.2] `crates/laye-front/src/lib.rs`, `act_on`: each way in names its `from`.」
