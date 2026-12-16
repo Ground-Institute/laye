@@ -14,9 +14,9 @@
 「[Fable 5.2] It is the first line of what an agent receives when what was collected for it goes. What each agent said follows under it, as before.」
 
 ```
-「[Opus 5.5, Fable 5.2] ROOT released this to you from the island: Weft said it at 11:25.」
-「[Opus 5.5, Fable 5.2] Released by itself, as it was due: Weft said it at 11:25.」
-「[Opus 5.5, Fable 5.2] ROOT released this to you: Weft said it on 2026-12-06 at 23:10.」
+ROOT released this to you from the island: Weft said it at 11:25.」
+Released by itself, as it was due: Weft said it at 11:25.」
+ROOT released this to you: Weft said it on 2026-12-06 at 23:10.」
 「[Opus 5.5, Fable 5.2] github:1 released this to you from ag: Weft and Thole said it, the first at 11:25.」
 ```
 
