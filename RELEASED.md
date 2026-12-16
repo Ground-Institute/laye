@@ -22,7 +22,6 @@ github:1 released this to you from ag: Weft and Thole said it, the first at 11:2
 "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
 
 - 「[Fable 5.2] `ROOT`, when the person who pressed is root at this laye.」
-- 「[Fable 5.2] The route they came in by (`github:1`), when they are not.」
 - 「[Fable 5.2] `Released by itself, as it was due`, when no person pressed and laye delivered what was due.」
 
 ### 「[Fable 5.2] From where」
