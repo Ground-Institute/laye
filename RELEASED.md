@@ -3,11 +3,7 @@
 "ROOT released this to you from the island: Weft said it at 11:25."
 
 
-## 「[Fable Why
-
-"where does it say, No person said any of it ?"
-
-"its wrong, because i explicitly released it."
+## Why
 
 "only if i did not release it, then it can say it was released byitself, but it should still not say No person said any of it"
 
