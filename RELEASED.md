@@ -1,9 +1,9 @@
-# 「[Opus 5.5, Fable 5.2] What goes to an agent begins with who let it go」
+# What goes to an agent begins with who let it go
 
 "ROOT released this to you from the island: Weft said it at 11:25."
 
 
-## 「[Fable 5.2] Why」
+## 「[Fable Why
 
 "where does it say, No person said any of it ?"
 
