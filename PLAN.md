@@ -1,6 +1,5 @@
 # Plan
 
-
 ## P2P2A2A_004 Every collection waiting on a person, in one place
 
 Owner: Cumulus.
