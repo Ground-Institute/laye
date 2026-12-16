@@ -65,7 +65,7 @@ somehow by running check we provide
 or using your own checks 
 or simply reading the transcripts
 ##### P2P2A2A_Q_021
-Stories 3,4,5, but for Bob looking into Allister
+Stories 3,4,5, but for Bob looking into Allister (Alice's Agent)
 ##### P2P2A2A_Q_022
 the story of Alice 
 saying a named Agent of Bob (Robert) 
