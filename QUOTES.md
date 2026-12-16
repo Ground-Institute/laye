@@ -75,7 +75,7 @@ and how much
 and under what authorization (does it require another finger press or not, do you want it to be managed by laye collected sends or something else.)
 ##### P2P2A2A_Q_023
 The intended act of speaking happening 
-and the release of the word 
+and the the word [[RELEASED]] 
 being controlled by a human 
 who's agent would be impacted (inbound).
 ##### P2P2A2A_Q_025-027
