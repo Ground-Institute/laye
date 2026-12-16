@@ -52,14 +52,17 @@ So i can show the next entrant how its set up, their AI can validate its fine, a
 ##### P2P2A2A_Q_015
 but we can make the role of org{} larger
 ##### P2P2A2A_Q_016
-the story of the one who administers laye.ground.institute (lgi)
+the story of the one 
+who administers laye.ground.institute (lgi)
 ##### P2P2A2A_Q_017
-the story of Alice and Bob placing belief of trust into lgi
+the story of Alice and Bob 
+placing belief of trust into lgi
 ##### P2P2A2A_Q_018
 the story of Bob 
 being OK with Alice looking at the transcripts of its named Agent: Robert
 ##### P2P2A2A_Q_019
-the story of of Alice knowing it's ok to read transcripts of Robert by Bob and actually doing it.
+the story of of Alice 
+knowing it's ok to read transcripts of Robert by Bob and actually doing it.
 ##### P2P2A2A_Q_020
 the story of trusting Robert's historical record 
 somehow by running check we provide 
