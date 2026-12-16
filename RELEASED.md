@@ -23,8 +23,7 @@ github:1 released this to you from ag: Weft and Thole said it, the first at 11:2
 
 - 「[Fable 5.2] `ROOT`, when the person who pressed is root at this laye.」
 - 「[Fable 5.2] `Released by itself, as it was due`, when no person pressed and laye delivered what was due.」
-
-### 「[Fable 5.2] From where」
+### From where
 
 "and if it was via a live-activity or via ag"
 
