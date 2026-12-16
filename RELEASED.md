@@ -29,13 +29,13 @@ github:1 released this to you from ag: Weft and Thole said it, the first at 11:2
 
 「[Fable 5.2] laye says where the press was made by the path it arrived at. Where the path does not say, the sentence has no "from".」
 
-| 「[Fable 5.2] The press arrives at」 | Who presses there」                                   | 「[Fable 5.2] Said as」 |
-| ---------------------------------- | ---------------------------------------------------- | --------------------- |
-| `/api/phones/action`               | the island, as A2UI's action」                        | `from the island`     |
-| `/laye/collected/<act>`            | ag, through mycelia (mycelia.d, `layePressUrlInto`)」 | `from ag`             |
-| `/laye/collected/act`              | 「[Fable 5.2] laye's own page」                        | `from laye's page`    |
-| `/api/laye/collected/<act>`        | 「[Fable 5.2] laye is not told」                       | 「[Fable 5.2] nothing」 |
-| `/laye/collected/for/<act>`        | 「[Fable 5.2] a node, for a person it admitted」       | 「[Fable 5.2] nothing」 |
+| 「[Fable 5.2] The press arrives at」 | Who presses there                                   | 「[Fable 5.2] Said as」 |
+| ---------------------------------- | --------------------------------------------------- | --------------------- |
+| `/api/phones/action`               | the island, as A2UI's action                        | `from the island`     |
+| `/laye/collected/<act>`            | ag, through mycelia (mycelia.d, `layePressUrlInto`) | `from ag`             |
+| `/laye/collected/act`              | laye's own page                                     | `from laye's page`    |
+| `/api/laye/collected/<act>`        | laye is not told                                    | 「[Fable 5.2] nothing」 |
+| `/laye/collected/for/<act>`        | a node, for a person it admitted                    | 「[Fable 5.2] nothing」 |
 
 ### 「[Fable 5.2] Who said it, and when」
 
