@@ -27,7 +27,7 @@ you may choose to let certain named Agents
 be able to talk to each other,
 as a bidirectional grant.
 ##### P2P2A2A_Q_006
-Agent names are unique across all parti, 
+Agent names are unique across all participating swarms, 
 you agree to that when choosing laye.ground.institute, 
 because it allows you to access cooperation with the network, 
 on your own accord.
