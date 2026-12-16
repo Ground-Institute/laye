@@ -56,7 +56,8 @@ the story of the one who administers laye.ground.institute (lgi)
 ##### P2P2A2A_Q_017
 the story of Alice and Bob placing belief of trust into lgi
 ##### P2P2A2A_Q_018
-the story of Bob being OK with Alice looking at the transcripts of its named Agent: Robert
+the story of Bob 
+being OK with Alice looking at the transcripts of its named Agent: Robert
 ##### P2P2A2A_Q_019
 the story of of Alice knowing it's ok to read transcripts of Robert by Bob and actually doing it.
 ##### P2P2A2A_Q_020
