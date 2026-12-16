@@ -2,9 +2,6 @@
 
 "ROOT released this to you from the island: Weft said it at 11:25."
 
-"this is already massively better than what we do today."
-
-"and i still beliee that all of this can be said in one short sentence"
 
 ## 「[Fable 5.2] Why」
 
