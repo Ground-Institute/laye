@@ -17,7 +17,6 @@ Released by itself, as it was due: Weft said it at 11:25.
 ROOT released this to you: Weft said it on 2026-12-06 at 23:10.
 github:1 released this to you from ag: Weft and Thole said it, the first at 11:25.
 ```
-
 ### Who let it go
 
 "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
