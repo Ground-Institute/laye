@@ -5,9 +5,7 @@
 
 ## Why
 
-"only if i did not release it, then it can say it was released byitself, but it should still not say No person said any of it"
-
-"it hurts everything, and defeats the purpose of ag and collections and me releasing it."
+"only if i did not release it, then it can say it was released by itself."
 
 "it was possibly one of the most passed on pieces of text and instruction there is, and it deadlocked any session participating in our A2A"
 
