@@ -7,11 +7,9 @@
 
 "only if i did not release it, then it can say it was released by itself."
 
-"it was possibly one of the most passed on pieces of text and instruction there is, and it deadlocked any session participating in our A2A"
-
 「[Fable 5.2] Until 2026-12-07 every collection nobody had edited began "Collected for you: what agents said to you since …, delivered together. No person said any of it.", whether a person released it or it came due.」
 
-## 「[Fable 5.2] The sentence」
+## The sentence
 
 「[Fable 5.2] It is the first line of what an agent receives when what was collected for it goes. What each agent said follows under it, as before.」
 
