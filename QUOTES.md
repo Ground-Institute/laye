@@ -23,7 +23,8 @@ has their own network/cluster of named agents
 kept by the same laye, (like `lgi`)
 ##### P2P2A2A_Q_005
 and for what people agree to together, 
-you may choose to let certain named Agents be able to talk to each other,
+you may choose to let certain named Agents 
+be able to talk to each other,
 as a bidirectional grant.
 ##### P2P2A2A_Q_006
 Agent names are unique across all networks, 
