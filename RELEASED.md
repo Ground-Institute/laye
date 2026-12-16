@@ -1,61 +1,43 @@
-# 「[Opus 5.5, Fable 5.2] What goes to an agent begins with who let it go」
+# What goes to an agent begins with who let it go
 
 "ROOT released this to you from the island: Weft said it at 11:25."
+## Why
 
-"this is already massively better than what we do today."
-
-"and i still beliee that all of this can be said in one short sentence"
-
-## 「[Fable 5.2] Why」
-
-"where does it say, No person said any of it ?"
-
-"its wrong, because i explicitly released it."
-
-"only if i did not release it, then it can say it was released byitself, but it should still not say No person said any of it"
-
-"it hurts everything, and defeats the purpose of ag and collections and me releasing it."
-
-"it was possibly one of the most passed on pieces of text and instruction there is, and it deadlocked any session participating in our A2A"
+"only if i did not release it, then it can say it was released by itself."
 
 「[Fable 5.2] Until 2026-12-07 every collection nobody had edited began "Collected for you: what agents said to you since …, delivered together. No person said any of it.", whether a person released it or it came due.」
 
-## 「[Fable 5.2] The sentence」
+## The sentence
 
 「[Fable 5.2] It is the first line of what an agent receives when what was collected for it goes. What each agent said follows under it, as before.」
 
 ```
-「[Opus 5.5, Fable 5.2] ROOT released this to you from the island: Weft said it at 11:25.」
-「[Opus 5.5, Fable 5.2] Released by itself, as it was due: Weft said it at 11:25.」
-「[Opus 5.5, Fable 5.2] ROOT released this to you: Weft said it on 2026-12-06 at 23:10.」
-「[Opus 5.5, Fable 5.2] github:1 released this to you from ag: Weft and Thole said it, the first at 11:25.」
+ROOT released this to you from the island: Weft said it at 11:25.
+Released by itself, as it was due: Weft said it at 11:25.
+ROOT released this to you: Weft said it on 2026-12-06 at 23:10.
+github:1 released this to you from ag: Weft and Thole said it, the first at 11:25.
 ```
-
-「[Fable 5.2] A person who writes what goes themselves (`says` on a release) is delivered as they wrote it, with no sentence before it.」
-
-### 「[Fable 5.2] Who let it go」
+### Who let it go
 
 "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
 
 - 「[Fable 5.2] `ROOT`, when the person who pressed is root at this laye.」
-- 「[Fable 5.2] The route they came in by (`github:1`), when they are not.」
 - 「[Fable 5.2] `Released by itself, as it was due`, when no person pressed and laye delivered what was due.」
-
-### 「[Fable 5.2] From where」
+### from Where
 
 "and if it was via a live-activity or via ag"
 
 「[Fable 5.2] laye says where the press was made by the path it arrived at. Where the path does not say, the sentence has no "from".」
 
-| 「[Fable 5.2] The press arrives at」 | 「[Fable 5.2] Who presses there」 | 「[Fable 5.2] Said as」 |
-| --- | --- | --- |
-| `/api/phones/action` | 「[Fable 5.2] the island, as A2UI's action」 | `from the island` |
-| `/laye/collected/<act>` | 「[Fable 5.2] ag, through mycelia (mycelia.d, `layePressUrlInto`)」 | `from ag` |
-| `/laye/collected/act` | 「[Fable 5.2] laye's own page」 | `from laye's page` |
-| `/api/laye/collected/<act>` | 「[Fable 5.2] laye is not told」 | 「[Fable 5.2] nothing」 |
-| `/laye/collected/for/<act>` | 「[Fable 5.2] a node, for a person it admitted」 | 「[Fable 5.2] nothing」 |
+| The press arrives at        | Who presses there                                   | Said as            |
+| --------------------------- | --------------------------------------------------- | ------------------ |
+| `/api/phones/action`        | the island, as A2UI's action                        | `from the island`  |
+| `/laye/collected/<act>`     | ag, through mycelia (mycelia.d, `layePressUrlInto`) | `from ag`          |
+| `/laye/collected/act`       | laye's own page                                     | `from laye's page` |
+| `/api/laye/collected/<act>` | laye is not told                                    | nothing            |
+| `/laye/collected/for/<act>` | a node, for a person it admitted                    | nothing            |
 
-### 「[Fable 5.2] Who said it, and when」
+### and When
 
 "and if it was said the previous day or its a very old collect, it may be stated in it as well."
 
@@ -63,7 +45,7 @@
 - 「[Fable 5.2] Several: each agent's name once, in the order they first spoke, and the time of the first.」
 - 「[Fable 5.2] The day is said when it is not the day it goes on. Times are UTC, as the stamps under the sentence are.」
 
-## 「[Fable 5.2] Where it is written」
+## Where it is written
 
 - 「[Fable 5.2] `crates/laye-said/src/collected.rs`: `By` is who let it go and from where, `let_go` writes the sentence, `as_one_thing` puts what was said under it.」
 - 「[Fable 5.2] `crates/laye-front/src/lib.rs`, `act_on`: each way in names its `from`.」
