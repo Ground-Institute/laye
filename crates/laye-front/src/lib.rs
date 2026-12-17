@@ -16,6 +16,7 @@ pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
 pub mod c_first;
+pub mod carried;
 // 「[Opus 5.5] What is said, whose key speaks for whom, who holds which name, and the」
 // 「[Opus 5.5] signature a request carries: laye-said's, kept in etcd here and in C's」
 // 「[Opus 5.5] Durable Object there.」
@@ -126,6 +127,10 @@ pub struct Config {
     /// 「[Opus 5.5] C at its own name, https://c.sbvh.nl: what a key says of names and to a」
     /// 「[Opus 5.5] name is asked of C first (c_first.rs). None answers all of it here.」
     pub c: Option<String>,
+    // "Just use NATS"
+    /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents」
+    /// 「[Fable 5.2] (carried.rs). None leaves it on the row.」
+    pub nats: Option<carried::NatsAt>,
 }
 
 /// "yes, i want the live activity, its the point, an agent could know this"
@@ -227,6 +232,8 @@ struct Inner {
     apns: Option<apns::Apns>,
     /// 「[Opus 5.5] C, asked first of names and what is said to them.」
     c: Option<c_first::C>,
+    /// 「[Fable 5.2] The person's NATS, handed what is released.」
+    carrier: Option<carried::Carrier>,
 }
 
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
@@ -289,8 +296,17 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         ),
         None => None,
     };
+    let carrier = match config.nats.as_ref() {
+        Some(at) => Some(
+            carried::Carrier::new(at, &key)
+                .await
+                .map_err(|why| laye_peer::error("nats", "laye does not reach NATS", why))?,
+        ),
+        None => None,
+    };
     let inner = Arc::new(Inner {
         c,
+        carrier,
         roots: roots::Roots::governed(
             config.root_identities.clone(),
             config.governed.as_ref().map(|g| g.administrator.clone()),
@@ -347,6 +363,11 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                         "laye-front: what was released for QNTX's agent was not handed to QNTX: {why}"
                     );
                 }
+            }
+            if ticks.is_multiple_of(5)
+                && let Some(keys) = &inner.passkeys
+            {
+                carry(&inner, &keys.etcd).await;
             }
             // "laye should get it's own island as well"
             if ticks.is_multiple_of(15)
@@ -1260,6 +1281,15 @@ async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<Strin
     failed
 }
 
+/// 「[Fable 5.2] What was released is handed to NATS; what NATS did not take is handed again.」
+async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
+    if let Some(carrier) = &inner.carrier {
+        for why in carrier.carry(etcd, now()).await {
+            eprintln!("laye-front: what was released is not on NATS yet: {why}");
+        }
+    }
+}
+
 /// "yeah, because right now, i dont even see the outgoing towards node agent in ag right? yeah thats fucked up as well"
 ///
 /// Each delivery of what was collected for QNTX's own agent, handed to QNTX,
@@ -1602,6 +1632,9 @@ async fn act_on(
     let acted = held
         .act(&did, collection.as_deref(), &act, let_go, now())
         .await;
+    if acted.is_ok() && matches!(act, collected::Act::Release { .. }) {
+        carry(inner, held.kept).await;
+    }
     // 「[Opus 5.5] A press on a question is answered on the phone at once: its next option, the」
     // 「[Opus 5.5] next question, or nothing left to press.」
     if on_a_question && acted.is_ok() {

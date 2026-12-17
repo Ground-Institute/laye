@@ -123,6 +123,7 @@ fn config(qntx: SocketAddr, held_at: PathBuf) -> Config {
         governed: None,
         provenance: None,
         c: None,
+        nats: None,
         held_at,
     }
 }
