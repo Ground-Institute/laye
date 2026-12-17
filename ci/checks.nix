@@ -51,6 +51,17 @@ in
             echo "$PWD/etcd-v3.7.3-linux-amd64" >> "$GITHUB_PATH"
           '';
         }
+        # "Just use NATS"
+        # 「[Fable 5.2] The version q, k and l run.」
+        {
+          name = "nats-server 2.14.6";
+          run = ''
+            curl -fsSLO https://github.com/nats-io/nats-server/releases/download/v2.14.6/nats-server-v2.14.6-linux-amd64.tar.gz
+            echo "61c3d55f69f61ec616b75782250936445f2819e9e5f2ae6159b10a31abd2200c  nats-server-v2.14.6-linux-amd64.tar.gz" | sha256sum --check
+            tar -xzf nats-server-v2.14.6-linux-amd64.tar.gz
+            echo "$PWD/nats-server-v2.14.6-linux-amd64" >> "$GITHUB_PATH"
+          '';
+        }
         {
           name = "Every crate's tests";
           run = "cargo test --workspace --exclude laye-scene";
