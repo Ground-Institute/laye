@@ -2967,29 +2967,24 @@ async fn key_unknown(
 }
 
 // "the problem is simple comprehension, i dont have it the way its given to me"
-/// 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this laye keeps」
-/// 「[Opus 5.5] none yet, so an agent C admitted is known here by its name. False where there is no」
-/// 「[Opus 5.5] C, or C was not reached.」
+/// 「[Opus 5.5] Who C admitted and the names it holds are kept here too (names as_c_holds), so an」
+/// 「[Opus 5.5] agent C admitted is known here by its name. False where there is no C, or C was not」
+/// 「[Opus 5.5] reached.」
 async fn keep_what_c_admitted(inner: &Inner) -> bool {
     let (Some(c), Some(names)) = (&inner.c, &inner.names) else {
         return false;
     };
     match c.admitted(&inner.key, &inner.did, now()).await {
         Ok(handed) => {
-            let (mut kept, mut already) = (0, 0);
-            for (key, value) in handed {
-                let put = etcd::Op::Put(key.clone(), value.into_bytes());
-                match names.kept.txn(&[(&key, 0)], vec![put]).await {
-                    Ok(true) => kept += 1,
-                    Ok(false) => already += 1,
-                    Err(why) => {
-                        eprintln!("laye-front: {key}, which C admitted, was not kept: {why}")
-                    }
+            match names.as_c_holds(&handed).await {
+                Ok((kept, already)) => eprintln!(
+                    "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
+                ),
+                Err(why) => {
+                    eprintln!("laye-front: what C admitted was not kept: {why}");
+                    return false;
                 }
             }
-            eprintln!(
-                "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
-            );
             true
         }
         Err(why) => {
@@ -3481,6 +3476,11 @@ async fn as_collections(
 
     if let Some((name, rest)) = at_a_name(path) {
         if post && rest == "message:send" {
+            // 「[Fable 5.2] C hands on what one of a person's own agents says to another: who goes by」
+            // 「[Fable 5.2] the name is C's to say, and is read from C before it is kept here.」
+            if c_first::handed_on_by_c(&parts.headers) {
+                keep_what_c_admitted(inner).await;
+            }
             let (did, called) = match named(&keys.etcd, name).await {
                 Ok(Some(held)) => held,
                 Ok(None) => return None,

@@ -367,6 +367,61 @@ async fn a_name_left_is_free_for_another() {
     assert_eq!(name(front.addr, &second, "Slate").await.0, 403);
 }
 
+// "yes, i want to reach any agent from anywhere"
+/// 「[Fable 5.2] What C holds is kept here as C holds it: a name that went to another session at C」
+/// 「[Fable 5.2] is that session's here too, the one that let it go is found by its new name, and a」
+/// 「[Fable 5.2] name given here after C's is left as it is.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_here_is_as_c_holds_it() {
+    let etcd = etcd("as-c").await;
+    let here = laye_said::names::Names {
+        kept: laye_front::etcd::Etcd::new(
+            &etcd.at,
+            hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+                .build_http(),
+        ),
+        admitters: vec![],
+    };
+    let (first, second) = ("did:key:z6MkFirst", "did:key:z6MkSecond");
+    let holds = |held: &[(&str, &str, u64)]| {
+        let mut all = std::collections::BTreeMap::new();
+        for (did, name, at) in held {
+            let key = format!("/names/{}", name.to_ascii_lowercase());
+            all.insert(format!("/admitted/{did}"), r#"{"label":"a","by":"b","at":1}"#.to_string());
+            all.insert(format!("/named/{did}"), key.clone());
+            let record = serde_json::json!({ "name": name, "did": did, "at": at });
+            all.insert(key, record.to_string());
+        }
+        all
+    };
+    let holder = async |name: &str| {
+        let kv = here.kept.get(&format!("/names/{name}")).await.unwrap()?;
+        let held: serde_json::Value = serde_json::from_slice(&kv.value).unwrap();
+        Some(held["did"].as_str().unwrap().to_string())
+    };
+
+    let before = holds(&[(first, "Alder", 10)]);
+    assert_eq!(here.as_c_holds(&before).await.unwrap(), (3, 0));
+    assert_eq!(here.as_c_holds(&before).await.unwrap(), (0, 3));
+    assert_eq!(holder("alder").await.as_deref(), Some(first));
+
+    let after = holds(&[(first, "Slate", 20), (second, "Alder", 21)]);
+    here.as_c_holds(&after).await.unwrap();
+    assert_eq!(holder("alder").await.as_deref(), Some(second));
+    assert_eq!(holder("slate").await.as_deref(), Some(first));
+
+    let let_go = holds(&[(first, "Birch", 30), (second, "Alder", 21)]);
+    here.as_c_holds(&let_go).await.unwrap();
+    assert_eq!(holder("birch").await.as_deref(), Some(first));
+    assert_eq!(holder("slate").await, None, "the name it let go of is free");
+
+    let (status, why) = here.name(first, "Hazel", None, 40).await;
+    assert_eq!(status, 200, "{why}");
+    here.as_c_holds(&let_go).await.unwrap();
+    assert_eq!(holder("hazel").await.as_deref(), Some(first), "the later word stands");
+    assert_eq!(holder("birch").await, None);
+}
+
 /// Many sessions asking for one name at once, at three laye: one holds it.
 #[tokio::test(flavor = "multi_thread")]
 async fn asked_at_once_one_holds_it() {
