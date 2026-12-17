@@ -24,7 +24,7 @@ pub const AT_C: &[(&str, &str)] = &[
 ];
 
 /// 「[Opus 5.5] What a person does with what waits for an agent: what `:act` may be.」
-pub const ACTS: &[&str] = &["act", "release", "hold", "later", "cancel", "edit"];
+pub const ACTS: &[&str] = &["act", "release", "into", "hold", "later", "cancel", "edit"];
 
 /// 「[Opus 5.5] Whether a request is C's to answer first.」
 pub fn at_c(method: &str, path: &str) -> bool {

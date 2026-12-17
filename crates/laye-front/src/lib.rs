@@ -1551,7 +1551,8 @@ fn approved_is_done(path: &str, status: StatusCode) -> bool {
 }
 
 /// What a person does with what waits for an agent.
-const ACTS: [&str; 7] = [
+const ACTS: [&str; 8] = [
+    "into",
     "release", "hold", "later", "cancel", "edit", "choose", "next",
 ];
 

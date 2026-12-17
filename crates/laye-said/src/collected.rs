@@ -783,6 +783,10 @@ pub enum Act {
     Release {
         ids: Vec<String>,
         says: Option<String>,
+        // "so, if i pdk fork Cumulus, the new session would be eligible to receive Cumulus's messages, even though it's name may not be Cumulus."
+        /// 「[Fable 5.2] The agent it is delivered to in place of the one it waits for, by its」
+        /// 「[Fable 5.2] did:key: a fork of it, of the same person.」
+        into: Option<String>,
     },
     /// Nothing delivered before this moment.
     Hold { until: u64 },
@@ -1262,7 +1266,7 @@ impl<K: Store> Collections<'_, K> {
                         );
                     }
                 }
-                Act::Release { ids, says } => {
+                Act::Release { ids, says, into } => {
                     let going: Vec<Said> = held
                         .waiting
                         .iter()
@@ -1275,22 +1279,29 @@ impl<K: Store> Collections<'_, K> {
                             "",
                         ));
                     }
-                    ops.extend(
-                        self.delivered(&mut held, &going, says.as_deref(), by, now)
-                            .await
-                            .map_err(|why| not_written(&held.to, why))?,
-                    );
-                    // "Agents cant wake Agents willy nilly"
-                    // The agent was delivered to: nothing else that waits for
-                    // it is due sooner than the wait after this.
-                    for mut other in others {
-                        other.c.delivered = stamp(now);
-                        other.c.settle();
-                        ops.push(Op::Put(
-                            other.key.clone(),
-                            to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
-                        ));
-                        unchanged.push((other.key, other.revision));
+                    if let Some(into) = into.as_deref().filter(|into| *into != did) {
+                        ops.extend(
+                            self.delivered_into(&mut held, into, &going, says.as_deref(), by, now)
+                                .await?,
+                        );
+                    } else {
+                        ops.extend(
+                            self.delivered(&mut held, &going, says.as_deref(), by, now)
+                                .await
+                                .map_err(|why| not_written(&held.to, why))?,
+                        );
+                        // "Agents cant wake Agents willy nilly"
+                        // The agent was delivered to: nothing else that waits for
+                        // it is due sooner than the wait after this.
+                        for mut other in others {
+                            other.c.delivered = stamp(now);
+                            other.c.settle();
+                            ops.push(Op::Put(
+                                other.key.clone(),
+                                to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
+                            ));
+                            unchanged.push((other.key, other.revision));
+                        }
                     }
                 }
             }
@@ -1582,6 +1593,53 @@ impl<K: Store> Collections<'_, K> {
         Ok(ops)
     }
 
+    // "so, if i pdk fork Cumulus, the new session would be eligible to receive Cumulus's messages, even though it's name may not be Cumulus."
+    /// 「[Fable 5.2] What waits for one agent, delivered to another of the same person. The one it」
+    /// 「[Fable 5.2] was said to is not delivered to: when it last was, and what else waits, stands.」
+    /// 「[Fable 5.2] laye does not know a fork from another agent of the person's: which it is, the」
+    /// 「[Fable 5.2] person says by where they press.」
+    async fn delivered_into(
+        &self,
+        held: &mut Collected,
+        into: &str,
+        going: &[Said],
+        says: Option<&str>,
+        by: &By<'_>,
+        now: u64,
+    ) -> Result<Vec<Op>, Error> {
+        if held.node {
+            return Err(not_done(
+                format!("what waits for {} is its node's to run", held.to),
+                "a node's own agent has no fork to release it into",
+            ));
+        }
+        let read = |why| not_read(into, why);
+        let whose = self.person_of_agent(&held.did).await.map_err(read)?;
+        let theirs = self.person_of_agent(into).await.map_err(read)?;
+        if !people::same(self.kept, &whose, &theirs)
+            .await
+            .map_err(read)?
+        {
+            return Err(not_done(
+                format!("what waits for {} is not released into {into}", held.to),
+                "they are not one person's agents",
+            ));
+        }
+        let mut to = Collected {
+            to: self.called(into).await.map_err(read)?,
+            did: into.into(),
+            waiting: going.to_vec(),
+            person: theirs,
+            ..Collected::default()
+        };
+        let ops = self
+            .delivered(&mut to, going, says, by, now)
+            .await
+            .map_err(|why| not_written(&to.to, why))?;
+        held.waiting.retain(|s| !going.contains(s));
+        Ok(ops)
+    }
+
     async fn task_now(
         &self,
         one: &Said,
@@ -1625,7 +1683,11 @@ impl<K: Store> Collections<'_, K> {
             if ids.is_empty() {
                 continue;
             }
-            let release = Act::Release { ids, says: None };
+            let release = Act::Release {
+                ids,
+                says: None,
+                into: None,
+            };
             // One kept before a collection was its own has no id: it is
             // taken apart, and what was due of it goes by what it is.
             let collection = (!held.id.is_empty()).then_some(held.id.as_str());
@@ -1954,6 +2016,8 @@ pub fn press(
         until: Option<String>,
         #[serde(default)]
         id: Option<String>,
+        #[serde(default)]
+        into: Option<String>,
     }
     let asked: Asked = serde_json::from_slice(body)
         .map_err(|e| (400, format!("an act is {{\"did\", \"act\"}}: {e}")))?;
@@ -1967,6 +2031,21 @@ pub fn press(
                 asked.ids
             },
             says,
+            into: None,
+        },
+        // 「[Fable 5.2] An act of its own: a laye that does not know it refuses, where a release」
+        // 「[Fable 5.2] with a word it passed over would go to the one it was said to.」
+        "into" => match asked.into.filter(|d| !d.trim().is_empty()) {
+            Some(into) => Act::Release {
+                ids: if asked.ids.is_empty() {
+                    asked.id.clone().into_iter().collect()
+                } else {
+                    asked.ids
+                },
+                says,
+                into: Some(into),
+            },
+            None => return Err((400, "into takes into, the agent it is released into".into())),
         },
         "later" => Act::Later,
         "cancel" => Act::Cancel { id: asked.id },
@@ -1986,7 +2065,7 @@ pub fn press(
             return Err((
                 400,
                 format!(
-                    "{other:?} is no act: release, hold, later, cancel, dismiss, edit, choose, next"
+                    "{other:?} is no act: release, into, hold, later, cancel, dismiss, edit, choose, next"
                 ),
             ));
         }
