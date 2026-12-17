@@ -234,7 +234,7 @@ async fn each_press_answers_what_was_shown_and_the_session_reads_the_answers() {
     assert_eq!((now["answered"].as_u64(), now["shown"].as_str()), (Some(1), Some("Monday")), "{now}");
 
     // 「[Opus 5.5] A release, as laye's page and ag press it, chooses what is shown.」
-    let release = Act::Release { ids: vec![], says: None };
+    let release = Act::Release { ids: vec![], says: None, into: None };
     held.act(SESSION, None, &release, root(), 1004).await.unwrap();
     let now = held.asked_now(SESSION, &id).await.unwrap().unwrap();
     assert_eq!(now["state"], "answered", "{now}");
