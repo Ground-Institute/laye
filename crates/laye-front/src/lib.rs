@@ -2745,7 +2745,7 @@ fn task_json(t: &collected::Tasked) -> serde_json::Value {
     t.a2a()
 }
 
-/// Where laye's app is given a session for its key (app/web/laye.ts).
+/// 「[Opus 5.5] Where laye's app is given a session for its key (app/web/laye.ts).」
 pub const APP_SESSION: &str = "/laye/session";
 
 /// Where a node hands the reach a refused request lacked (QNTX server/out_of_reach.go).
