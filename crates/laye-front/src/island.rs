@@ -221,7 +221,7 @@ pub fn lead<'a>(waiting: &[&'a Collected]) -> Option<&'a Collected> {
         .iter()
         .copied()
         .filter(|c| !c.waiting.is_empty())
-        .min_by_key(|c| match crate::collected::secs(&c.due) {
+        .min_by_key(|c| match c.goes_at() {
             0 => u64::MAX,
             due => due,
         })
@@ -243,7 +243,7 @@ pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
         .copied()
         .filter(|c| !c.waiting.is_empty() && lead.is_some_and(|lead| c.named() != lead.named()))
         .collect();
-    after.sort_by_key(|c| match crate::collected::secs(&c.due) {
+    after.sort_by_key(|c| match c.goes_at() {
         0 => u64::MAX,
         due => due,
     });
@@ -267,7 +267,7 @@ pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
     };
     let due = match (lead, turns.first()) {
         (Some(lead), _) if lead.waiting.iter().all(|s| s.approval()) => 0,
-        (Some(lead), _) => crate::collected::secs(&lead.due),
+        (Some(lead), _) => lead.goes_at(),
         // 「[Fable 5.2] An answer that leads counts down to when it goes by itself.」
         (None, Some((_, t))) if !t.ended.is_empty() => {
             crate::collected::secs(&t.ended) + STANDS_ANSWERED
@@ -569,6 +569,9 @@ fn said_by(c: &Collected) -> String {
 /// 「[Fable 5.2] when it goes out by itself.」
 fn whose_line(c: &Collected) -> String {
     let by_itself = match (c.due.get(11..16), c.waiting.iter().all(|s| s.approval())) {
+        (Some(at), false) if !c.missed().is_empty() => {
+            format!("overdue since {} {at} UTC", c.due.get(5..10).unwrap_or_default())
+        }
         (Some(at), false) => format!("by itself {at} UTC"),
         _ => "not by itself".to_string(),
     };
