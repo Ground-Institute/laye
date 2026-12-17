@@ -252,11 +252,12 @@ in
       }
     ];
   };
-  # 「[Opus 5.5] head names a commit once both of its trees are on the release, so a machine」
-  # 「[Opus 5.5] of either kind that reads head finds its tree.」
+  # 「[Fable 5.2] head names the commit once its Linux tree is on the release. A Mac that asks before」
+  # 「[Fable 5.2] its own tree is there keeps what stands, and asks again. q was not given 5e6d819, whose」
+  # 「[Fable 5.2] tree for it was done, because GitHub had no Mac to build the other (2026-12-17 20:06Z).」
   jobs.head = {
-    name = "head names the commit both trees are of";
-    needs = [ "tree" "tree-macos" ];
+    name = "head names the commit the tree is of";
+    needs = [ "tree" ];
     runs-on = "ubuntu-latest";
     env = {
       COMMIT = commit;

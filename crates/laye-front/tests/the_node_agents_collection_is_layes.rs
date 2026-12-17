@@ -650,10 +650,16 @@ async fn what_its_agent_did_not_take_waits_for_its_person() {
     assert!(held.deliver_due(went).await.is_empty());
     assert!(for_keeper(&held).await[0].waiting.is_empty());
 
-    // It stands on the row the whole day, and waits again after it.
+    // 「[Fable 5.2] It stands on the row the whole day, and waits again after it.」
     assert!(held.deliver_due(went + day - 1).await.is_empty());
     assert!(for_keeper(&held).await[0].waiting.is_empty());
     let back = went + day;
+    // 「[Fable 5.2] Another laye on the same etcd leaves it: it waits again where it waited.」
+    let beside = Collections {
+        kept: &kv,
+        laye: "did:key:z6MkAnotherLaye",
+    };
+    assert_eq!(beside.waits_again(back).await, (0, vec![]));
     assert!(held.deliver_due(back).await.is_empty());
     let all = for_keeper(&held).await;
     let said: Vec<&str> = all[0].waiting.iter().map(|s| s.says.as_str()).collect();
@@ -664,7 +670,7 @@ async fn what_its_agent_did_not_take_waits_for_its_person() {
     let task = held.task(&all[0].waiting[0].task).await.unwrap().unwrap();
     assert_eq!(task.state, "TASK_STATE_INPUT_REQUIRED");
 
-    // Never by itself again; what is said after it goes when it is due.
+    // 「[Fable 5.2] Never by itself again; what is said after it goes when it is due.」
     assert!(held.deliver_due(back + 30 * day).await.is_empty());
     assert_eq!(for_keeper(&held).await[0].waiting.len(), 2);
     says(&held, ALDER, "Alder", "three", back + 30 * day).await;
@@ -674,7 +680,7 @@ async fn what_its_agent_did_not_take_waits_for_its_person() {
     let said: Vec<&str> = all[0].waiting.iter().map(|s| s.says.as_str()).collect();
     assert_eq!(said, ["one", "two"]);
 
-    // Each is its person's to release, and to hold to a time.
+    // 「[Fable 5.2] Each is its person's to release, and to hold to a time.」
     let one = Act::Release {
         ids: vec![all[0].waiting[0].id.clone()],
         says: None,
