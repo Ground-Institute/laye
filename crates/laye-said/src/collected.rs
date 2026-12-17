@@ -1721,7 +1721,8 @@ impl<K: Store> Collections<'_, K> {
     // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
     /// 「[Fable 5.2] What its agent did not take in the time it stood on the row waits for that」
     /// 「[Fable 5.2] agent again, said to be overdue. What a node is handed is the node's, and stays.」
-    async fn waits_again(&self, now: u64) -> Vec<String> {
+    /// 「[Fable 5.2] C delivers nothing for being due, and has this done as what waits is read.」
+    pub async fn waits_again(&self, now: u64) -> Vec<String> {
         let mut failed = Vec::new();
         let all = match self.kept.under(NEWS).await {
             Ok(all) => all,
