@@ -1,5 +1,28 @@
 {
   "jobs": {
+    "built": {
+      "if": "github.ref_type == 'branch' && github.event_name == 'push'",
+      "name": "laye-peer on built-<branch>, named by its commit",
+      "needs": "laye-peer-starts",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "name": "laye-peer-x86_64-linux"
+          }
+        },
+        {
+          "env": {
+            "GH_REPO": "${{ github.repository }}",
+            "GH_TOKEN": "${{ github.token }}",
+            "RELEASE": "built-${{ github.ref_name }}"
+          },
+          "name": "on built-${{ github.ref_name }}",
+          "run": "gh release view \"$RELEASE\" >/dev/null 2>&1 || gh release create \"$RELEASE\" --prerelease --target \"${{ github.sha }}\" \\\n  --title \"laye-peer as ${{ github.ref_name }} has it\" \\\n  --notes \"laye-peer for x86_64 Linux at each commit of ${{ github.ref_name }}, as one static binary named by its commit.\"\nmv laye-peer-x86_64-linux \"laye-peer-x86_64-linux-${{ github.sha }}\"\ngh release upload \"$RELEASE\" \"laye-peer-x86_64-linux-${{ github.sha }}\" --clobber\ngh release view \"$RELEASE\" --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[5:] | .[].name' |\n  while read -r old; do gh release delete-asset \"$RELEASE\" \"$old\" --yes; done\n"
+        }
+      ]
+    },
     "laye-p2p": {
       "if": "startsWith(github.ref, 'refs/tags/v')",
       "runs-on": "ubuntu-latest",
@@ -117,6 +140,9 @@
       ]
     },
     "push": {
+      "branches": [
+        "lq-stack"
+      ],
       "tags": [
         "v*"
       ]

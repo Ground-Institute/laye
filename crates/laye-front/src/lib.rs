@@ -394,30 +394,8 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             // "the problem is simple comprehension, i dont have it the way its given to me"
             // 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this」
             // 「[Opus 5.5] laye keeps none yet, so an agent C admitted is known here by its name.」
-            if ticks.is_multiple_of(ROUTES_TO_C)
-                && let (Some(c), Some(names)) = (&inner.c, &inner.names)
-            {
-                match c.admitted(&inner.key, &inner.did, now()).await {
-                    Ok(handed) => {
-                        let (mut kept, mut already) = (0, 0);
-                        for (key, value) in handed {
-                            let put = etcd::Op::Put(key.clone(), value.into_bytes());
-                            match names.kept.txn(&[(&key, 0)], vec![put]).await {
-                                Ok(true) => kept += 1,
-                                Ok(false) => already += 1,
-                                Err(why) => {
-                                    eprintln!(
-                                        "laye-front: {key}, which C admitted, was not kept: {why}"
-                                    )
-                                }
-                            }
-                        }
-                        eprintln!(
-                            "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
-                        );
-                    }
-                    Err(why) => eprintln!("laye-front: what C admitted was not taken: {why}"),
-                }
+            if ticks.is_multiple_of(ROUTES_TO_C) {
+                keep_what_c_admitted(&inner).await;
             }
             if ticks.is_multiple_of(60)
                 && let Some(keys) = &inner.passkeys
@@ -975,6 +953,51 @@ async fn as_person(
             let (status, body) = act_on(inner, &held, &who, from, Some(act), body).await;
             return Some(json(code(status), body.to_string()));
         }
+        // "i see the island as a way to open the App and decide in the App via its own element"
+        // 「[Opus 5.5] The question the island opens the App at (island::asked_link), as the App draws it:」
+        // 「[Opus 5.5] for the person it waits on, in their session. Its press is the island's, an action.」
+        _ if get && path.starts_with(APP_ASKED) => {
+            let who = match collecting_for(inner, parts) {
+                Ok(who) => who,
+                Err(why) => {
+                    return Some(json(
+                        StatusCode::UNAUTHORIZED,
+                        serde_json::json!({ "error": why }).to_string(),
+                    ));
+                }
+            };
+            let Some((did, id)) = path
+                .get(APP_ASKED.len()..)
+                .and_then(|rest| rest.rsplit_once('/'))
+            else {
+                return Some(said(
+                    StatusCode::NOT_FOUND,
+                    format!("a question is asked after at {APP_ASKED}<did>/<id>"),
+                ));
+            };
+            let held = collected::Collections {
+                kept: &keys.etcd,
+                laye: &inner.did,
+            };
+            // 「[Opus 5.5] Whose it is to see is whose it is to act on (act_on).」
+            if !held.theirs(did, &who.person, &who.level).await {
+                return Some(said(
+                    StatusCode::FORBIDDEN,
+                    format!("what waits for {did} is not {}'s to act on", who.route),
+                ));
+            }
+            return Some(match held.asking(did, id).await {
+                Ok(Some(c)) => match island::asked_surface(&c) {
+                    Some(surface) => json(StatusCode::OK, surface.to_string()),
+                    None => said(StatusCode::NOT_FOUND, format!("{id} is no question")),
+                },
+                Ok(None) => json(
+                    StatusCode::GONE,
+                    serde_json::json!({ "gone": format!("{did} asks nothing that is {id} now: it was answered, or denied") }).to_string(),
+                ),
+                Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
+            });
+        }
         // "and it should be A2UI native as well"
         // 「[Opus 5.5] A press on the island is A2UI's action (renderer_to_agent), as every island」
         // 「[Opus 5.5] sends it (ios-common island/shared/WaitsPress.swift): the option it says is the act」
@@ -1023,11 +1046,17 @@ async fn as_person(
                 kept: &keys.etcd,
                 laye: &inner.did,
             };
+            // 「[Opus 5.5] A question's press in the App is said to come from the App.」
+            let pressed_in = if surface.starts_with("laye/asked/") {
+                "the App"
+            } else {
+                "the island"
+            };
             let (status, answered) = act_on(
                 inner,
                 &held,
                 &who,
-                "the island",
+                pressed_in,
                 Some(act),
                 asked.to_string().as_bytes(),
             )
@@ -1039,7 +1068,7 @@ async fn as_person(
                 "laye's act on what waits",
                 &answered.to_string(),
                 format!(
-                    "laye took {}'s {act} on {surface} from the island",
+                    "laye took {}'s {act} on {surface} from {pressed_in}",
                     who.route
                 ),
             );
@@ -1522,7 +1551,10 @@ fn approved_is_done(path: &str, status: StatusCode) -> bool {
 }
 
 /// What a person does with what waits for an agent.
-const ACTS: [&str; 5] = ["release", "hold", "later", "cancel", "edit"];
+const ACTS: [&str; 8] = [
+    "into",
+    "release", "hold", "later", "cancel", "edit", "choose", "next",
+];
 
 /// A person's act on what waits for one agent:
 /// {"did", "act": release|hold|later|cancel|edit, "collection", "ids", "says", "until", "id"}.
@@ -1559,10 +1591,29 @@ async fn act_on(
     // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
     // "and if it was via a live-activity or via ag"
     let let_go = collected::By::pressed(by, level == laye_said::sessions::ROOT, from);
-    match held
+    let on_a_question = matches!(act, collected::Act::Choose { .. } | collected::Act::Next)
+        || held.all().await.is_ok_and(|all| {
+            all.iter().any(|c| {
+                c.did == did
+                    && collection.as_deref().is_none_or(|id| c.id == id)
+                    && c.waiting.iter().any(|s| s.asked.is_some())
+            })
+        });
+    let acted = held
         .act(&did, collection.as_deref(), &act, let_go, now())
-        .await
-    {
+        .await;
+    // 「[Opus 5.5] A press on a question is answered on the phone at once: its next option, the」
+    // 「[Opus 5.5] next question, or nothing left to press.」
+    if on_a_question && acted.is_ok() {
+        let at = if from.is_empty() {
+            String::new()
+        } else {
+            format!(", from {from}")
+        };
+        eprintln!("laye-front: {by} pressed on a question {did} asks{at}");
+        shown_now(inner, held).await;
+    }
+    match acted {
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
@@ -2473,6 +2524,15 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         return key_unknown(inner, keys, subject, &body).await;
     }
 
+    // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+    // 「[Opus 5.5] A session asks its person, by its own key, and asks after the answer the same」
+    // 「[Opus 5.5] way: laye's, QNTX up or not.」
+    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
+        && let Some(rest) = parts.uri.path().strip_prefix(ASKED_PATH)
+    {
+        return asked(inner, keys, subject, &parts.method, rest, &body).await;
+    }
+
     // What an agent says to an agent, its Task, and the row it is delivered
     // on are laye's when it keeps passkeys: QNTX up or not.
     if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
@@ -2870,6 +2930,201 @@ async fn key_unknown(
             serde_json::json!({ "put": put }).to_string(),
         ),
         Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
+    }
+}
+
+// "the problem is simple comprehension, i dont have it the way its given to me"
+/// 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this laye keeps」
+/// 「[Opus 5.5] none yet, so an agent C admitted is known here by its name. False where there is no」
+/// 「[Opus 5.5] C, or C was not reached.」
+async fn keep_what_c_admitted(inner: &Inner) -> bool {
+    let (Some(c), Some(names)) = (&inner.c, &inner.names) else {
+        return false;
+    };
+    match c.admitted(&inner.key, &inner.did, now()).await {
+        Ok(handed) => {
+            let (mut kept, mut already) = (0, 0);
+            for (key, value) in handed {
+                let put = etcd::Op::Put(key.clone(), value.into_bytes());
+                match names.kept.txn(&[(&key, 0)], vec![put]).await {
+                    Ok(true) => kept += 1,
+                    Ok(false) => already += 1,
+                    Err(why) => {
+                        eprintln!("laye-front: {key}, which C admitted, was not kept: {why}")
+                    }
+                }
+            }
+            eprintln!(
+                "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
+            );
+            true
+        }
+        Err(why) => {
+            eprintln!("laye-front: what C admitted was not taken: {why}");
+            false
+        }
+    }
+}
+
+/// 「[Opus 5.5] Where a session asks its person (POST), asks after the answer (GET /<id>), and」
+/// 「[Opus 5.5] says its terminal took the answer first (POST /<id>/answered) (Ground-Code source/asked.d).」
+pub const ASKED_PATH: &str = "/laye/asked";
+
+/// 「[Opus 5.5] Where the App asks after the question it was opened at: <did>/<id> after it.」
+pub const APP_ASKED: &str = "/api/laye/asked/";
+
+/// 「[Opus 5.5] What a session asks: AskUserQuestion's input, of which laye reads the questions.」
+#[derive(Deserialize)]
+struct Asking {
+    questions: Vec<collected::Question>,
+    // "the provenance line being accurate in it is important to me."
+    /// 「[Opus 5.5] Beside AskUserQuestion's input, what the session hands with it (ground asked.d): its provenance line」
+    /// 「[Opus 5.5] before the turn it asks in, and the last of what was said, which the App draws above the question.」
+    #[serde(default)]
+    line: String,
+    #[serde(default)]
+    said: Vec<collected::Spoken>,
+}
+
+// "the next time i will be randomly facing a multiple choice question in a terminal screen in tmux on my laptop, while i am somewhere else"
+// "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+/// 「[Opus 5.5] A session's question to its person: kept for them and shown on their phone at」
+/// 「[Opus 5.5] once; what became of it; or that its terminal answered it.」
+async fn asked(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    subject: &str,
+    method: &hyper::Method,
+    rest: &str,
+    body: &Bytes,
+) -> Response<Body> {
+    let held = collected::Collections {
+        kept: &keys.etcd,
+        laye: &inner.did,
+    };
+    let post = *method == hyper::Method::POST;
+    let get = *method == hyper::Method::GET;
+    match rest
+        .strip_prefix('/')
+        .map(|r| r.split_once('/').unwrap_or((r, "")))
+    {
+        None if post && rest.is_empty() => {}
+        Some((id, "")) if get && !id.is_empty() => {
+            return match held.asked_now(subject, id).await {
+                Ok(Some(now)) => json(StatusCode::OK, now.to_string()),
+                Ok(None) => said(
+                    StatusCode::NOT_FOUND,
+                    format!("{subject} asked nothing at laye that is {id}"),
+                ),
+                Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
+            };
+        }
+        // 「[Opus 5.5] The session's terminal took the answer first: the phone no longer shows it.」
+        Some((id, "answered")) if post && !id.is_empty() => {
+            #[derive(Deserialize)]
+            struct Here {
+                #[serde(default)]
+                answers: serde_json::Map<String, serde_json::Value>,
+            }
+            let here = match serde_json::from_slice::<Here>(body) {
+                Ok(here) => here,
+                Err(e) => {
+                    return said(
+                        StatusCode::BAD_REQUEST,
+                        format!("what the terminal answered is {{\"answers\"}}: {e}"),
+                    );
+                }
+            };
+            return match held.asked_here(subject, id, here.answers, now()).await {
+                Ok(true) => {
+                    eprintln!(
+                        "laye-front: {subject}'s question {id} was answered in its terminal: the phone no longer shows it"
+                    );
+                    shown_now(inner, &held).await;
+                    json(
+                        StatusCode::OK,
+                        serde_json::json!({ "answered": id }).to_string(),
+                    )
+                }
+                Ok(false) => said(
+                    StatusCode::NOT_FOUND,
+                    format!("{subject} asks nothing at laye that is {id}"),
+                ),
+                Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
+            };
+        }
+        _ => {
+            return said(
+                StatusCode::NOT_FOUND,
+                format!(
+                    "{ASKED_PATH} is asked with POST, and what became of a question with GET {ASKED_PATH}/<id>"
+                ),
+            );
+        }
+    }
+    // 「[Opus 5.5] C admits sessions, and what it admitted is kept here every ROUTES_TO_C ticks. On」
+    // 「[Opus 5.5] 2026-12-14 a session asked 30 s after it started, before that, and was answered 403:」
+    // 「[Opus 5.5] a session that is not admitted here yet is asked of C at once.」
+    let admitted = match held.admitted(subject).await {
+        Ok(false) if keep_what_c_admitted(inner).await => held.admitted(subject).await,
+        other => other,
+    };
+    match admitted {
+        Ok(true) => {}
+        Ok(false) => {
+            return said(
+                StatusCode::FORBIDDEN,
+                format!("{subject} is no session laye admitted, so it has no person here to ask"),
+            );
+        }
+        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
+    }
+    let questions = match serde_json::from_slice::<Asking>(body)
+        .map_err(|e| format!("what is asked is AskUserQuestion's input, with its questions: {e}"))
+        .and_then(|a| {
+            collected::Asked::of(a.questions).map(|asked| collected::Asked {
+                line: a.line,
+                said: a.said,
+                ..asked
+            })
+        }) {
+        Ok(questions) => questions,
+        Err(why) => return said(StatusCode::BAD_REQUEST, why),
+    };
+    let (called, person) = match (
+        held.called(subject).await,
+        held.person_of_agent(subject).await,
+    ) {
+        (Ok(called), Ok(person)) => (called, person),
+        (Err(why), _) | (_, Err(why)) => return said(StatusCode::CONFLICT, why),
+    };
+    let first = questions
+        .question()
+        .map(|q| q.question.clone())
+        .unwrap_or_default();
+    let of = questions.questions.len();
+    let id = match held.ask(subject, &called, &person, questions, now()).await {
+        Ok(id) => id,
+        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
+    };
+    eprintln!("laye-front: {called} asks {person} {of} question(s), as {id}: {first}");
+    shown_now(inner, &held).await;
+    json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
+}
+
+/// 「[Opus 5.5] What waits is made what stands on the phones now, not at the next tick: a question」
+/// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
+async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
+    let Some(apns) = &inner.apns else {
+        eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
+        return;
+    };
+    let (failed, done) = island::show(held, apns, &inner.roots.all(), now()).await;
+    for why in failed {
+        eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
+    }
+    for why in tell_provenance(inner, &done).await {
+        eprintln!("laye-front: what was done to a Live Activity was not told to Provenance: {why}");
     }
 }
 

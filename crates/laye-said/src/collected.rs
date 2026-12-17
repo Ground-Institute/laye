@@ -75,13 +75,148 @@ pub struct Said {
     /// The A2UI messages said beside `says`, as they were said (a2ui.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub a2ui: Vec<Value>,
+    // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+    /// 「[Opus 5.5] The questions a session asks its person, as Claude Code's AskUserQuestion」
+    /// 「[Opus 5.5] holds them. The person's answer is the tool's answer (ASKED).」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Asked>,
+    // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
+    /// 「[Fable 5.2] When it was let go and its agent did not take it: it waits again, and goes」
+    /// 「[Fable 5.2] only as a person lets it go, or at the time they hold it to.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub missed: String,
 }
 
 impl Said {
     /// Whether this waits on the person's approve or deny, the thing itself.
     pub fn approval(&self) -> bool {
-        self.reach.is_some() || self.admit.is_some()
+        self.reach.is_some() || self.admit.is_some() || self.asked.is_some()
     }
+}
+
+// "the next time i will be randomly facing a multiple choice question in a terminal screen in tmux on my laptop, while i am somewhere else"
+/// 「[Opus 5.5] One of AskUserQuestion's questions, as Claude Code hands it to a hook.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Question {
+    pub question: String,
+    #[serde(default)]
+    pub header: String,
+    pub options: Vec<Choice>,
+    #[serde(default, rename = "multiSelect")]
+    pub multi_select: bool,
+}
+
+/// 「[Opus 5.5] One option of a question.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// 「[Opus 5.5] What a session asks, and how far its person is in answering: an answer for each」
+/// 「[Opus 5.5] question answered, in order, and the option of the next one shown now.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Asked {
+    pub questions: Vec<Question>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
+    #[serde(default)]
+    pub shown: usize,
+    // "the provenance line being accurate in it is important to me."
+    /// 「[Opus 5.5] The session's provenance line before the turn it asks in, as `pdk lines --method signals` draws」
+    /// 「[Opus 5.5] it (sbvh-nl/QNTX-Provenance crates/pdk).」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub line: String,
+    /// 「[Opus 5.5] What was said in the session before it asked, the last of it, in order.」
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Spoken>,
+}
+
+/// 「[Opus 5.5] One thing said in a session: who said it (the person, or the session by its name) and what.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Spoken {
+    pub who: String,
+    pub says: String,
+}
+
+impl Asked {
+    /// 「[Opus 5.5] The question being answered.」
+    pub fn question(&self) -> Option<&Question> {
+        self.questions.get(self.answers.len())
+    }
+
+    /// 「[Opus 5.5] The option of it shown now.」
+    pub fn choice(&self) -> Option<&Choice> {
+        self.question()?.options.get(self.shown)
+    }
+
+    /// 「[Opus 5.5] What a person chose for the question being answered, read: one of its options, or」
+    /// 「[Opus 5.5] where it takes more than one, its options said with ", " between, as AskUserQuestion's」
+    /// 「[Opus 5.5] answers say them. Or why it is not what the question offers.」
+    pub fn chosen(&self, says: &str) -> Result<String, String> {
+        let q = self.question().ok_or("every question is answered already")?;
+        let picked: Vec<&str> = if q.multi_select {
+            says.split(", ").map(str::trim).filter(|s| !s.is_empty()).collect()
+        } else {
+            vec![says.trim()]
+        };
+        match picked.iter().find(|p| !q.options.iter().any(|o| o.label == **p)) {
+            Some(p) => Err(format!("{:?} offers no {p:?}", q.question)),
+            None if picked.is_empty() => Err(format!("nothing is chosen for {:?}", q.question)),
+            None => Ok(picked.join(", ")),
+        }
+    }
+
+    /// 「[Opus 5.5] Questions to ask: one to four, each with one option or more, as AskUserQuestion」
+    /// 「[Opus 5.5] holds them; or why these are not.」
+    pub fn of(questions: Vec<Question>) -> Result<Self, String> {
+        if questions.is_empty() || questions.len() > 4 {
+            return Err(format!(
+                "AskUserQuestion asks one to four questions, and this asks {}",
+                questions.len()
+            ));
+        }
+        if let Some(q) = questions
+            .iter()
+            .find(|q| q.question.trim().is_empty() || q.options.is_empty())
+        {
+            return Err(format!(
+                "each question says itself and has options, and {:?} does not",
+                q.question
+            ));
+        }
+        Ok(Self {
+            questions,
+            ..Self::default()
+        })
+    }
+
+    /// 「[Opus 5.5] Each question by its words, and the answer given to it: AskUserQuestion's `answers`.」
+    pub fn answered(&self) -> serde_json::Map<String, Value> {
+        self.questions
+            .iter()
+            .zip(&self.answers)
+            .map(|(q, a)| (q.question.clone(), Value::String(a.clone())))
+            .collect()
+    }
+}
+
+/// 「[Opus 5.5] Where what became of a question is kept for the session that asked it:」
+/// 「[Opus 5.5] `/asked/<id>`, the id of the say that asked it.」
+pub const ASKED: &str = "/asked/";
+
+/// 「[Opus 5.5] What became of a question: answered or denied, by whom, and the answers.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Answered {
+    /// 「[Opus 5.5] The session that asked, by its key.」
+    pub did: String,
+    /// 「[Opus 5.5] answered, or denied.」
+    pub state: String,
+    #[serde(default)]
+    pub answers: serde_json::Map<String, Value>,
+    pub by: String,
+    pub at: String,
 }
 
 /// "SESSION CANT REACH, IT NEEDS REACH LINE(S), IT GETS IN FRONT OF MY VIA AG OR LIVE ACTIVITY AS SOMETHING TO APPROVE,"
@@ -263,19 +398,19 @@ pub struct Whose {
 /// 「[Fable 5.2] A release and the turn it became, kept with the collection it was released from.」
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Turning {
-    /// The Tasks of the says that were released together.
+    /// 「[Fable 5.2] The Tasks of the says that were released together.」
     pub tasks: Vec<String>,
-    /// What was released, the first of it.
+    /// 「[Fable 5.2] What was released, the first of it.」
     pub says: String,
-    /// When it was released.
+    /// 「[Fable 5.2] When it was released.」
     pub since: String,
-    /// When the turn ended; empty while it runs.
+    /// 「[Fable 5.2] When the turn ended; empty while it runs.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ended: String,
-    /// TASK_STATE_*, as the node said the turn ended.
+    /// 「[Fable 5.2] TASK_STATE_*, as the node said the turn ended.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub state: String,
-    /// What the agent answered, its beginning.
+    /// 「[Fable 5.2] What the agent answered, its beginning.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub answered: String,
 }
@@ -348,6 +483,9 @@ pub struct News {
     /// 「[Fable 5.2] The node it is handed to, where it is not the one laye stands in front of.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_did: String,
+    /// 「[Fable 5.2] What was said, as it waited: it waits again as this when its agent does not take it.」
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Said>,
 }
 
 pub fn stamp(at: u64) -> String {
@@ -479,7 +617,12 @@ impl Collected {
     /// 「[Opus 5.5] The same, for the person's zone, when laye holds one.」
     fn due_in(&self, night: Option<chrono_tz::Tz>) -> u64 {
         // What wakes nobody makes nothing due.
-        let Some(first) = self.waiting.iter().find(|s| !s.quiet) else {
+        // 「[Fable 5.2] Nor does what its agent did not take.」
+        let Some(first) = self
+            .waiting
+            .iter()
+            .find(|s| !s.quiet && s.missed.is_empty())
+        else {
             return 0;
         };
         let mut due = secs(&first.at) + WAIT;
@@ -497,7 +640,33 @@ impl Collected {
 
     fn settle(&mut self) {
         self.waits = "6h0m0s".into();
-        self.due = stamp(self.due_at());
+        self.due = match self.due_at() {
+            0 => self.missed().to_string(),
+            due => stamp(due),
+        };
+    }
+
+    /// 「[Fable 5.2] Since when what waits is overdue: when the first of it was not taken. Empty」
+    /// 「[Fable 5.2] while something of it still goes by itself.」
+    pub fn missed(&self) -> &str {
+        if self.due_at() > 0 {
+            return "";
+        }
+        self.waiting
+            .iter()
+            .map(|s| s.missed.as_str())
+            .filter(|m| !m.is_empty())
+            .min()
+            .unwrap_or_default()
+    }
+
+    /// 「[Fable 5.2] When it goes by itself, and 0 for what does not.」
+    pub fn goes_at(&self) -> u64 {
+        if self.missed().is_empty() {
+            secs(&self.due)
+        } else {
+            0
+        }
     }
 }
 
@@ -653,6 +822,10 @@ pub enum Act {
     Release {
         ids: Vec<String>,
         says: Option<String>,
+        // "so, if i pdk fork Cumulus, the new session would be eligible to receive Cumulus's messages, even though it's name may not be Cumulus."
+        /// 「[Fable 5.2] The agent it is delivered to in place of the one it waits for, by its」
+        /// 「[Fable 5.2] did:key: a fork of it, of the same person.」
+        into: Option<String>,
     },
     /// Nothing delivered before this moment.
     Hold { until: u64 },
@@ -664,6 +837,12 @@ pub enum Act {
     Dismiss,
     /// What one thing says, from now on.
     Edit { id: String, says: String },
+    // "i expect to see your message in my live activity, and i can release it, edit it, deny it"
+    /// 「[Opus 5.5] The option shown of the question being answered is the answer; where a label is」
+    /// 「[Opus 5.5] named, only while it is the one shown.」
+    Choose { label: Option<String> },
+    /// 「[Opus 5.5] The next option of the question being answered is shown.」
+    Next,
 }
 
 /// One collection as laye keeps it: itself, where, and as it was when read.
@@ -688,7 +867,18 @@ fn touches(c: &Collected, act: &Act) -> bool {
             !c.waiting.is_empty()
         }
         Act::Dismiss => c.turning.iter().any(|t| !t.ended.is_empty()),
+        Act::Choose { .. } | Act::Next => c.waiting.iter().any(|s| s.asked.is_some()),
     }
+}
+
+/// 「[Opus 5.5] Whether an act on a collection that holds a question is an act on that question:」
+/// 「[Opus 5.5] a release chooses what is shown, an edit answers in the person's own words, and a」
+/// 「[Opus 5.5] cancel denies it.」
+fn answers_it(act: &Act) -> bool {
+    matches!(
+        act,
+        Act::Choose { .. } | Act::Next | Act::Release { .. } | Act::Edit { .. } | Act::Cancel { .. }
+    )
 }
 
 impl<K: Store> Collections<'_, K> {
@@ -854,6 +1044,8 @@ impl<K: Store> Collections<'_, K> {
                 admit: None,
                 quiet: whose.quiet,
                 a2ui: a2ui.to_vec(),
+                asked: None,
+                missed: String::new(),
             });
             if !whose.person.is_empty() {
                 held.person = whose.person.clone();
@@ -945,6 +1137,8 @@ impl<K: Store> Collections<'_, K> {
                 },
                 quiet: false,
                 a2ui: Vec::new(),
+                asked: None,
+                missed: String::new(),
             });
             held.settle();
             if self
@@ -1047,9 +1241,30 @@ impl<K: Store> Collections<'_, K> {
             } = others.swap_remove(at);
             let mut ops = Vec::new();
             let mut unchanged: Vec<(String, i64)> = vec![(key.clone(), revision)];
+            let asked_at = held.waiting.iter().position(|s| s.asked.is_some());
             match act {
-                Act::Hold { until } => held.held_until = stamp(*until),
-                Act::Later => held.held_until = stamp(held.due_at().max(now) + WAIT),
+                _ if asked_at.is_some() && answers_it(act) => {
+                    ops.extend(
+                        self.answer(&mut held, asked_at.unwrap_or_default(), act, by, now)
+                            .await?,
+                    );
+                }
+                Act::Choose { .. } | Act::Next => {
+                    return Err(not_done(
+                        format!("nothing that waits for {} asks a question", held.to),
+                        "",
+                    ));
+                }
+                // 「[Fable 5.2] Held to a time, what its agent did not take goes by itself again, then.」
+                Act::Hold { .. } | Act::Later => {
+                    held.held_until = stamp(match act {
+                        Act::Hold { until } => *until,
+                        _ => held.due_at().max(now) + WAIT,
+                    });
+                    for one in &mut held.waiting {
+                        one.missed.clear();
+                    }
+                }
                 Act::Dismiss => {
                     if !held.turning.iter().any(|t| !t.ended.is_empty()) {
                         return Err(not_done(
@@ -1100,7 +1315,7 @@ impl<K: Store> Collections<'_, K> {
                         );
                     }
                 }
-                Act::Release { ids, says } => {
+                Act::Release { ids, says, into } => {
                     let going: Vec<Said> = held
                         .waiting
                         .iter()
@@ -1113,22 +1328,29 @@ impl<K: Store> Collections<'_, K> {
                             "",
                         ));
                     }
-                    ops.extend(
-                        self.delivered(&mut held, &going, says.as_deref(), by, now)
-                            .await
-                            .map_err(|why| not_written(&held.to, why))?,
-                    );
-                    // "Agents cant wake Agents willy nilly"
-                    // The agent was delivered to: nothing else that waits for
-                    // it is due sooner than the wait after this.
-                    for mut other in others {
-                        other.c.delivered = stamp(now);
-                        other.c.settle();
-                        ops.push(Op::Put(
-                            other.key.clone(),
-                            to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
-                        ));
-                        unchanged.push((other.key, other.revision));
+                    if let Some(into) = into.as_deref().filter(|into| *into != did) {
+                        ops.extend(
+                            self.delivered_into(&mut held, into, &going, says.as_deref(), by, now)
+                                .await?,
+                        );
+                    } else {
+                        ops.extend(
+                            self.delivered(&mut held, &going, says.as_deref(), by, now)
+                                .await
+                                .map_err(|why| not_written(&held.to, why))?,
+                        );
+                        // "Agents cant wake Agents willy nilly"
+                        // The agent was delivered to: nothing else that waits for
+                        // it is due sooner than the wait after this.
+                        for mut other in others {
+                            other.c.delivered = stamp(now);
+                            other.c.settle();
+                            ops.push(Op::Put(
+                                other.key.clone(),
+                                to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
+                            ));
+                            unchanged.push((other.key, other.revision));
+                        }
                     }
                 }
             }
@@ -1152,6 +1374,208 @@ impl<K: Store> Collections<'_, K> {
             format!("what waits for {did} kept changing under laye"),
             format!("tried {TRIES} times, and another write came between each"),
         ))
+    }
+
+    /// 「[Opus 5.5] A person's act on the question held at `at`: the next option shown, an answer, or」
+    /// 「[Opus 5.5] the question denied. Once every question is answered, or it is denied, it is no」
+    /// 「[Opus 5.5] longer held, and what became of it is kept where the session asks (ASKED).」
+    async fn answer(
+        &self,
+        held: &mut Collected,
+        at: usize,
+        act: &Act,
+        by: &By<'_>,
+        now: u64,
+    ) -> Result<Vec<Op>, Error> {
+        let to = held.to.clone();
+        let none = || not_done(format!("nothing that waits for {to} asks a question"), "");
+        let one = held.waiting.get_mut(at).ok_or_else(none)?;
+        let id = one.id.clone();
+        let asked = one.asked.as_mut().ok_or_else(none)?;
+        let shown = asked.choice().map(|c| c.label.clone()).unwrap_or_default();
+        let denied = match act {
+            Act::Next => {
+                let options = asked.question().map_or(0, |q| q.options.len());
+                if options > 0 {
+                    asked.shown = (asked.shown + 1) % options;
+                }
+                return Ok(Vec::new());
+            }
+            // 「[Opus 5.5] What was chosen is answered, as it was drawn where it was pressed: on the」
+            // 「[Opus 5.5] island the option it showed, in the App any of the options.」
+            Act::Choose { label: Some(label) } => {
+                let chosen = asked.chosen(label).map_err(|why| not_done(why, ""))?;
+                asked.answers.push(chosen);
+                false
+            }
+            Act::Choose { label: None } | Act::Release { .. } => {
+                asked.answers.push(shown);
+                false
+            }
+            Act::Edit { id: edited, .. } if *edited != id => {
+                return Err(not_done(
+                    format!("nothing that waits for {to} is {edited}"),
+                    "",
+                ));
+            }
+            Act::Edit { says, .. } => {
+                asked.answers.push(says.trim().to_string());
+                one.edited = true;
+                false
+            }
+            _ => true,
+        };
+        asked.shown = 0;
+        if !denied && let Some(next) = asked.question() {
+            one.says = next.question.clone();
+            return Ok(Vec::new());
+        }
+        let who = if by.root {
+            crate::sessions::ROOT.to_string()
+        } else {
+            by.route.to_string()
+        };
+        let answered = Answered {
+            did: held.did.clone(),
+            state: if denied { "denied" } else { "answered" }.into(),
+            answers: if denied {
+                serde_json::Map::new()
+            } else {
+                asked.answered()
+            },
+            by: who.clone(),
+            at: stamp(now),
+        };
+        held.waiting.remove(at);
+        Ok(vec![Op::Put(
+            format!("{ASKED}{id}"),
+            to_json(&answered).map_err(|why| not_written(&to, why))?,
+        )])
+    }
+
+    // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+    /// 「[Opus 5.5] A session asks its person: the questions wait for them in a collection of」
+    /// 「[Opus 5.5] their own, never released by itself. The id the session asks after them by.」
+    pub async fn ask(
+        &self,
+        did: &str,
+        called: &str,
+        person: &str,
+        asked: Asked,
+        now: u64,
+    ) -> Result<String, String> {
+        let said = fresh_id();
+        let mut held = Collected {
+            id: fresh_id(),
+            from: called.into(),
+            from_did: did.into(),
+            to: called.into(),
+            did: did.into(),
+            person: person.into(),
+            waiting: vec![Said {
+                from: called.into(),
+                says: asked
+                    .question()
+                    .map(|q| q.question.clone())
+                    .unwrap_or_default(),
+                at: stamp(now),
+                id: said.clone(),
+                from_did: did.into(),
+                asked: Some(asked),
+                ..Said::default()
+            }],
+            ..Collected::default()
+        };
+        held.settle();
+        let key = self.key(did, &held.id);
+        if self
+            .kept
+            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), to_json(&held)?)])
+            .await?
+        {
+            return Ok(said);
+        }
+        Err(format!("{key} was kept already"))
+    }
+
+    /// 「[Opus 5.5] What became of the question `id` that `did` asked: what is kept of it once」
+    /// 「[Opus 5.5] answered or denied, else how far its person is in answering it. None is no」
+    /// 「[Opus 5.5] question `did` asked.」
+    pub async fn asked_now(&self, did: &str, id: &str) -> Result<Option<Value>, String> {
+        if let Some(kv) = self.kept.get(&format!("{ASKED}{id}")).await? {
+            let answered: Answered = serde_json::from_slice(&kv.value)
+                .map_err(|e| format!("{ASKED}{id} does not read: {e}"))?;
+            return Ok((answered.did == did).then(|| json!(answered)));
+        }
+        for k in self.of(did).await? {
+            let Some(asked) = k
+                .c
+                .waiting
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(|s| s.asked.as_ref())
+            else {
+                continue;
+            };
+            return Ok(Some(json!({
+                "state": "waiting",
+                "answered": asked.answers.len(),
+                "of": asked.questions.len(),
+                "shown": asked.choice().map(|c| c.label.clone()).unwrap_or_default(),
+            })));
+        }
+        Ok(None)
+    }
+
+    /// 「[Opus 5.5] The collection that holds the question `id` `did` asks, while it waits.」
+    pub async fn asking(&self, did: &str, id: &str) -> Result<Option<Collected>, String> {
+        Ok(self
+            .of(did)
+            .await?
+            .into_iter()
+            .map(|k| k.c)
+            .find(|c| c.waiting.iter().any(|s| s.id == id && s.asked.is_some())))
+    }
+
+    // "why is it possible for the quiz to wait for me for longer than 5h? think about that"
+    /// 「[Opus 5.5] The question `id` was answered where the session waits, its terminal, before its」
+    /// 「[Opus 5.5] person answered it here: it no longer waits on them, and what became of it is kept as」
+    /// 「[Opus 5.5] any answer is. Whether `did` asked it still.」
+    pub async fn asked_here(
+        &self,
+        did: &str,
+        id: &str,
+        answers: serde_json::Map<String, Value>,
+        now: u64,
+    ) -> Result<bool, String> {
+        for _ in 0..TRIES {
+            let Some(mut k) = self
+                .of(did)
+                .await?
+                .into_iter()
+                .find(|k| k.c.waiting.iter().any(|s| s.id == id && s.asked.is_some()))
+            else {
+                return Ok(false);
+            };
+            k.c.waiting.retain(|s| s.id != id);
+            let answered = Answered {
+                did: did.into(),
+                state: if answers.is_empty() { "denied" } else { "answered" }.into(),
+                answers: answers.clone(),
+                by: "its terminal".into(),
+                at: stamp(now),
+            };
+            let mut ops = vec![Op::Put(format!("{ASKED}{id}"), to_json(&answered)?)];
+            ops.push(if k.c.waiting.is_empty() && k.c.turning.is_empty() {
+                Op::Delete(k.key.clone())
+            } else {
+                Op::Put(k.key.clone(), to_json(&k.c)?)
+            });
+            if self.kept.txn(&[(&k.key, k.revision)], ops).await? {
+                return Ok(true);
+            }
+        }
+        Err(format!("what {did} asks kept changing under laye"))
     }
 
     /// What going takes out of held, delivered: news on the row of the person
@@ -1191,6 +1615,15 @@ impl<K: Store> Collections<'_, K> {
             until: now + ON_THE_ROW,
             node: held.node,
             node_did: held.node_did.clone(),
+            said: match (says, going) {
+                // 「[Fable 5.2] As its person last wrote it.」
+                (Some(says), [one]) => vec![Said {
+                    says: says.into(),
+                    edited: true,
+                    ..one.clone()
+                }],
+                _ => going.to_vec(),
+            },
         };
         // 「[Fable 5.2] Only where a node runs the turn and says how it ended (turned): anything else」
         // 「[Fable 5.2] would stand as running with nobody to say it ended.」
@@ -1218,6 +1651,53 @@ impl<K: Store> Collections<'_, K> {
         Ok(ops)
     }
 
+    // "so, if i pdk fork Cumulus, the new session would be eligible to receive Cumulus's messages, even though it's name may not be Cumulus."
+    /// 「[Fable 5.2] What waits for one agent, delivered to another of the same person. The one it」
+    /// 「[Fable 5.2] was said to is not delivered to: when it last was, and what else waits, stands.」
+    /// 「[Fable 5.2] laye does not know a fork from another agent of the person's: which it is, the」
+    /// 「[Fable 5.2] person says by where they press.」
+    async fn delivered_into(
+        &self,
+        held: &mut Collected,
+        into: &str,
+        going: &[Said],
+        says: Option<&str>,
+        by: &By<'_>,
+        now: u64,
+    ) -> Result<Vec<Op>, Error> {
+        if held.node {
+            return Err(not_done(
+                format!("what waits for {} is its node's to run", held.to),
+                "a node's own agent has no fork to release it into",
+            ));
+        }
+        let read = |why| not_read(into, why);
+        let whose = self.person_of_agent(&held.did).await.map_err(read)?;
+        let theirs = self.person_of_agent(into).await.map_err(read)?;
+        if !people::same(self.kept, &whose, &theirs)
+            .await
+            .map_err(read)?
+        {
+            return Err(not_done(
+                format!("what waits for {} is not released into {into}", held.to),
+                "they are not one person's agents",
+            ));
+        }
+        let mut to = Collected {
+            to: self.called(into).await.map_err(read)?,
+            did: into.into(),
+            waiting: going.to_vec(),
+            person: theirs,
+            ..Collected::default()
+        };
+        let ops = self
+            .delivered(&mut to, going, says, by, now)
+            .await
+            .map_err(|why| not_written(&to.to, why))?;
+        held.waiting.retain(|s| !going.contains(s));
+        Ok(ops)
+    }
+
     async fn task_now(
         &self,
         one: &Said,
@@ -1238,12 +1718,98 @@ impl<K: Store> Collections<'_, K> {
         Ok(Op::Put(format!("{TASKS}{}", one.task), to_json(&tasked)?))
     }
 
-    /// Delivers what is due now, for every agent something waits for here.
-    pub async fn deliver_due(&self, now: u64) -> Vec<String> {
+    // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
+    /// 「[Fable 5.2] What its agent did not take in the time it stood on the row waits for that」
+    /// 「[Fable 5.2] agent again, said to be overdue. What a node is handed is the node's, and stays.」
+    async fn waits_again(&self, now: u64) -> Vec<String> {
         let mut failed = Vec::new();
-        let all = match self.all().await {
+        let all = match self.kept.under(NEWS).await {
             Ok(all) => all,
             Err(why) => return vec![why],
+        };
+        for (key, kv) in all {
+            let news: News = match serde_json::from_slice(&kv.value) {
+                Ok(news) => news,
+                Err(e) => {
+                    failed.push(format!("{key} does not read: {e}"));
+                    continue;
+                }
+            };
+            if news.node || news.until > now || news.said.is_empty() {
+                continue;
+            }
+            if let Err(why) = self.back(&key, kv.mod_revision, &news).await {
+                failed.push(format!("{}: {why}", news.to));
+            }
+        }
+        failed
+    }
+
+    async fn back(&self, at: &str, read: i64, news: &News) -> Result<(), String> {
+        let Some(first) = news.said.first() else {
+            return Ok(());
+        };
+        for _ in 0..TRIES {
+            let (mut held, key, revision) =
+                self.said_into(&news.did, &first.from_did, &first.from).await?;
+            held.to = news.to.clone();
+            held.did = news.did.clone();
+            held.from = first.from.clone();
+            if held.person.is_empty() {
+                held.person = news.for_person.clone();
+            }
+            let missed = stamp(news.until.saturating_sub(ON_THE_ROW));
+            let mut waiting: Vec<Said> = news
+                .said
+                .iter()
+                .cloned()
+                .map(|s| Said {
+                    missed: missed.clone(),
+                    ..s
+                })
+                .collect();
+            let mut ops = vec![Op::Delete(at.to_string())];
+            for one in &waiting {
+                if !one.task.is_empty() {
+                    ops.push(
+                        self.task_now(
+                            one,
+                            &held,
+                            "TASK_STATE_INPUT_REQUIRED",
+                            &format!(
+                                "{} did not take it: it waits for a person to release it",
+                                news.to
+                            ),
+                        )
+                        .await?,
+                    );
+                }
+            }
+            waiting.append(&mut held.waiting);
+            held.waiting = waiting;
+            held.settle();
+            ops.push(Op::Put(key.clone(), to_json(&held)?));
+            if self.kept.txn(&[(at, read), (&key, revision)], ops).await? {
+                return Ok(());
+            }
+            // 「[Fable 5.2] Taken as this was read: it waits for nobody any more.」
+            match self.kept.get(at).await? {
+                Some(kv) if kv.mod_revision == read => {}
+                _ => return Ok(()),
+            }
+        }
+        Err("what waits for it kept changing under laye".into())
+    }
+
+    /// Delivers what is due now, for every agent something waits for here.
+    pub async fn deliver_due(&self, now: u64) -> Vec<String> {
+        let mut failed = self.waits_again(now).await;
+        let all = match self.all().await {
+            Ok(all) => all,
+            Err(why) => {
+                failed.push(why);
+                return failed;
+            }
         };
         for held in all {
             let due = held.due_at();
@@ -1255,13 +1821,17 @@ impl<K: Store> Collections<'_, K> {
             let ids: Vec<String> = held
                 .waiting
                 .iter()
-                .filter(|s| !s.approval())
+                .filter(|s| !s.approval() && s.missed.is_empty())
                 .map(|s| s.id.clone())
                 .collect();
             if ids.is_empty() {
                 continue;
             }
-            let release = Act::Release { ids, says: None };
+            let release = Act::Release {
+                ids,
+                says: None,
+                into: None,
+            };
             // One kept before a collection was its own has no id: it is
             // taken apart, and what was due of it goes by what it is.
             let collection = (!held.id.is_empty()).then_some(held.id.as_str());
@@ -1590,6 +2160,8 @@ pub fn press(
         until: Option<String>,
         #[serde(default)]
         id: Option<String>,
+        #[serde(default)]
+        into: Option<String>,
     }
     let asked: Asked = serde_json::from_slice(body)
         .map_err(|e| (400, format!("an act is {{\"did\", \"act\"}}: {e}")))?;
@@ -1603,6 +2175,21 @@ pub fn press(
                 asked.ids
             },
             says,
+            into: None,
+        },
+        // 「[Fable 5.2] An act of its own: a laye that does not know it refuses, where a release」
+        // 「[Fable 5.2] with a word it passed over would go to the one it was said to.」
+        "into" => match asked.into.filter(|d| !d.trim().is_empty()) {
+            Some(into) => Act::Release {
+                ids: if asked.ids.is_empty() {
+                    asked.id.clone().into_iter().collect()
+                } else {
+                    asked.ids
+                },
+                says,
+                into: Some(into),
+            },
+            None => return Err((400, "into takes into, the agent it is released into".into())),
         },
         "later" => Act::Later,
         "cancel" => Act::Cancel { id: asked.id },
@@ -1615,10 +2202,15 @@ pub fn press(
             (Some(id), Some(says)) => Act::Edit { id, says },
             _ => return Err((400, "edit takes the id and what it says".into())),
         },
+        // 「[Opus 5.5] The option shown of a question, by its label as the press saw it (says).」
+        "choose" => Act::Choose { label: says },
+        "next" => Act::Next,
         other => {
             return Err((
                 400,
-                format!("{other:?} is no act: release, hold, later, cancel, dismiss, edit"),
+                format!(
+                    "{other:?} is no act: release, into, hold, later, cancel, dismiss, edit, choose, next"
+                ),
             ));
         }
     };

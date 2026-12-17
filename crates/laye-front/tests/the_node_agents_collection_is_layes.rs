@@ -228,6 +228,7 @@ async fn what_is_released_for_the_nodes_agent_is_news_laye_hands_back() {
         &Act::Release {
             ids: Vec::new(),
             says: None,
+            into: None,
         },
         PERSON,
         1_795_000_060,
@@ -293,6 +294,7 @@ async fn the_task_of_a_released_say_holds_what_came_of_it() {
         &Act::Release {
             ids: Vec::new(),
             says: None,
+            into: None,
         },
         PERSON,
         1_795_000_060,
@@ -534,6 +536,7 @@ async fn an_act_that_names_only_the_agent_is_on_each_collection_it_is_of() {
     let release = Act::Release {
         ids: vec![birchs],
         says: None,
+        into: None,
     };
     let now = T0 + 900;
     held.act(KEEPER, None, &release, PERSON, now).await.unwrap();
@@ -628,6 +631,68 @@ async fn what_is_due_goes_by_itself_and_the_rest_waits_the_wait_after_it() {
     );
 }
 
+// "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
+/// 「[Fable 5.2] What its agent did not take is not gone: it waits for that agent again, as it was」
+/// 「[Fable 5.2] said, overdue. It does not go by itself a second time, what is said after it does, and」
+/// 「[Fable 5.2] its person releases each, or holds it to a time.」
+#[tokio::test]
+async fn what_its_agent_did_not_take_waits_for_its_person() {
+    let etcd = etcd("not-taken").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let day = 24 * 3600;
+    says(&held, ALDER, "Alder", "one", T0).await;
+    says(&held, ALDER, "Alder", "two", T0 + 60).await;
+    let went = T0 + laye_front::collected::WAIT + 1;
+    assert!(held.deliver_due(went).await.is_empty());
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+
+    // It stands on the row the whole day, and waits again after it.
+    assert!(held.deliver_due(went + day - 1).await.is_empty());
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+    let back = went + day;
+    assert!(held.deliver_due(back).await.is_empty());
+    let all = for_keeper(&held).await;
+    let said: Vec<&str> = all[0].waiting.iter().map(|s| s.says.as_str()).collect();
+    assert_eq!(said, ["one", "two"]);
+    assert_eq!(laye_front::collected::secs(&all[0].due), went);
+    assert!(!all[0].missed().is_empty());
+    assert_eq!(all[0].goes_at(), 0);
+    let task = held.task(&all[0].waiting[0].task).await.unwrap().unwrap();
+    assert_eq!(task.state, "TASK_STATE_INPUT_REQUIRED");
+
+    // Never by itself again; what is said after it goes when it is due.
+    assert!(held.deliver_due(back + 30 * day).await.is_empty());
+    assert_eq!(for_keeper(&held).await[0].waiting.len(), 2);
+    says(&held, ALDER, "Alder", "three", back + 30 * day).await;
+    let then = back + 31 * day;
+    assert!(held.deliver_due(then).await.is_empty());
+    let all = for_keeper(&held).await;
+    let said: Vec<&str> = all[0].waiting.iter().map(|s| s.says.as_str()).collect();
+    assert_eq!(said, ["one", "two"]);
+
+    // Each is its person's to release, and to hold to a time.
+    let one = Act::Release {
+        ids: vec![all[0].waiting[0].id.clone()],
+        says: None,
+        into: None,
+    };
+    held.act(&all[0].did, Some(&all[0].id), &one, PERSON, then)
+        .await
+        .unwrap();
+    let until = then + 8 * 3600;
+    held.act(&all[0].did, Some(&all[0].id), &Act::Hold { until }, PERSON, then)
+        .await
+        .unwrap();
+    let all = for_keeper(&held).await;
+    assert_eq!((all[0].waiting.len(), all[0].goes_at()), (1, until));
+    assert!(held.deliver_due(until).await.is_empty());
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+}
+
 // "its the move of User from QNTX to laye bro, so laye truly owns identity"
 // "they are all me."
 //
@@ -686,6 +751,7 @@ async fn what_waits_is_a_persons_by_any_route_of_their_user() {
         &Act::Release {
             ids: Vec::new(),
             says: None,
+            into: None,
         },
         "github:1",
         1_795_000_060,
@@ -773,6 +839,7 @@ async fn what_is_released_for_the_agent_of_a_node_beside_goes_to_that_node() {
         &Act::Release {
             ids: Vec::new(),
             says: None,
+            into: None,
         },
         PERSON,
         T0 + 60,
@@ -790,4 +857,126 @@ async fn what_is_released_for_the_agent_of_a_node_beside_goes_to_that_node() {
     assert!(news[0].node);
     assert_eq!(news[0].node_did, NODE_T);
     assert_eq!(news[0].did, ITS_AGENT);
+}
+
+const CUMULUS: &str = "did:key:z6MkCumulus";
+const FORK: &str = "did:key:z6MkForkOfCumulus";
+
+// "so, if i pdk fork Cumulus, the new session would be eligible to receive Cumulus's messages, even though it's name may not be Cumulus."
+/// 「[Fable 5.2] What waits for an agent, released into another of the same person: the other is」
+/// 「[Fable 5.2] delivered to, the rest waits on as it was, and another person's agent gets nothing.」
+#[tokio::test]
+async fn what_waits_for_an_agent_is_released_into_its_fork() {
+    let etcd = etcd("into-a-fork").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let theirs = |person: &str| Whose {
+        person: person.into(),
+        ..Whose::default()
+    };
+    let said_at = 1_795_000_000;
+    // 「[Fable 5.2] Whose each agent is: here as what was once said to it names them.」
+    for (did, name, person, says) in [
+        (CUMULUS, "Cumulus", PERSON, "the first"),
+        (CUMULUS, "Cumulus", PERSON, "the second"),
+        (FORK, "a fork", PERSON, "said to the fork"),
+        (
+            "did:key:z6MkAnothers",
+            "Another",
+            "github:9",
+            "said to another's",
+        ),
+    ] {
+        held.collect(
+            did,
+            name,
+            "did:key:z6MkAlder",
+            "Alder",
+            says,
+            &[],
+            "c1",
+            &theirs(person),
+            said_at,
+        )
+        .await
+        .unwrap();
+    }
+    let of = async |did: &str| {
+        held.all()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.did == did)
+            .unwrap()
+    };
+    let before = of(CUMULUS).await;
+    let first = before.waiting[0].id.clone();
+    let into = |did: &str| Act::Release {
+        ids: vec![first.clone()],
+        says: None,
+        into: Some(did.into()),
+    };
+
+    // 「[Fable 5.2] As ag presses it; and a release is the release it was.」
+    let pressed = format!(r#"{{"to":"{CUMULUS}","id":"{first}","into":"{FORK}"}}"#);
+    for (named, whose) in [("into", Some(FORK)), ("release", None)] {
+        let (did, _, act) = laye_front::collected::press(Some(named), pressed.as_bytes()).unwrap();
+        assert_eq!(did, CUMULUS);
+        assert!(matches!(act, Act::Release { into, .. } if into.as_deref() == whose), "{named}");
+    }
+    assert!(laye_front::collected::press(Some("into"), br#"{"to":"a"}"#).is_err());
+
+    let now = said_at + 60;
+    held.act(CUMULUS, None, &into("did:key:z6MkAnothers"), PERSON, now)
+        .await
+        .unwrap_err();
+    held.act(CUMULUS, None, &into("did:key:z6MkNobodys"), PERSON, now)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        of(CUMULUS).await,
+        before,
+        "a release that was refused changed what waits"
+    );
+
+    held.act(CUMULUS, None, &into(FORK), PERSON, now)
+        .await
+        .unwrap();
+    let news: Vec<News> = kv
+        .under(NEWS)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, kv)| serde_json::from_slice(&kv.value).unwrap())
+        .collect();
+    assert_eq!(news.len(), 1);
+    assert_eq!(news[0].did, FORK, "the fork is the one delivered to");
+    assert!(news[0].note.contains("the first") && !news[0].note.contains("the second"));
+    let taken = held.detail(&news[0].id, CUMULUS, None).await.unwrap();
+    assert!(
+        taken.is_none(),
+        "the one it was said to is not delivered to as well"
+    );
+    assert!(
+        held.detail(&news[0].id, FORK, None)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let after = of(CUMULUS).await;
+    assert_eq!(after.waiting.len(), 1, "the rest waits on");
+    assert_eq!(after.waiting[0].says, "the second");
+    assert_eq!(
+        after.delivered, before.delivered,
+        "Cumulus was not delivered to"
+    );
+    assert_eq!(
+        of(FORK).await.waiting.len(),
+        1,
+        "what waits for the fork itself waits on"
+    );
 }
