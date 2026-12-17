@@ -46,12 +46,18 @@ fn matches(pattern: &str, path: &str) -> bool {
 
 /// 「[Opus 5.5] Where Cloudflare routes to C at a name: each path up to its first `:` segment, and all」
 /// 「[Opus 5.5] under it (*) when it has one. Each is named once; a route already under another is not.」
+///
+/// "i tried to release a message from Fia to Maria, it did not do anything"
+/// 「[Fable 5.2] Cloudflare matches a route against the whole URL, its query too: `/am/statusline` is not」
+/// 「[Fable 5.2] `/am/statusline?format=json`, which is how every machine asks for what was released to」
+/// 「[Fable 5.2] its sessions. From 2026-12-08 that went past C, and nothing C let go reached a session.」
+/// 「[Fable 5.2] So each ends in `*`; C still decides by at_c, and what is not its own goes on.」
 pub fn routes(name: &str) -> Vec<String> {
     let mut paths: Vec<String> = AT_C
         .iter()
         .map(|(_, pattern)| match pattern.split_once("/:") {
             Some((head, _)) => format!("{head}/*"),
-            None => pattern.to_string(),
+            None => format!("{pattern}*"),
         })
         .collect();
     paths.sort();
@@ -99,15 +105,13 @@ mod tests {
             routes,
             [
                 "laye.ground.institute/a2a/*",
-                "laye.ground.institute/am/statusline",
-                "laye.ground.institute/am/statusline/*",
+                "laye.ground.institute/am/statusline*",
                 "laye.ground.institute/api/laye/collected/*",
-                "laye.ground.institute/auth/admit",
-                "laye.ground.institute/i/name",
-                "laye.ground.institute/laye/collected",
-                "laye.ground.institute/laye/collected/*",
-                "laye.ground.institute/laye/kept/export",
-                "laye.ground.institute/laye/kept/import",
+                "laye.ground.institute/auth/admit*",
+                "laye.ground.institute/i/name*",
+                "laye.ground.institute/laye/collected*",
+                "laye.ground.institute/laye/kept/export*",
+                "laye.ground.institute/laye/kept/import*",
             ]
         );
         let routed = |path: &str| {
@@ -123,6 +127,8 @@ mod tests {
                 .replace(":act", "release")
                 .replace(":id", "01a1");
             assert!(routed(&path), "{method} {path} reaches C");
+            let asked = format!("{path}?format=json");
+            assert!(routed(&asked), "{method} {asked} reaches C");
         }
         for path in [
             "/",
