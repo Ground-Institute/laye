@@ -654,6 +654,12 @@ async fn what_its_agent_did_not_take_waits_for_its_person() {
     assert!(held.deliver_due(went + day - 1).await.is_empty());
     assert!(for_keeper(&held).await[0].waiting.is_empty());
     let back = went + day;
+    // Another laye on the same etcd leaves it: it waits again where it waited.
+    let beside = Collections {
+        kept: &kv,
+        laye: "did:key:z6MkAnotherLaye",
+    };
+    assert_eq!(beside.waits_again(back).await, (0, vec![]));
     assert!(held.deliver_due(back).await.is_empty());
     let all = for_keeper(&held).await;
     let said: Vec<&str> = all[0].waiting.iter().map(|s| s.says.as_str()).collect();

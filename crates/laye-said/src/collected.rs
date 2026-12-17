@@ -486,6 +486,10 @@ pub struct News {
     /// 「[Fable 5.2] What was said, as it waited: it waits again as this when its agent does not take it.」
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Said>,
+    /// 「[Fable 5.2] The laye that let it go, by its DID: several keep their news in one etcd, and it」
+    /// 「[Fable 5.2] waits again where it waited.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub laye: String,
 }
 
 pub fn stamp(at: u64) -> String {
@@ -1624,6 +1628,7 @@ impl<K: Store> Collections<'_, K> {
                 }],
                 _ => going.to_vec(),
             },
+            laye: self.laye.into(),
         };
         // 「[Fable 5.2] Only where a node runs the turn and says how it ended (turned): anything else」
         // 「[Fable 5.2] would stand as running with nobody to say it ended.」
@@ -1738,7 +1743,7 @@ impl<K: Store> Collections<'_, K> {
                     continue;
                 }
             };
-            if news.node || news.until > now || news.said.is_empty() {
+            if news.node || news.laye != self.laye || news.until > now || news.said.is_empty() {
                 continue;
             }
             match self.back(&key, kv.mod_revision, &news).await {
