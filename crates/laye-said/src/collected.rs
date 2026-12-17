@@ -40,7 +40,7 @@ const PEOPLE: &str = "/people/";
 /// holds no agent's model.
 pub const WAIT: u64 = 6 * 3600;
 /// How long a delivery stands on the row for its agent to take.
-const ON_THE_ROW: u64 = 24 * 3600;
+pub const ON_THE_ROW: u64 = 24 * 3600;
 /// How often a write is tried again when another laye wrote between.
 const TRIES: usize = 5;
 /// The row's symbol for what went well (QNTX statusline SymbolWell).
@@ -490,6 +490,17 @@ pub struct News {
     /// 「[Fable 5.2] waits again where it waited.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub laye: String,
+}
+
+impl News {
+    /// 「[Fable 5.2] The delivery as whoever takes it reads it: the same on the row and on NATS.」
+    pub fn detail(&self) -> Value {
+        json!({
+            "id": self.id, "name": self.name, "note": self.note, "symbol": WELL,
+            "until": stamp(self.until), "healthy": true,
+            "to": self.to, "did": self.did, "from": self.from, "task": self.id,
+        })
+    }
 }
 
 pub fn stamp(at: u64) -> String {
@@ -2073,11 +2084,7 @@ impl<K: Store> Collections<'_, K> {
                 return Ok(None);
             }
         }
-        let detail = json!({
-            "id": news.id, "name": news.name, "note": news.note, "symbol": WELL,
-            "until": stamp(news.until), "healthy": true,
-            "to": news.to, "did": news.did, "from": news.from, "task": news.id,
-        });
+        let detail = news.detail();
         if agent {
             // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
             let mut ops = vec![Op::Delete(key.clone())];

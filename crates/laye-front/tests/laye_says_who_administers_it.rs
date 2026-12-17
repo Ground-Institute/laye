@@ -64,6 +64,7 @@ fn config(qntx: SocketAddr, dir: &std::path::Path, governed: Option<Governed>) -
         governed,
         provenance: None,
         c: None,
+        nats: None,
     }
 }
 

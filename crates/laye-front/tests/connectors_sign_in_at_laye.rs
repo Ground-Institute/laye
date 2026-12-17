@@ -247,6 +247,7 @@ async fn laye(name: &str, store: &Etcd, roots: Vec<String>) -> At {
             governed: None,
             provenance: None,
             c: None,
+            nats: None,
         },
         laye_me::fresh(),
     )
