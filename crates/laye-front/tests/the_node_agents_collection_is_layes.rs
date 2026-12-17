@@ -631,6 +631,68 @@ async fn what_is_due_goes_by_itself_and_the_rest_waits_the_wait_after_it() {
     );
 }
 
+// "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
+/// 「[Fable 5.2] What its agent did not take is not gone: it waits for that agent again, as it was」
+/// 「[Fable 5.2] said, overdue. It does not go by itself a second time, what is said after it does, and」
+/// 「[Fable 5.2] its person releases each, or holds it to a time.」
+#[tokio::test]
+async fn what_its_agent_did_not_take_waits_for_its_person() {
+    let etcd = etcd("not-taken").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let day = 24 * 3600;
+    says(&held, ALDER, "Alder", "one", T0).await;
+    says(&held, ALDER, "Alder", "two", T0 + 60).await;
+    let went = T0 + laye_front::collected::WAIT + 1;
+    assert!(held.deliver_due(went).await.is_empty());
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+
+    // It stands on the row the whole day, and waits again after it.
+    assert!(held.deliver_due(went + day - 1).await.is_empty());
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+    let back = went + day;
+    assert!(held.deliver_due(back).await.is_empty());
+    let all = for_keeper(&held).await;
+    let said: Vec<&str> = all[0].waiting.iter().map(|s| s.says.as_str()).collect();
+    assert_eq!(said, ["one", "two"]);
+    assert_eq!(laye_front::collected::secs(&all[0].due), went);
+    assert!(!all[0].missed().is_empty());
+    assert_eq!(all[0].goes_at(), 0);
+    let task = held.task(&all[0].waiting[0].task).await.unwrap().unwrap();
+    assert_eq!(task.state, "TASK_STATE_INPUT_REQUIRED");
+
+    // Never by itself again; what is said after it goes when it is due.
+    assert!(held.deliver_due(back + 30 * day).await.is_empty());
+    assert_eq!(for_keeper(&held).await[0].waiting.len(), 2);
+    says(&held, ALDER, "Alder", "three", back + 30 * day).await;
+    let then = back + 31 * day;
+    assert!(held.deliver_due(then).await.is_empty());
+    let all = for_keeper(&held).await;
+    let said: Vec<&str> = all[0].waiting.iter().map(|s| s.says.as_str()).collect();
+    assert_eq!(said, ["one", "two"]);
+
+    // Each is its person's to release, and to hold to a time.
+    let one = Act::Release {
+        ids: vec![all[0].waiting[0].id.clone()],
+        says: None,
+        into: None,
+    };
+    held.act(&all[0].did, Some(&all[0].id), &one, PERSON, then)
+        .await
+        .unwrap();
+    let until = then + 8 * 3600;
+    held.act(&all[0].did, Some(&all[0].id), &Act::Hold { until }, PERSON, then)
+        .await
+        .unwrap();
+    let all = for_keeper(&held).await;
+    assert_eq!((all[0].waiting.len(), all[0].goes_at()), (1, until));
+    assert!(held.deliver_due(until).await.is_empty());
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+}
+
 // "its the move of User from QNTX to laye bro, so laye truly owns identity"
 // "they are all me."
 //

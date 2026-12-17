@@ -80,6 +80,11 @@ pub struct Said {
     /// 「[Opus 5.5] holds them. The person's answer is the tool's answer (ASKED).」
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Asked>,
+    // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
+    /// 「[Fable 5.2] When it was let go and its agent did not take it: it waits again, and goes」
+    /// 「[Fable 5.2] only as a person lets it go, or at the time they hold it to.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub missed: String,
 }
 
 impl Said {
@@ -478,6 +483,9 @@ pub struct News {
     /// 「[Fable 5.2] The node it is handed to, where it is not the one laye stands in front of.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_did: String,
+    /// 「[Fable 5.2] What was said, as it waited: it waits again as this when its agent does not take it.」
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub said: Vec<Said>,
 }
 
 pub fn stamp(at: u64) -> String {
@@ -609,7 +617,12 @@ impl Collected {
     /// 「[Opus 5.5] The same, for the person's zone, when laye holds one.」
     fn due_in(&self, night: Option<chrono_tz::Tz>) -> u64 {
         // What wakes nobody makes nothing due.
-        let Some(first) = self.waiting.iter().find(|s| !s.quiet) else {
+        // 「[Fable 5.2] Nor does what its agent did not take.」
+        let Some(first) = self
+            .waiting
+            .iter()
+            .find(|s| !s.quiet && s.missed.is_empty())
+        else {
             return 0;
         };
         let mut due = secs(&first.at) + WAIT;
@@ -627,7 +640,33 @@ impl Collected {
 
     fn settle(&mut self) {
         self.waits = "6h0m0s".into();
-        self.due = stamp(self.due_at());
+        self.due = match self.due_at() {
+            0 => self.missed().to_string(),
+            due => stamp(due),
+        };
+    }
+
+    /// 「[Fable 5.2] Since when what waits is overdue: when the first of it was not taken. Empty」
+    /// 「[Fable 5.2] while something of it still goes by itself.」
+    pub fn missed(&self) -> &str {
+        if self.due_at() > 0 {
+            return "";
+        }
+        self.waiting
+            .iter()
+            .map(|s| s.missed.as_str())
+            .filter(|m| !m.is_empty())
+            .min()
+            .unwrap_or_default()
+    }
+
+    /// 「[Fable 5.2] When it goes by itself, and 0 for what does not.」
+    pub fn goes_at(&self) -> u64 {
+        if self.missed().is_empty() {
+            secs(&self.due)
+        } else {
+            0
+        }
     }
 }
 
@@ -1006,6 +1045,7 @@ impl<K: Store> Collections<'_, K> {
                 quiet: whose.quiet,
                 a2ui: a2ui.to_vec(),
                 asked: None,
+                missed: String::new(),
             });
             if !whose.person.is_empty() {
                 held.person = whose.person.clone();
@@ -1098,6 +1138,7 @@ impl<K: Store> Collections<'_, K> {
                 quiet: false,
                 a2ui: Vec::new(),
                 asked: None,
+                missed: String::new(),
             });
             held.settle();
             if self
@@ -1214,8 +1255,16 @@ impl<K: Store> Collections<'_, K> {
                         "",
                     ));
                 }
-                Act::Hold { until } => held.held_until = stamp(*until),
-                Act::Later => held.held_until = stamp(held.due_at().max(now) + WAIT),
+                // 「[Fable 5.2] Held to a time, what its agent did not take goes by itself again, then.」
+                Act::Hold { .. } | Act::Later => {
+                    held.held_until = stamp(match act {
+                        Act::Hold { until } => *until,
+                        _ => held.due_at().max(now) + WAIT,
+                    });
+                    for one in &mut held.waiting {
+                        one.missed.clear();
+                    }
+                }
                 Act::Dismiss => {
                     if !held.turning.iter().any(|t| !t.ended.is_empty()) {
                         return Err(not_done(
@@ -1566,6 +1615,15 @@ impl<K: Store> Collections<'_, K> {
             until: now + ON_THE_ROW,
             node: held.node,
             node_did: held.node_did.clone(),
+            said: match (says, going) {
+                // 「[Fable 5.2] As its person last wrote it.」
+                (Some(says), [one]) => vec![Said {
+                    says: says.into(),
+                    edited: true,
+                    ..one.clone()
+                }],
+                _ => going.to_vec(),
+            },
         };
         // 「[Fable 5.2] Only where a node runs the turn and says how it ended (turned): anything else」
         // 「[Fable 5.2] would stand as running with nobody to say it ended.」
@@ -1660,12 +1718,98 @@ impl<K: Store> Collections<'_, K> {
         Ok(Op::Put(format!("{TASKS}{}", one.task), to_json(&tasked)?))
     }
 
-    /// Delivers what is due now, for every agent something waits for here.
-    pub async fn deliver_due(&self, now: u64) -> Vec<String> {
+    // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
+    /// 「[Fable 5.2] What its agent did not take in the time it stood on the row waits for that」
+    /// 「[Fable 5.2] agent again, said to be overdue. What a node is handed is the node's, and stays.」
+    async fn waits_again(&self, now: u64) -> Vec<String> {
         let mut failed = Vec::new();
-        let all = match self.all().await {
+        let all = match self.kept.under(NEWS).await {
             Ok(all) => all,
             Err(why) => return vec![why],
+        };
+        for (key, kv) in all {
+            let news: News = match serde_json::from_slice(&kv.value) {
+                Ok(news) => news,
+                Err(e) => {
+                    failed.push(format!("{key} does not read: {e}"));
+                    continue;
+                }
+            };
+            if news.node || news.until > now || news.said.is_empty() {
+                continue;
+            }
+            if let Err(why) = self.back(&key, kv.mod_revision, &news).await {
+                failed.push(format!("{}: {why}", news.to));
+            }
+        }
+        failed
+    }
+
+    async fn back(&self, at: &str, read: i64, news: &News) -> Result<(), String> {
+        let Some(first) = news.said.first() else {
+            return Ok(());
+        };
+        for _ in 0..TRIES {
+            let (mut held, key, revision) =
+                self.said_into(&news.did, &first.from_did, &first.from).await?;
+            held.to = news.to.clone();
+            held.did = news.did.clone();
+            held.from = first.from.clone();
+            if held.person.is_empty() {
+                held.person = news.for_person.clone();
+            }
+            let missed = stamp(news.until.saturating_sub(ON_THE_ROW));
+            let mut waiting: Vec<Said> = news
+                .said
+                .iter()
+                .cloned()
+                .map(|s| Said {
+                    missed: missed.clone(),
+                    ..s
+                })
+                .collect();
+            let mut ops = vec![Op::Delete(at.to_string())];
+            for one in &waiting {
+                if !one.task.is_empty() {
+                    ops.push(
+                        self.task_now(
+                            one,
+                            &held,
+                            "TASK_STATE_INPUT_REQUIRED",
+                            &format!(
+                                "{} did not take it: it waits for a person to release it",
+                                news.to
+                            ),
+                        )
+                        .await?,
+                    );
+                }
+            }
+            waiting.append(&mut held.waiting);
+            held.waiting = waiting;
+            held.settle();
+            ops.push(Op::Put(key.clone(), to_json(&held)?));
+            if self.kept.txn(&[(at, read), (&key, revision)], ops).await? {
+                return Ok(());
+            }
+            // 「[Fable 5.2] Taken as this was read: it waits for nobody any more.」
+            match self.kept.get(at).await? {
+                Some(kv) if kv.mod_revision == read => {}
+                _ => return Ok(()),
+            }
+        }
+        Err("what waits for it kept changing under laye".into())
+    }
+
+    /// Delivers what is due now, for every agent something waits for here.
+    pub async fn deliver_due(&self, now: u64) -> Vec<String> {
+        let mut failed = self.waits_again(now).await;
+        let all = match self.all().await {
+            Ok(all) => all,
+            Err(why) => {
+                failed.push(why);
+                return failed;
+            }
         };
         for held in all {
             let due = held.due_at();
@@ -1677,7 +1821,7 @@ impl<K: Store> Collections<'_, K> {
             let ids: Vec<String> = held
                 .waiting
                 .iter()
-                .filter(|s| !s.approval())
+                .filter(|s| !s.approval() && s.missed.is_empty())
                 .map(|s| s.id.clone())
                 .collect();
             if ids.is_empty() {
