@@ -1721,12 +1721,14 @@ impl<K: Store> Collections<'_, K> {
     // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
     /// 「[Fable 5.2] What its agent did not take in the time it stood on the row waits for that」
     /// 「[Fable 5.2] agent again, said to be overdue. What a node is handed is the node's, and stays.」
-    /// 「[Fable 5.2] C delivers nothing for being due, and has this done as what waits is read.」
-    pub async fn waits_again(&self, now: u64) -> Vec<String> {
+    /// 「[Fable 5.2] C delivers nothing for being due, and has this done as a row is read. How many」
+    /// 「[Fable 5.2] deliveries wait again, and why any does not.」
+    pub async fn waits_again(&self, now: u64) -> (usize, Vec<String>) {
+        let mut again = 0;
         let mut failed = Vec::new();
         let all = match self.kept.under(NEWS).await {
             Ok(all) => all,
-            Err(why) => return vec![why],
+            Err(why) => return (0, vec![why]),
         };
         for (key, kv) in all {
             let news: News = match serde_json::from_slice(&kv.value) {
@@ -1739,11 +1741,12 @@ impl<K: Store> Collections<'_, K> {
             if news.node || news.until > now || news.said.is_empty() {
                 continue;
             }
-            if let Err(why) = self.back(&key, kv.mod_revision, &news).await {
-                failed.push(format!("{}: {why}", news.to));
+            match self.back(&key, kv.mod_revision, &news).await {
+                Ok(()) => again += 1,
+                Err(why) => failed.push(format!("{}: {why}", news.to)),
             }
         }
-        failed
+        (again, failed)
     }
 
     async fn back(&self, at: &str, read: i64, news: &News) -> Result<(), String> {
@@ -1804,7 +1807,7 @@ impl<K: Store> Collections<'_, K> {
 
     /// Delivers what is due now, for every agent something waits for here.
     pub async fn deliver_due(&self, now: u64) -> Vec<String> {
-        let mut failed = self.waits_again(now).await;
+        let (_, mut failed) = self.waits_again(now).await;
         let all = match self.all().await {
             Ok(all) => all,
             Err(why) => {
