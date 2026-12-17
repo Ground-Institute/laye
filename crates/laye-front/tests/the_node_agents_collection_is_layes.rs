@@ -436,6 +436,14 @@ async fn says(held: &Collections<'_, Store>, from_did: &str, from: &str, says: &
     .unwrap();
 }
 
+/// 「[Fable 5.2] As the mycelia of the machine it runs on says it.」
+async fn runs(kv: &Store, did: &str) {
+    let key = format!("{}{did}", laye_front::collected::RUNNING);
+    kv.txn(&[], vec![laye_front::etcd::Op::Put(key, b"l".to_vec())])
+        .await
+        .unwrap();
+}
+
 async fn for_keeper(held: &Collections<'_, Store>) -> Vec<laye_front::collected::Collected> {
     let mut all: Vec<_> = held
         .all()
@@ -608,6 +616,7 @@ async fn what_was_kept_as_one_is_taken_apart_and_nothing_that_waited_is_lost() {
 async fn what_is_due_goes_by_itself_and_the_rest_waits_the_wait_after_it() {
     let etcd = etcd("due-by-itself").await;
     let kv = store(&etcd.at);
+    runs(&kv, KEEPER).await;
     let held = Collections {
         kept: &kv,
         laye: LAYE,
@@ -639,6 +648,7 @@ async fn what_is_due_goes_by_itself_and_the_rest_waits_the_wait_after_it() {
 async fn what_its_agent_did_not_take_waits_for_its_person() {
     let etcd = etcd("not-taken").await;
     let kv = store(&etcd.at);
+    runs(&kv, KEEPER).await;
     let held = Collections {
         kept: &kv,
         laye: LAYE,
@@ -696,6 +706,41 @@ async fn what_its_agent_did_not_take_waits_for_its_person() {
     let all = for_keeper(&held).await;
     assert_eq!((all[0].waiting.len(), all[0].goes_at()), (1, until));
     assert!(held.deliver_due(until).await.is_empty());
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+}
+
+// "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
+/// 「[Fable 5.2] What is due for an agent that does not run never leaves where it waits: it is」
+/// 「[Fable 5.2] overdue, and stays so when the agent runs again. Its person lets it go.」
+#[tokio::test]
+async fn nothing_goes_by_itself_to_an_agent_that_does_not_run() {
+    let etcd = etcd("not-running").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    says(&held, ALDER, "Alder", "one", T0).await;
+    let due = T0 + laye_front::collected::WAIT;
+    assert!(held.deliver_due(due + 1).await.is_empty());
+    let all = for_keeper(&held).await;
+    assert_eq!(all[0].waiting.len(), 1);
+    assert_eq!(laye_front::collected::secs(all[0].missed()), due);
+    assert!(all[0].delivered.is_empty());
+    assert!(held.row(PERSON, due + 1).await.unwrap().is_empty());
+
+    runs(&kv, KEEPER).await;
+    assert!(held.deliver_due(due + 60).await.is_empty());
+    let all = for_keeper(&held).await;
+    assert_eq!(all[0].waiting.len(), 1, "it went with nobody asked");
+    let go = Act::Release {
+        ids: vec![all[0].waiting[0].id.clone()],
+        says: None,
+        into: None,
+    };
+    held.act(KEEPER, Some(&all[0].id), &go, PERSON, due + 61)
+        .await
+        .unwrap();
     assert!(for_keeper(&held).await[0].waiting.is_empty());
 }
 

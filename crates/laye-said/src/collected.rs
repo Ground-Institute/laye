@@ -32,6 +32,10 @@ use sacred_error::Error;
 pub const COLLECTED: &str = "/collected/";
 /// What waits on a person's row: `/news/<id>`.
 pub const NEWS: &str = "/news/";
+// "Mycelia owns readings / it puts them in etcd"
+/// 「[Fable 5.2] The sessions that run now: `/running/<did>`, put by the mycelia of the machine」
+/// 「[Fable 5.2] each runs on, under a lease that ends with it (Ground-Institute/mycelia running.d).」
+pub const RUNNING: &str = "/running/";
 /// The Tasks laye answered with: `/tasks/<id>`.
 pub const TASKS: &str = "/tasks/";
 /// 「[Opus 5.5] Who a person is shown as: `/people/<person>`, as laye-front's passkeys keeps it.」
@@ -1836,6 +1840,24 @@ impl<K: Store> Collections<'_, K> {
             if ids.is_empty() {
                 continue;
             }
+            // "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
+            // 「[Fable 5.2] Only to one that runs. Any other's is overdue where it waits. Where that」
+            // 「[Fable 5.2] cannot be read it is neither, and the next round asks again.」
+            if !held.node {
+                match self.kept.get(&format!("{RUNNING}{}", held.did)).await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        if let Err(why) = self.overdue(&held, &ids, due).await {
+                            failed.push(format!("{}: {why}", held.to));
+                        }
+                        continue;
+                    }
+                    Err(why) => {
+                        failed.push(format!("{}: whether it runs was not read: {why}", held.to));
+                        continue;
+                    }
+                }
+            }
             let release = Act::Release {
                 ids,
                 says: None,
@@ -1855,6 +1877,30 @@ impl<K: Store> Collections<'_, K> {
             }
         }
         failed
+    }
+
+    /// 「[Fable 5.2] What was due while its agent did not run, said to be overdue since then.」
+    async fn overdue(&self, was: &Collected, ids: &[String], due: u64) -> Result<(), String> {
+        for Kept {
+            c: mut held,
+            key,
+            revision,
+        } in self.of(&was.did).await?
+        {
+            if held.id != was.id {
+                continue;
+            }
+            for one in held.waiting.iter_mut().filter(|s| ids.contains(&s.id)) {
+                one.missed = stamp(due);
+            }
+            held.held_until = String::new();
+            held.settle();
+            // 「[Fable 5.2] Changed in between, it is read again the next round.」
+            self.kept
+                .txn(&[(&key, revision)], vec![Op::Put(key.clone(), to_json(&held)?)])
+                .await?;
+        }
+        Ok(())
     }
 
     async fn failed(&self, did: &str, id: &str, why: &str, now: u64) {
