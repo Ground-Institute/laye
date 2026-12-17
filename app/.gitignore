@@ -1,5 +1,6 @@
 /target
 /gen
 /web/scene
-/web/sacred-error
-/web/elements
+/web/laye.js
+/web/asked.js
+/node_modules

@@ -65,7 +65,7 @@ button.quiet { background: none; border: none; padding: 0.3em; }
 #said { min-height: 1.5em; margin: 0; }
 .bad { color: var(--press-ink); }
 
-/* 「[Opus 5.5] A press the island did not do, opened from the island (laye.js, opened): whole, under the top」
+/* 「[Opus 5.5] A press the island did not do, opened from the island (laye.ts, opened): whole, under the top」
    「[Opus 5.5] edge, scrolled where it is long, and selectable, ready to be read and taken a screenshot of.」 */
 sacred-error.opened {
   top: calc(12px + env(safe-area-inset-top));
@@ -79,7 +79,7 @@ sacred-error.opened {
 }
 
 /* "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
-   「[Opus 5.5] A question the island opened (laye.js, answering) is the whole page, as the artifact the person」
+   「[Opus 5.5] A question the island opened (laye.ts, answering) is the whole page, as the artifact the person」
    「[Opus 5.5] agreed draws it (laye App: a question waits): what was said, the provenance line, and the question.」 */
 main:has(#asked > *) {
   inset: 0;
@@ -126,12 +126,18 @@ main:has(#asked > *) > :not(#asked):not(#said) { display: none; }
   width: 100%; min-height: 44px; box-sizing: border-box; padding: 0 12px;
   background: #0c0d11; color: #eee; border: 1px solid #3a3c44; border-radius: 10px; font: inherit;
 }
-#asked [data-surface-component="presses"] { margin-top: auto; display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#asked .row { display: flex; flex-wrap: wrap; gap: 8px; }
+#asked .row[data-justify="end"] { justify-content: flex-end; }
+#asked .column { display: flex; flex-direction: column; }
+#asked .caption { font-size: 12px; }
+#asked [data-surface-component="options"] { display: flex; flex-direction: column; gap: 8px; }
+#asked [data-surface-component="options"] button { text-align: left; }
+#asked [data-surface-component="presses"] { margin-top: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 #asked [data-surface-component="presses"] > * { display: flex; }
 #asked [data-surface-component="presses"] button {
   height: 44px; width: 100%; background: #16171c; color: #ddd; border: 1px solid #3a3c44; border-radius: 10px;
 }
-#asked [data-surface-component="deny"] button { color: #f88 !important; }
+#asked [data-surface-component="deny"] button { color: #f88; }
 /* 「[Opus 5.5] As the artifact has it: the field says itself by its placeholder; its label is for a screen reader.」 */
 #asked [data-surface-component="own"] label {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);

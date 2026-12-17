@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sentry/browser": "10.73.0",
+    "sacred-error": "github:teranos/sacred-error#48ee52675b92a404386d4deec7dfe933e336ea2c"
+  },
+  "devDependencies": {
+    "typescript": "5.7.2"
+  }
+}

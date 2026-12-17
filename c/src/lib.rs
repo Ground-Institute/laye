@@ -19,7 +19,7 @@ use worker::{
 
 const IDENTIFY: &str = "/laye/1.0.0";
 
-// 「[Opus 5.5] The Worker in front of Peer is src/sentry.js, so Sentry wraps a
+// 「[Opus 5.5] The Worker in front of Peer is src/sentry.ts, so Sentry wraps a
 // plain handler.」
 
 #[durable_object]

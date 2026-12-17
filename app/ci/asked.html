@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- 「[Opus 5.5] The question as the App draws it: app/ci/asked.json, what laye's island.rs says for it, by @teranos/elements.」 -->
+<!-- 「[Opus 5.5] The question as the App draws it: app/ci/asked.json, what laye's island.rs says for it, by the App itself (web/asked.ts).」 -->
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="../web/laye.css"></head>
 <body><main><section id="asked"></section></main>
 <script type="module">
-import { surfaceFrom } from '../web/elements/surface.js';
+import { drawAsked } from '../web/asked.js';
 const said = await (await fetch('asked.json')).json();
-document.getElementById('asked').append(surfaceFrom({ messages: said.a2ui }).element);
+document.getElementById('asked').append(drawAsked(said.a2ui, async () => {}));
 </script></body></html>

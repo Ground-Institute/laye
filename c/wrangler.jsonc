@@ -1,7 +1,7 @@
 {
   "name": "c",
   // The Rust worker-build makes, as @sentry/cloudflare wraps it.
-  "main": "src/sentry.js",
+  "main": "src/sentry.ts",
   "compatibility_date": "2026-11-01",
   // @sentry/cloudflare keeps its scope per request in AsyncLocalStorage.
   "compatibility_flags": ["nodejs_compat"],
