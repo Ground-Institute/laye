@@ -11,10 +11,9 @@
         "GH_TOKEN": "${{ github.token }}",
         "RELEASE": "${{ github.event_name == 'pull_request' && format('built-pull-{0}', github.event.pull_request.number) || format('built-{0}', github.ref_name) }}"
       },
-      "name": "head names the commit both trees are of",
+      "name": "head names the commit the tree is of",
       "needs": [
-        "tree",
-        "tree-macos"
+        "tree"
       ],
       "runs-on": "ubuntu-latest",
       "steps": [
