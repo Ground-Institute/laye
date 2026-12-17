@@ -16,5 +16,4 @@ fi
 "${bindgen[@]}" "$root/target/wasm32-unknown-unknown/scene/laye_scene.wasm" \
   --target web --out-dir "$here/web/scene" --no-typescript
 
-"$here/sacred-error.sh"
-"$here/elements.sh"
+"$here/page.sh"
