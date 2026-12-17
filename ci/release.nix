@@ -23,6 +23,14 @@ in
   name = "release";
   on = {
     push.tags = [ "v*" ];
+    # "but i dont want pinning, i just want it to always have the latest Mycelia, and this should be true for everything, including R, Q, T"
+    # 「[Opus 5.5] lq-stack is what q's peer runs, and T's peer is that peer. A push to it builds」
+    # 「[Opus 5.5] laye-peer as a tag does, proves it starts where nothing was built, and puts it on」
+    # 「[Opus 5.5] built-lq-stack as laye-peer-x86_64-linux-<commit>, as mycelia's built-<branch> holds」
+    # 「[Opus 5.5] mycelia's: a machine fetches the commit it follows and builds nothing itself.」
+    # 「[Opus 5.5] qntx.cachix.org held lq-stack's laye-peer of 2026-12-09 and no longer did on」
+    # 「[Opus 5.5] 2026-12-12 (its narinfo answers 404), so a cache is not where it is offered.」
+    push.branches = [ "lq-stack" ];
     pull_request.paths = [
       ".github/workflows/release.yml"
       "ci/release.nix"
@@ -106,6 +114,35 @@ in
         "if" = tagged;
         uses = "softprops/action-gh-release@v2";
         "with".files = "laye-peer-x86_64-linux";
+      }
+    ];
+  };
+  jobs.built = {
+    name = "laye-peer on built-<branch>, named by its commit";
+    "if" = "github.ref_type == 'branch' && github.event_name == 'push'";
+    needs = "laye-peer-starts";
+    runs-on = "ubuntu-latest";
+    steps = [
+      {
+        uses = "actions/download-artifact@v4";
+        "with".name = "laye-peer-x86_64-linux";
+      }
+      {
+        name = "on built-\${{ github.ref_name }}";
+        env = {
+          GH_TOKEN = "\${{ github.token }}";
+          GH_REPO = "\${{ github.repository }}";
+          RELEASE = "built-\${{ github.ref_name }}";
+        };
+        run = ''
+          gh release view "$RELEASE" >/dev/null 2>&1 || gh release create "$RELEASE" --prerelease --target "''${{ github.sha }}" \
+            --title "laye-peer as ''${{ github.ref_name }} has it" \
+            --notes "laye-peer for x86_64 Linux at each commit of ''${{ github.ref_name }}, as one static binary named by its commit."
+          mv laye-peer-x86_64-linux "laye-peer-x86_64-linux-''${{ github.sha }}"
+          gh release upload "$RELEASE" "laye-peer-x86_64-linux-''${{ github.sha }}" --clobber
+          gh release view "$RELEASE" --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[5:] | .[].name' |
+            while read -r old; do gh release delete-asset "$RELEASE" "$old" --yes; done
+        '';
       }
     ];
   };

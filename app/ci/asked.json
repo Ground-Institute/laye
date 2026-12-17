@@ -1,0 +1,189 @@
+{
+  "a2ui": [
+    {
+      "createSurface": {
+        "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        "components": [
+          {
+            "component": "Text",
+            "id": "who0",
+            "text": "you",
+            "variant": "caption"
+          },
+          {
+            "component": "Text",
+            "id": "says0",
+            "text": "This is a TEST QUIZ, harmless."
+          },
+          {
+            "component": "Text",
+            "id": "who1",
+            "text": "Fia",
+            "variant": "caption"
+          },
+          {
+            "component": "Text",
+            "id": "says1",
+            "text": "You answered blue."
+          },
+          {
+            "children": [
+              "who0",
+              "says0",
+              "who1",
+              "says1"
+            ],
+            "component": "Column",
+            "id": "transcript"
+          },
+          {
+            "children": [
+              "transcript",
+              "line",
+              "asking"
+            ],
+            "component": "Column",
+            "id": "root"
+          },
+          {
+            "children": [
+              "head",
+              "question",
+              "options",
+              "own",
+              "presses"
+            ],
+            "component": "Column",
+            "id": "asking"
+          },
+          {
+            "children": [
+              "line-was",
+              "line-now"
+            ],
+            "component": "Row",
+            "id": "line",
+            "justify": "end"
+          },
+          {
+            "component": "Text",
+            "id": "line-was",
+            "text": "--?",
+            "variant": "caption"
+          },
+          {
+            "component": "Text",
+            "id": "line-now",
+            "text": "A"
+          },
+          {
+            "component": "Text",
+            "id": "head",
+            "text": "Fia · 1/2",
+            "variant": "caption"
+          },
+          {
+            "component": "Text",
+            "id": "question",
+            "text": "TEST QUIZ: which test colour?"
+          },
+          {
+            "component": "ChoicePicker",
+            "id": "options",
+            "options": [
+              {
+                "label": "red — test option red",
+                "value": "red"
+              },
+              {
+                "label": "blue — test option blue",
+                "value": "blue"
+              }
+            ],
+            "value": {
+              "@path": "/picked"
+            },
+            "variant": "mutuallyExclusive"
+          },
+          {
+            "component": "TextField",
+            "id": "own",
+            "label": "your own words",
+            "placeholder": "your own words",
+            "value": {
+              "@path": "/own"
+            }
+          },
+          {
+            "children": [
+              "send",
+              "deny"
+            ],
+            "component": "Row",
+            "id": "presses"
+          },
+          {
+            "action": {
+              "event": {
+                "context": {
+                  "collection": "c",
+                  "id": "q",
+                  "option": "answer",
+                  "own": {
+                    "@path": "/own"
+                  },
+                  "picked": {
+                    "@path": "/picked"
+                  },
+                  "to": "did:key:zFia"
+                },
+                "name": "answered"
+              }
+            },
+            "child": "send-says",
+            "component": "Button",
+            "id": "send"
+          },
+          {
+            "component": "Text",
+            "id": "send-says",
+            "text": "send"
+          },
+          {
+            "action": {
+              "event": {
+                "context": {
+                  "collection": "c",
+                  "id": "q",
+                  "option": "deny",
+                  "own": {
+                    "@path": "/own"
+                  },
+                  "picked": {
+                    "@path": "/picked"
+                  },
+                  "to": "did:key:zFia"
+                },
+                "name": "answered"
+              }
+            },
+            "child": "deny-says",
+            "component": "Button",
+            "id": "deny"
+          },
+          {
+            "component": "Text",
+            "id": "deny-says",
+            "text": "deny"
+          }
+        ],
+        "dataModel": {
+          "own": "",
+          "picked": []
+        },
+        "surfaceId": "laye/asked/q"
+      },
+      "version": "1.0"
+    }
+  ]
+}
