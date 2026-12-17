@@ -1344,8 +1344,8 @@ impl<K: Store> Collections<'_, K> {
                                 .map_err(|why| not_written(&held.to, why))?,
                         );
                         // "Agents cant wake Agents willy nilly"
-                        // The agent was delivered to: nothing else that waits for
-                        // it is due sooner than the wait after this.
+                        // 「[Fable 5.2] The agent was delivered to: nothing else that waits for」
+                        // 「[Fable 5.2] it is due sooner than the wait after this.」
                         for mut other in others {
                             other.c.delivered = stamp(now);
                             other.c.settle();
