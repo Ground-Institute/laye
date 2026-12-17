@@ -2031,7 +2031,21 @@ pub fn press(
                 asked.ids
             },
             says,
-            into: asked.into.filter(|d| !d.trim().is_empty()),
+            into: None,
+        },
+        // 「[Fable 5.2] An act of its own: a laye that does not know it refuses, where a release」
+        // 「[Fable 5.2] with a word it passed over would go to the one it was said to.」
+        "into" => match asked.into.filter(|d| !d.trim().is_empty()) {
+            Some(into) => Act::Release {
+                ids: if asked.ids.is_empty() {
+                    asked.id.clone().into_iter().collect()
+                } else {
+                    asked.ids
+                },
+                says,
+                into: Some(into),
+            },
+            None => return Err((400, "into takes into, the agent it is released into".into())),
         },
         "later" => Act::Later,
         "cancel" => Act::Cancel { id: asked.id },
@@ -2051,7 +2065,7 @@ pub fn press(
             return Err((
                 400,
                 format!(
-                    "{other:?} is no act: release, hold, later, cancel, dismiss, edit, choose, next"
+                    "{other:?} is no act: release, into, hold, later, cancel, dismiss, edit, choose, next"
                 ),
             ));
         }

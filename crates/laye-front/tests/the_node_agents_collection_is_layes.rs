@@ -858,6 +858,15 @@ async fn what_waits_for_an_agent_is_released_into_its_fork() {
         into: Some(did.into()),
     };
 
+    // 「[Fable 5.2] As ag presses it; and a release is the release it was.」
+    let pressed = format!(r#"{{"to":"{CUMULUS}","id":"{first}","into":"{FORK}"}}"#);
+    for (named, whose) in [("into", Some(FORK)), ("release", None)] {
+        let (did, _, act) = laye_front::collected::press(Some(named), pressed.as_bytes()).unwrap();
+        assert_eq!(did, CUMULUS);
+        assert!(matches!(act, Act::Release { into, .. } if into.as_deref() == whose), "{named}");
+    }
+    assert!(laye_front::collected::press(Some("into"), br#"{"to":"a"}"#).is_err());
+
     let now = said_at + 60;
     held.act(CUMULUS, None, &into("did:key:z6MkAnothers"), PERSON, now)
         .await
