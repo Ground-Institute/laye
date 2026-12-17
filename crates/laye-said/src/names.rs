@@ -12,6 +12,8 @@
 // any case of its letters; a session that takes another name lets go of the
 // one it held. QNTX is told of each, as it was told before laye answered them.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -220,6 +222,94 @@ impl<K: Store> Names<K> {
                 "{name:?} was asked for by others as often as this asked {TRIES} times; ask again"
             ),
         )
+    }
+
+    // "yes, i want to reach any agent from anywhere"
+    // "this is the new reality / make the rest adjust to it"
+    /// 「[Fable 5.2] What C admitted and the names it holds, kept here as C holds them: who is」
+    /// 「[Fable 5.2] admitted, where none is kept yet; and for each session the name it goes by at」
+    /// 「[Fable 5.2] C, letting go of the one it went by before. Until 2026-12-18 a name was kept」
+    /// 「[Fable 5.2] only where none was, so what was said to a name that had changed hands went」
+    /// 「[Fable 5.2] to whoever held it first. A name given here after C's stays as it is.」
+    /// 「[Fable 5.2] Answers how many keys were kept, and how many stood already.」
+    pub async fn as_c_holds(
+        &self,
+        handed: &BTreeMap<String, String>,
+    ) -> Result<(usize, usize), String> {
+        let mut here = BTreeMap::new();
+        for prefix in [ADMITTED, NAMES, NAMED] {
+            here.extend(self.kept.under(prefix).await?);
+        }
+        let reads = |key: &str, value: &[u8]| {
+            serde_json::from_slice::<Held>(value)
+                .map_err(|e| format!("what is kept at {key} does not read: {e}"))
+        };
+        let (mut kept, mut already) = (0, 0);
+        for (key, value) in handed.iter().filter(|(key, _)| key.starts_with(ADMITTED)) {
+            if here.contains_key(key) {
+                already += 1;
+                continue;
+            }
+            let put = vec![Op::Put(key.clone(), value.clone().into_bytes())];
+            match self.kept.txn(&[(key, 0)], put).await? {
+                true => kept += 1,
+                false => already += 1,
+            }
+        }
+        for (mine, at) in handed.iter().filter(|(key, _)| key.starts_with(NAMED)) {
+            let did = mine.trim_start_matches(NAMED);
+            let Some(record) = handed.get(at) else {
+                continue;
+            };
+            let theirs = reads(at, record.as_bytes())?;
+            if theirs.did != did {
+                continue;
+            }
+            let was = here
+                .get(mine)
+                .map(|kv| String::from_utf8_lossy(&kv.value).into_owned());
+            let held = here.get(at);
+            let holder = held.map(|kv| reads(at, &kv.value)).transpose()?;
+            if was.as_ref() == Some(at)
+                && holder.as_ref().is_some_and(|h| h.did == did && h.name == theirs.name)
+            {
+                already += 2;
+                continue;
+            }
+            let before = was.as_ref().filter(|was| *was != at);
+            let before = before.and_then(|was| Some((was, here.get(was)?)));
+            let before = match before {
+                Some((was, kv)) => Some((was, kv, reads(was, &kv.value)?)).filter(|b| b.2.did == did),
+                None => None,
+            };
+            // 「[Fable 5.2] Given here since C gave its own: this one is the later word.」
+            if holder.as_ref().is_some_and(|h| h.at > theirs.at)
+                || before.as_ref().is_some_and(|b| b.2.at > theirs.at)
+            {
+                already += 2;
+                continue;
+            }
+            let mut unchanged = vec![
+                (at.as_str(), held.map_or(0, |kv| kv.mod_revision)),
+                (mine.as_str(), here.get(mine).map_or(0, |kv| kv.mod_revision)),
+            ];
+            let mut ops = vec![
+                Op::Put(at.clone(), record.clone().into_bytes()),
+                Op::Put(mine.clone(), at.clone().into_bytes()),
+            ];
+            if let Some((was, kv, _)) = &before {
+                // 「[Fable 5.2] Unless C gave that name to another session, whose own turn writes it.」
+                if !handed.contains_key(*was) {
+                    unchanged.push((was.as_str(), kv.mod_revision));
+                    ops.push(Op::Delete((*was).clone()));
+                }
+            }
+            // 「[Fable 5.2] Moved between the reading and the writing: the next taking sees it.」
+            if self.kept.txn(&unchanged, ops).await? {
+                kept += 2;
+            }
+        }
+        Ok((kept, already))
     }
 }
 
