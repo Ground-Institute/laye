@@ -19,7 +19,7 @@ let
       echo "$PWD/wasm-bindgen-${wasmBindgen}-${arch}" >> "$GITHUB_PATH"
     '';
   };
-  # 「[Opus 5.5] The bun app/elements.sh builds elements' surface into the page with.」
+  # 「[Opus 5.5] The bun app/page.sh builds the page's TypeScript with.」
   bunVersion = "1.3.9";
   bun = arch: {
     name = "bun ${bunVersion}";

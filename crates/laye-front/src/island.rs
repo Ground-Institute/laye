@@ -356,7 +356,7 @@ pub fn provenance(asked: &crate::collected::Asked) -> (String, String) {
 // "but it would work in the App, which is where i want it to be"
 // "the provenance line being accurate in it is important to me."
 /// 「[Opus 5.5] The question `c` holds, as the App draws it: A2UI's basic catalog, drawn by」
-/// 「[Opus 5.5] @teranos/elements (content/surface.ts), as the artifact the person agreed draws it (laye App: a」
+/// 「[Opus 5.5] the App itself (app/web/asked.ts), as the artifact the person agreed draws it (laye App: a」
 /// 「[Opus 5.5] question waits): what was said in the session before it asked, its provenance line, who asks and」
 /// 「[Opus 5.5] which of how many, the question, its options each with their words, more than one to choose where」
 /// 「[Opus 5.5] the question takes more, a field for the person's own words, send and deny.」
@@ -1721,7 +1721,7 @@ mod cases {
     }
 
     // 「[Opus 5.5] What the App is said for the question, kept at app/ci/asked.json, which the screens check draws」
-    // 「[Opus 5.5] with @teranos/elements (app/ci/asked.html), so the picture is of what laye sends. The test fails」
+    // 「[Opus 5.5] with the App's own asked.ts (app/ci/asked.html), so the picture is of what laye sends. The test fails」
     // 「[Opus 5.5] when the file and the code differ; LAYE_WRITE_ISLAND_CASES=1 writes it anew.」
     #[test]
     fn the_question_the_app_draws_is_what_this_code_says() {
