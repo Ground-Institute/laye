@@ -5,10 +5,11 @@
 //! 「[Fable 5.2] 2026-12-08 to 2026-12-17 what was released reached no window on l, and nothing」
 //! 「[Fable 5.2] said so: it was looked up by name on the machine it came to.」
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use async_nats::jetstream::stream::RawMessageErrorKind;
 use async_nats::jetstream::{self, stream};
 use laye_me::Keypair;
 use laye_said::Store;
@@ -72,14 +73,24 @@ fn letter(five: u32) -> char {
     char::from(if five < 26 { b'A' + five } else { b'2' + five - 26 })
 }
 
+/// 「[Fable 5.2] One thing said, on NATS: the key it is said under, and where it stands there.」
+#[derive(Clone, Debug)]
+struct Put {
+    key: String,
+    at: u64,
+    /// 「[Fable 5.2] It left NATS with no session saying it has it, and that was said once.」
+    left: bool,
+}
+
 /// 「[Fable 5.2] laye's link to its NATS.」
 pub struct Carrier {
     client: async_nats::Client,
     js: jetstream::Context,
     replicas: usize,
-    /// 「[Fable 5.2] The news this laye put there. NATS keeps one of each id, so a laye that」
-    /// 「[Fable 5.2] starts again, or another of the person's, puts nothing there twice.」
-    put: Mutex<HashSet<String>>,
+    /// 「[Fable 5.2] The news this laye put there, each with where in NATS it stands. NATS keeps」
+    /// 「[Fable 5.2] one of each id, so a laye that starts again, or another of the person's, puts」
+    /// 「[Fable 5.2] nothing there twice, and is told where the first stands.」
+    put: Mutex<HashMap<String, Put>>,
 }
 
 impl Carrier {
@@ -112,7 +123,7 @@ impl Carrier {
             client,
             js,
             replicas: at.replicas,
-            put: Mutex::new(HashSet::new()),
+            put: Mutex::new(HashMap::new()),
         })
     }
 
@@ -152,8 +163,8 @@ impl Carrier {
             .collect();
         {
             let mut put = self.put.lock().unwrap_or_else(PoisonError::into_inner);
-            put.retain(|id| news.iter().any(|n| n.id == *id));
-            news.retain(|n| !put.contains(&n.id));
+            put.retain(|id, _| news.iter().any(|n| n.id == *id));
+            news.retain(|n| !put.contains_key(&n.id));
         }
         if news.is_empty() {
             return Vec::new();
@@ -171,21 +182,78 @@ impl Carrier {
             headers.insert("Nats-Msg-Id", one.id.as_str());
             let body = one.detail().to_string();
             let kept = match self.js.publish_with_headers(under, headers, body.into()).await {
-                Ok(taken) => taken.await.map(|_| ()).map_err(|e| e.to_string()),
+                Ok(taken) => taken.await.map(|ack| ack.sequence).map_err(|e| e.to_string()),
                 Err(e) => Err(e.to_string()),
             };
             match kept {
-                Ok(()) => {
+                Ok(at) => {
                     eprintln!("laye-front: {} for {} is on NATS", one.id, one.to);
+                    let key = one.did.trim_start_matches("did:key:").to_string();
                     self.put
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .insert(one.id);
+                        .insert(one.id, Put { key, at, left: false });
                 }
                 Err(why) => failed.push(format!("{} for {}: {why}", one.id, one.to)),
             }
         }
         failed
+    }
+
+    /// 「[Fable 5.2] The news its agent's session has: NATS keeps it no longer, and the session,」
+    /// 「[Fable 5.2] which asks NATS under its own key (mycelia, carry.c), said it has everything up」
+    /// 「[Fable 5.2] to it. Mycelia says so only once it stands where the session reads. Until 2026-12-18」
+    /// 「[Fable 5.2] laye heard that only from the row, so what came over NATS waited again as not taken.」
+    /// 「[Fable 5.2] With them, why NATS could not be asked about any.」
+    pub async fn received(&self) -> (Vec<String>, Vec<String>) {
+        let put: Vec<(String, Put)> = self
+            .put
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(id, put)| (id.clone(), put.clone()))
+            .collect();
+        let (mut received, mut failed) = (Vec::new(), Vec::new());
+        if put.is_empty() {
+            return (received, failed);
+        }
+        let stream = match self.js.get_stream(STREAM).await {
+            Ok(stream) => stream,
+            Err(e) => return (received, vec![format!("NATS does not say what it keeps: {e}")]),
+        };
+        for (id, put) in put {
+            match stream.get_raw_message(put.at).await {
+                Ok(_) => continue,
+                Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => {}
+                Err(e) => {
+                    failed.push(format!("{id}: {e}"));
+                    continue;
+                }
+            }
+            let why = match stream.consumer_info(&put.key).await {
+                Ok(asks) if asks.ack_floor.stream_sequence >= put.at => {
+                    received.push(id);
+                    continue;
+                }
+                Ok(asks) => format!(
+                    "{id} left NATS at {}, and its session said it has up to {}",
+                    put.at, asks.ack_floor.stream_sequence
+                ),
+                Err(e) => format!("{id} left NATS, and nothing asks under its key: {e}"),
+            };
+            if !put.left {
+                failed.push(why);
+                if let Some(put) = self
+                    .put
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_mut(&id)
+                {
+                    put.left = true;
+                }
+            }
+        }
+        (received, failed)
     }
 }
 
