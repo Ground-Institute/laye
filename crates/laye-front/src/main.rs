@@ -55,6 +55,10 @@ struct File {
     /// 「[Opus 5.5] said to them. None answers all of it here.」
     #[serde(default)]
     c: Option<String>,
+    // "Just use NATS"
+    /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents.」
+    #[serde(default)]
+    nats: Option<laye_front::carried::NatsAt>,
     // "no, im saying, it sits next to it, as a 2nd dsn, and we still send to sentry if we cant send to the node"
     /// 「[Opus 5.5] Sentry's DSN, where laye's errors go when its node does not take them. None: the node alone.」
     #[serde(default)]
@@ -212,6 +216,7 @@ async fn main() {
                 audience: at.audience,
             }),
             c: file.c,
+            nats: file.nats,
         },
         key,
     )

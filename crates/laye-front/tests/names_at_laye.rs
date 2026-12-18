@@ -199,6 +199,7 @@ fn config(qntx: SocketAddr, dir: &std::path::Path, etcd: &str, admitters: Vec<St
         governed: None,
         provenance: None,
         c: None,
+        nats: None,
     }
 }
 

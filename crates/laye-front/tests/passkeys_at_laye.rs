@@ -288,6 +288,7 @@ async fn laye_behind(
             }),
             provenance: None,
             c: None,
+            nats: None,
         },
         laye_me::fresh(),
     )
