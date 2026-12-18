@@ -3585,7 +3585,7 @@ async fn as_collections(
             Ok(None) => return None,
             Err(why) => return failed(why),
         };
-        let items = match held.row(&person, now()).await {
+        let items = match held.row(&person, now(), inner.carrier.is_some()).await {
             Ok(items) => items,
             Err(why) => return failed(why),
         };
