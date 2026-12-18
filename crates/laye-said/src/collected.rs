@@ -2087,30 +2087,52 @@ impl<K: Store> Collections<'_, K> {
         let detail = news.detail();
         if agent {
             // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
-            let mut ops = vec![Op::Delete(key.clone())];
-            let held = Collected {
-                to: news.to.clone(),
-                did: news.did.clone(),
-                ..Collected::default()
-            };
-            for task in &news.tasks {
-                let one = Said {
-                    task: task.clone(),
-                    ..Said::default()
-                };
-                ops.push(
-                    self.task_now(
-                        &one,
-                        &held,
-                        "TASK_STATE_COMPLETED",
-                        &format!("{} received it", news.to),
-                    )
-                    .await?,
-                );
-            }
-            self.kept.txn(&[(&key, kv.mod_revision)], ops).await?;
+            self.has_it(&key, kv.mod_revision, &news).await?;
         }
         Ok(Some(detail))
+    }
+
+    /// 「[Fable 5.2] Its agent has it: it is off the row, and each Task of it is completed. False」
+    /// 「[Fable 5.2] when it changed as this was read.」
+    async fn has_it(&self, key: &str, read: i64, news: &News) -> Result<bool, String> {
+        let mut ops = vec![Op::Delete(key.to_string())];
+        let held = Collected {
+            to: news.to.clone(),
+            did: news.did.clone(),
+            ..Collected::default()
+        };
+        for task in &news.tasks {
+            let one = Said {
+                task: task.clone(),
+                ..Said::default()
+            };
+            ops.push(
+                self.task_now(
+                    &one,
+                    &held,
+                    "TASK_STATE_COMPLETED",
+                    &format!("{} received it", news.to),
+                )
+                .await?,
+            );
+        }
+        self.kept.txn(&[(key, read)], ops).await
+    }
+
+    // "Just use NATS"
+    /// 「[Fable 5.2] NATS says the agent's session has it (laye-front, carried.rs): it is received,」
+    /// 「[Fable 5.2] as it is when the agent asks for it whole. False when it is no news here any more.」
+    pub async fn received(&self, id: &str) -> Result<bool, String> {
+        let key = format!("{NEWS}{id}");
+        let Some(kv) = self.kept.get(&key).await? else {
+            return Ok(false);
+        };
+        let news: News =
+            serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+        if news.node {
+            return Ok(false);
+        }
+        self.has_it(&key, kv.mod_revision, &news).await
     }
 }
 
