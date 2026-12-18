@@ -124,4 +124,4 @@ IEC No. 5019 will be symbol of ground.institute, while no. 5017 remains ground
 ##### P2P2A2A_Q_042
 QUOTES.MD IS DONE, 
 I WONT BE ADDING ANY MORE QUOTES TO IT 
-UNTIL 2027-02-01
+「[Opus 5.5] UNTIL 2027-02-01」
