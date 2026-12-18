@@ -1282,10 +1282,26 @@ async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<Strin
 }
 
 /// 「[Fable 5.2] What was released is handed to NATS; what NATS did not take is handed again.」
+/// 「[Fable 5.2] What a session took from NATS is received.」
 async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
     if let Some(carrier) = &inner.carrier {
         for why in carrier.carry(etcd, now()).await {
             eprintln!("laye-front: what was released is not on NATS yet: {why}");
+        }
+        let (received, unsaid) = carrier.received().await;
+        for why in unsaid {
+            eprintln!("laye-front: NATS does not say it was received: {why}");
+        }
+        let held = collected::Collections {
+            kept: etcd,
+            laye: &inner.did,
+        };
+        for id in received {
+            match held.received(&id).await {
+                Ok(true) => eprintln!("laye-front: {id} is with its session, as NATS says"),
+                Ok(false) => {}
+                Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
+            }
         }
     }
 }
