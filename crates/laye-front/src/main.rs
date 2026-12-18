@@ -63,6 +63,10 @@ struct File {
     /// 「[Opus 5.5] Sentry's DSN, where laye's errors go when its node does not take them. None: the node alone.」
     #[serde(default)]
     sentry: Option<String>,
+    /// 「[Claude] The file sacred-error keeps what the node did not take in, so a restart does not」
+    /// 「[Claude] lose it: the next laye-front to start with it asks the node again. None: kept in memory.」
+    #[serde(default)]
+    errors_kept_in: Option<PathBuf>,
 }
 
 // "so what if that dsn is our own node, and it forwards?"
@@ -144,6 +148,7 @@ async fn main() {
         node: errors_at(&file.qntx.origin),
         dsn: file.sentry.clone().unwrap_or_default(),
         environment: Some("laye-front".into()),
+        keep_in: file.errors_kept_in.clone(),
         ..Default::default()
     })
     .unwrap_or_else(|why| {

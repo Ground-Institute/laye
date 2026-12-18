@@ -1,5 +1,5 @@
-# The checks workflow, emitted to .github/workflows/checks.yml and never edited by hand:
-#   nix eval --json --file ci/checks.nix | jq . > .github/workflows/checks.yml
+# 「[Fable 5.2] The checks workflow, emitted to .github/workflows/checks.yml and never edited by hand:」
+#   「[Fable 5.2] nix eval --json --file ci/checks.nix | jq . > .github/workflows/checks.yml」
 #
 # "make it so i get to see a screenshot of the screen"
 # "make sure it has serious ci. ilike QNTX app does"
@@ -27,21 +27,21 @@ in
     workflow_dispatch = { };
   };
   jobs = {
-    # The workspace answers for itself, the scene builds for the browser, and
-    # every workflow is what its nix says.
+    # 「[Fable 5.2] The workspace answers for itself, the scene builds for the browser, and」
+    # 「[Fable 5.2] every workflow is what its nix says.」
     checks = {
       runs-on = "ubuntu-latest";
       steps = [
         { uses = "actions/checkout@v5"; }
         (rust "wasm32-unknown-unknown" "clippy")
         (cache "workspace")
-        # laye-grant builds its proto with prost, which runs protoc.
+        # 「[Fable 5.2] laye-grant builds its proto with prost, which runs protoc.」
         {
           name = "protoc";
           run = "sudo apt-get install -y --no-install-recommends protobuf-compiler";
         }
-        # Names are kept in etcd, and their tests run a real one: the version
-        # q, k and l run.
+        # 「[Fable 5.2] Names are kept in etcd, and their tests run a real one: the version」
+        # 「[Fable 5.2] q, k and l run.」
         {
           name = "etcd 3.7.3";
           run = ''
@@ -83,8 +83,8 @@ in
       ];
     };
 
-    # The page as a phone shows it, photographed: the stranger screen, the light
-    # becoming the symbol, and the symbol locked.
+    # 「[Fable 5.2] The page as a phone shows it, photographed: the stranger screen, the light」
+    # 「[Fable 5.2] becoming the symbol, and the symbol locked.」
     screens = {
       runs-on = "ubuntu-latest";
       steps = [
