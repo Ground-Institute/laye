@@ -41,8 +41,9 @@
           };
           cargoBuildFlags = [ "-p" "laye-front" ];
           cargoTestFlags = [ "-p" "laye-front" ];
-          # Names are kept in etcd, and their tests run a real one.
-          nativeCheckInputs = [ pkgs.etcd ];
+          # Names are kept in etcd, and their tests run a real one. What is
+          # released goes over NATS, and its test runs a real nats-server.
+          nativeCheckInputs = [ pkgs.etcd pkgs.nats-server ];
           # laye's page loads laye's wasm, from beside the binary.
           postInstall = ''
             mkdir -p $out/share/laye
