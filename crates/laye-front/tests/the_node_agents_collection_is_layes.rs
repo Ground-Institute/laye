@@ -766,7 +766,7 @@ async fn what_waits_is_a_persons_by_any_route_of_their_user() {
     .unwrap();
     let now = 1_795_000_061;
     for theirs in [PERSON, "github:1", "one"] {
-        let row = held.row(theirs, now).await.unwrap();
+        let row = held.row(theirs, now, false).await.unwrap();
         assert_eq!(row.len(), 1, "{theirs}");
         let id = row[0]["id"].as_str().unwrap();
         let seen = held.detail(id, "did:key:z6MkAsker", Some(theirs)).await;
@@ -775,7 +775,7 @@ async fn what_waits_is_a_persons_by_any_route_of_their_user() {
         assert!(not.unwrap().is_none());
     }
     for not in ["github:2", "github:3", ""] {
-        assert!(held.row(not, now).await.unwrap().is_empty(), "{not}");
+        assert!(held.row(not, now, false).await.unwrap().is_empty(), "{not}");
     }
 }
 

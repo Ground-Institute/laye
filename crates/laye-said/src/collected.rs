@@ -2045,15 +2045,21 @@ impl<K: Store> Collections<'_, K> {
     }
 
     /// What stands on a person's row now, as the row draws it.
-    pub async fn row(&self, person: &str, now: u64) -> Result<Vec<Value>, String> {
+    // "we need to move on to completely using NATS"
+    /// 「[Fable 5.2] `carried`: this laye puts what is released on NATS (laye-front, carried.rs), and」
+    /// 「[Fable 5.2] the row says of each such item that it comes that way. A mycelia that takes from」
+    /// 「[Fable 5.2] NATS draws it and hands it on from NATS alone; one that does not, from the row.」
+    pub async fn row(&self, person: &str, now: u64, carried: bool) -> Result<Vec<Value>, String> {
         let mut items = Vec::new();
         for (key, kv) in self.kept.under(NEWS).await? {
             let news: News = serde_json::from_slice(&kv.value)
                 .map_err(|e| format!("{key} does not read: {e}"))?;
             if news.until > now && people::same(self.kept, &news.for_person, person).await? {
-                items.push(
-                    json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL }),
-                );
+                items.push(if carried && !news.node {
+                    json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL, "over": "nats" })
+                } else {
+                    json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL })
+                });
             }
         }
         Ok(items)

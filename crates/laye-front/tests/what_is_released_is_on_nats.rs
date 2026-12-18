@@ -266,6 +266,14 @@ async fn what_its_session_took_from_nats_is_received() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
+    // "we need to move on to completely using NATS"
+    // 「[Fable 5.2] The row says it comes over NATS where this laye puts it there, and not otherwise.」
+    let row = held.row("google:1", NOW, true).await.unwrap();
+    assert_eq!(row.len(), 1, "{row:?}");
+    assert_eq!(row.first().unwrap().get("over").unwrap(), "nats");
+    let row = held.row("google:1", NOW, false).await.unwrap();
+    assert!(row.first().unwrap().get("over").is_none(), "{row:?}");
+
     // 「[Fable 5.2] On NATS and taken by nobody: it is not received.」
     assert_eq!(carrier.received().await, (Vec::new(), Vec::new()));
     let task = held.task(&tasked.id).await.unwrap().unwrap();
