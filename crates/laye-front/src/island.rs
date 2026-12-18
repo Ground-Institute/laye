@@ -253,6 +253,17 @@ pub fn shown(waiting: &[&Collected]) -> Option<serde_json::Value> {
         .flat_map(|c| c.turning.iter().map(move |t| (*c, t)))
         .collect();
     turns.sort_by_key(|(_, t)| crate::collected::secs(&t.since));
+    // "i think ios-common island needs another configuration which is slots 2+3+4 combined, for display of just text"
+    // "topleft should say laye though"
+    if let Some(lead) = lead
+        && let Some((said, asked)) = lead
+            .waiting
+            .iter()
+            .find_map(|s| s.asked.as_ref().map(|a| (s, a)))
+    {
+        let all = waiting.iter().filter(|c| !c.waiting.is_empty()).count() + turns.len();
+        return Some(question(lead, said, asked, all.saturating_sub(1)));
+    }
     let title = match (lead, turns.first()) {
         (Some(lead), _) => line(&lead.waiting.first()?.says, 160),
         // "and i see the first sentence of the last message of an agent in the live activity as the last thing"
@@ -581,8 +592,13 @@ fn whose_line(c: &Collected) -> String {
 /// 「[Opus 5.5] One collection as an Approval: what it says first as its title, the rest a line each, and」
 /// 「[Opus 5.5] its options.」
 fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
+    // 「[Opus 5.5] A question after the one that leads is its words, a line on the island.」
     if let Some(asked) = c.waiting.iter().find_map(|s| s.asked.as_ref()) {
-        return question(id, c, asked, more);
+        let words = asked
+            .question()
+            .map(|q| q.question.as_str())
+            .unwrap_or_default();
+        return serde_json::json!({ "id": id, "component": "Approval", "title": line(words, 90), "options": [] });
     }
     let mut said = c.waiting.iter().map(|s| line(&s.says, 90));
     // 「[Fable 5.2] The island draws one after the lead as its title alone: the title says who it goes to.」
@@ -641,29 +657,48 @@ fn approval(id: &str, c: &Collected, more: usize) -> serde_json::Value {
 // "the next time i will be randomly facing a multiple choice question in a terminal screen in tmux on my laptop, while i am somewhere else"
 // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
 // "it's useless, there is no need for a button to open if tapping the activity itself would open the laye App page"
-/// 「[Opus 5.5] A session's question as it stands on the island: who asks it, and which of how many it is,」
-/// 「[Opus 5.5] under the question the Pill says. Nothing to press: a tap opens the App at it (asked_link),」
-/// 「[Opus 5.5] where it is answered.」
+// "ok, this one is _locked in_ as another possible configuration of the island."
+/// 「[Opus 5.5] A session's question as it stands on the island, as https://claude.ai/artifact/99JgqcjhWHfVd7CfVnH8t2」
+/// 「[Opus 5.5] draws it: the question, just text; laye in 1b; when it was asked and how many more wait in 1c.」
+/// 「[Opus 5.5] Nothing to press: a tap opens the App at it (asked_link), where it is answered.」
 fn question(
-    id: &str,
     c: &Collected,
+    said: &crate::collected::Said,
     asked: &crate::collected::Asked,
     more: usize,
 ) -> serde_json::Value {
-    let to = goes_to(c);
-    let (at, of) = (asked.answers.len() + 1, asked.questions.len());
     let words = asked
         .question()
         .map(|q| q.question.as_str())
         .unwrap_or_default();
-    let mut lines = vec![format!("{to} asks · {at} of {of}")];
+    // "Amsterdam time yes, where the phone is"
+    // 「[Opus 5.5] When it was asked is drawn where the phone is: {at}, of the moment said in at.」
+    let at = crate::collected::secs(&said.at);
+    let mut side: Vec<String> = (at > 0)
+        .then(|| "asked {at}".to_string())
+        .into_iter()
+        .collect();
     if more > 0 {
-        lines.push(format!("and {more} more waiting"));
+        side.push(format!("{more} more waiting"));
     }
-    serde_json::json!({
-        "id": id, "component": "Approval", "title": line(words, 90), "says": lines.join("\n"),
-        "options": [],
-    })
+    let mut state = surface(
+        words,
+        0,
+        vec![
+            serde_json::json!({ "id": "root", "component": "Pill", "title": { "@path": "/title" }, "child": "roll" }),
+            serde_json::json!({ "id": "roll", "component": "Roll", "children": ["c0"] }),
+            serde_json::json!({ "id": "c0", "component": "Approval", "title": words, "options": [] }),
+        ],
+    );
+    if let Some(fields) = state.as_object_mut() {
+        fields.insert("link".into(), asked_link(&c.did, &said.id).into());
+        fields.insert("head".into(), serde_json::json!(["laye"]));
+        fields.insert("side".into(), side.into());
+        if at > 0 {
+            fields.insert("at".into(), at.into());
+        }
+    }
+    state
 }
 
 /// 「[Opus 5.5] The options laye says, and the act each is on the collection (lib.rs, act_on).」
@@ -1707,16 +1742,41 @@ mod cases {
     }
 
     // "it's useless, there is no need for a button to open if tapping the activity itself would open the laye App page"
-    // 「[Opus 5.5] On the island a question is its words, who asks and which of how many: nothing to press, and a tap」
-    // 「[Opus 5.5] opens the App at it.」
+    // "ok, this one is _locked in_ as another possible configuration of the island."
+    // 「[Opus 5.5] On the island a question is its words alone, laye in 1b, when it was asked and how many more」
+    // 「[Opus 5.5] wait in 1c: nothing to press, and a tap opens the App at it.」
     #[test]
-    fn a_question_on_the_island_has_nothing_to_press_and_a_tap_opens_the_app_at_it() {
-        let c = asking(&[]);
-        let state = shown(&[&c]).unwrap();
+    fn a_question_on_the_island_is_just_its_words_and_a_tap_opens_the_app_at_it() {
+        let mut c = asking(&[]);
+        c.waiting[0].at = "2026-12-17T16:02:09Z".into();
+        let other = Collected {
+            id: "o".into(),
+            to: "Alder".into(),
+            waiting: vec![Spoken {
+                says: "goes out".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let state = shown(&[&c, &other]).unwrap();
         let q = component(&state, "c0");
+        assert_eq!(
+            state["a2ui"][0]["createSurface"]["dataModel"]["title"],
+            "TEST QUIZ: which test colour?"
+        );
         assert_eq!(q["title"], "TEST QUIZ: which test colour?");
-        assert_eq!(q["says"], "Fia asks · 1 of 2");
+        assert!(q.get("says").is_none());
         assert!(q["options"].as_array().unwrap().is_empty());
+        assert_eq!(
+            component(&state, "roll")["children"],
+            serde_json::json!(["c0"])
+        );
+        assert_eq!(state["head"], serde_json::json!(["laye"]));
+        assert_eq!(
+            state["side"],
+            serde_json::json!(["asked {at}", "1 more waiting"])
+        );
+        assert_eq!(state["at"], 1797523329);
         assert_eq!(state["link"], "asked/did:key:zFia/q");
     }
 
