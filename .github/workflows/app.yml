@@ -33,8 +33,8 @@
           }
         },
         {
-          "name": "ios-common v0.4.27",
-          "run": "git clone -q --depth 1 --branch v0.4.27 https://github.com/teranos/ios-common \"$RUNNER_TEMP/ios-common\"\necho \"IOS_COMMON=$RUNNER_TEMP/ios-common/apple\" >> \"$GITHUB_ENV\"\n"
+          "name": "ios-common v0.4.29",
+          "run": "git clone -q --depth 1 --branch v0.4.29 https://github.com/teranos/ios-common \"$RUNNER_TEMP/ios-common\"\necho \"IOS_COMMON=$RUNNER_TEMP/ios-common/apple\" >> \"$GITHUB_ENV\"\n"
         },
         {
           "name": "wasm-bindgen 0.2.121",
