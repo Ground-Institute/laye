@@ -2862,7 +2862,7 @@ async fn reach_lacked(
     // "raw did sessions should be demanded to have a name before they can even think of spamming me"
     // 「[Opus 5.5] As a key to admit is (asked_by): a person was asked whether a bare did:key may reach」
     // 「[Opus 5.5] humans looked on k (2026-12-19).」
-    let asker = match named(&held, &lacked.asker_did, &lacked.asker).await {
+    let asker = match who_asks(&held, &lacked.asker_did, &lacked.asker).await {
         Ok(asker) => asker,
         Err(refused) => return refused,
     };
@@ -2912,7 +2912,7 @@ fn asked_by(called: &str, did: &str, handed: &str) -> Result<String, String> {
 
 /// 「[Opus 5.5] Who asks, by the name a person is shown (asked_by), or the answer to a node that」
 /// 「[Opus 5.5] handed a key with none.」
-async fn named(
+async fn who_asks(
     held: &collected::Collections<'_, etcd::Etcd>,
     did: &str,
     handed: &str,
@@ -2972,7 +2972,7 @@ async fn key_unknown(
     // "why isnt name laye's"
     // 「[Opus 5.5] The key is named by laye, from what it holds of it; what the node handed」
     // 「[Opus 5.5] stands only where laye holds no name.」
-    let label = match named(&held, &unknown.did, &unknown.label).await {
+    let label = match who_asks(&held, &unknown.did, &unknown.label).await {
         Ok(label) => label,
         Err(refused) => return refused,
     };
