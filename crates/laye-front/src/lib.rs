@@ -2859,10 +2859,12 @@ async fn reach_lacked(
     } else {
         lacked.node
     };
-    let asker = if lacked.asker.is_empty() {
-        lacked.asker_did.clone()
-    } else {
-        lacked.asker
+    // "raw did sessions should be demanded to have a name before they can even think of spamming me"
+    // 「[Opus 5.5] As a key to admit is (asked_by): a person was asked whether a bare did:key may reach」
+    // 「[Opus 5.5] humans looked on k (2026-12-19).」
+    let asker = match who_asks(&held, &lacked.asker_did, &lacked.asker).await {
+        Ok(asker) => asker,
+        Err(refused) => return refused,
     };
     let reach = collected::Ask::Reach(collected::Reach {
         peer: lacked.node_did,
@@ -2906,6 +2908,20 @@ fn asked_by(called: &str, did: &str, handed: &str) -> Result<String, String> {
     Err(format!(
         "{did} gave no name, and laye holds none for it: a key says its name before it is put before anyone"
     ))
+}
+
+/// 「[Opus 5.5] Who asks, by the name a person is shown (asked_by), or the answer to a node that」
+/// 「[Opus 5.5] handed a key with none.」
+async fn who_asks(
+    held: &collected::Collections<'_, etcd::Etcd>,
+    did: &str,
+    handed: &str,
+) -> Result<String, Response<Body>> {
+    let called = held
+        .called(did)
+        .await
+        .map_err(|why| said(StatusCode::SERVICE_UNAVAILABLE, why))?;
+    asked_by(&called, did, handed).map_err(|why| said(StatusCode::UNPROCESSABLE_ENTITY, why))
 }
 
 /// A key a node holds nothing for, as the node says.
@@ -2956,13 +2972,9 @@ async fn key_unknown(
     // "why isnt name laye's"
     // 「[Opus 5.5] The key is named by laye, from what it holds of it; what the node handed」
     // 「[Opus 5.5] stands only where laye holds no name.」
-    let called = match held.called(&unknown.did).await {
-        Ok(called) => called,
-        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
-    };
-    let label = match asked_by(&called, &unknown.did, &unknown.label) {
+    let label = match who_asks(&held, &unknown.did, &unknown.label).await {
         Ok(label) => label,
-        Err(why) => return said(StatusCode::UNPROCESSABLE_ENTITY, why),
+        Err(refused) => return refused,
     };
     let asker = label.clone();
     let admit = collected::Ask::Admit(collected::Admit {

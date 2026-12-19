@@ -253,11 +253,37 @@ async fn laye_behind(
     administrator: Option<&str>,
     node: &str,
 ) -> SocketAddr {
+    let nobody = free_addr().await;
+    laye_before(
+        name,
+        etcd,
+        roots,
+        signers,
+        nodes,
+        administrator,
+        node,
+        nobody,
+    )
+    .await
+}
+
+/// 「[Opus 5.5] The same laye, where that node answers at `qntx`.」
+#[allow(clippy::too_many_arguments)]
+async fn laye_before(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+    node: &str,
+    qntx: SocketAddr,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
             listen: "127.0.0.1:0".parse().unwrap(),
-            qntx: format!("http://{}", free_addr().await),
+            qntx: format!("http://{qntx}"),
             qntx_did: node.into(),
             public_origins: vec![AT_RP.into(), "https://api.q.example".into()],
             held_at: dir.join("held.jsonl"),
@@ -1492,6 +1518,179 @@ async fn the_node_asks_what_waits_for_a_person_it_admitted_and_presses_for_them(
     )
     .await;
     assert_eq!(stranger.status, 503, "{}", stranger.text);
+}
+
+type Asks = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+
+/// 「[Opus 5.5] A QNTX that answers what laye asks of it with `answers`, and keeps each ask.」
+async fn qntx_that(answers: std::sync::Arc<std::sync::atomic::AtomicU16>) -> (SocketAddr, Asks) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let asks = Asks::default();
+    let kept = asks.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (kept, answers) = (kept.clone(), answers.clone());
+            tokio::spawn(async move {
+                let service =
+                    hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let (kept, answers) = (kept.clone(), answers.clone());
+                        async move {
+                            let path = req.uri().path().to_string();
+                            let body = req.into_body().collect().await.unwrap().to_bytes();
+                            let asked = serde_json::from_slice(&body).unwrap_or_default();
+                            if path.starts_with("/auth/laye/") {
+                                kept.lock().unwrap().push((path, asked));
+                            }
+                            hyper::Response::builder()
+                                .status(answers.load(std::sync::atomic::Ordering::SeqCst))
+                                .body(Full::new(Bytes::from_static(b"{}")))
+                        }
+                    });
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                    .unwrap();
+            });
+        }
+    });
+    (at, asks)
+}
+
+/// 「[Opus 5.5] What still waits on google:1 at this laye, as their node is told it.」
+async fn waits_on_them(front: SocketAddr, node: &Keypair) -> Vec<serde_json::Value> {
+    let theirs = signed_ask(
+        front,
+        "POST",
+        laye_front::COLLECTED_FOR,
+        node,
+        &json!({ "person": "google:1" }).to_string(),
+    )
+    .await;
+    assert_eq!(theirs.status, 200, "{}", theirs.text);
+    theirs.body["collected"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["waiting"].as_array().is_some_and(|w| !w.is_empty()))
+        .cloned()
+        .collect()
+}
+
+/// 「[Opus 5.5] An agent asks a node for what it may not do, by its own key. The node hands it to」
+/// 「[Opus 5.5] laye, its person is asked by the agent's name, and presses; QNTX does it, once; and」
+/// 「[Opus 5.5] laye tells that agent, by its own DID, that it is done. Refused by QNTX, it waits」
+/// 「[Opus 5.5] on, and nobody is told that it was done. A key that gave no name is put before」
+/// 「[Opus 5.5] nobody.」
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_person_approved_comes_back_to_the_agent_that_asked() {
+    const SEINE: &str = "did:key:z6MkSeine";
+    let etcd = etcd("comes-back").await;
+    let node = laye_me::fresh();
+    let answers = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(403));
+    let (qntx, asks) = qntx_that(answers.clone()).await;
+    let front = laye_before(
+        "comes-back-q",
+        &etcd.at,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+        &did(&node),
+        qntx,
+    )
+    .await;
+    let kv = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let lacked = |named: Option<&str>| {
+        json!({
+            "node_did": did(&node), "node": "k", "path": "http:humans:looked", "to": "TOKEN",
+            "asker_did": SEINE, "asker": named.unwrap_or_default(), "person": "google:1",
+        })
+        .to_string()
+    };
+    let unknown = |named: Option<&str>| {
+        json!({
+            "node_did": did(&node), "node": "k", "did": SEINE,
+            "label": named.unwrap_or_default(), "person": "google:1",
+        })
+        .to_string()
+    };
+    let release = format!("{}/release", laye_front::COLLECTED_FOR);
+    let pressed = json!({ "person": "google:1", "did": SEINE }).to_string();
+
+    // 「[Opus 5.5] A key that gave no name: the node is told so, and nothing waits.」
+    for (at, nameless) in [
+        (laye_front::REACH_LACKED, lacked(None)),
+        (laye_front::KEY_UNKNOWN, unknown(None)),
+    ] {
+        let refused = signed_ask(front, "POST", at, &node, &nameless).await;
+        assert_eq!(refused.status, 422, "{}", refused.text);
+        assert!(refused.text.contains(SEINE), "{}", refused.text);
+    }
+    assert_eq!(waits_on_them(front, &node).await.len(), 0);
+
+    for (told, (at, handed, done_at)) in [
+        (
+            laye_front::REACH_LACKED,
+            lacked(Some("Seine")),
+            "/auth/laye/reach",
+        ),
+        (
+            laye_front::KEY_UNKNOWN,
+            unknown(Some("Seine")),
+            "/auth/laye/admit",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        answers.store(403, std::sync::atomic::Ordering::SeqCst);
+        let put = signed_ask(front, "POST", at, &node, &handed).await;
+        assert_eq!(put.status, 200, "{}", put.text);
+        let waiting = waits_on_them(front, &node).await;
+        assert_eq!(waiting.len(), 1, "{waiting:?}");
+        assert_eq!(waiting[0]["did"], SEINE);
+        assert_eq!(waiting[0]["to"], "Seine");
+
+        // 「[Opus 5.5] Refused by QNTX: it waits on, and nothing is said to be done.」
+        let refused = signed_ask(front, "POST", &release, &node, &pressed).await;
+        assert_eq!(refused.status, 403, "{}", refused.text);
+        assert_eq!(waits_on_them(front, &node).await.len(), 1);
+        let news = kv.under(laye_front::collected::NEWS).await.unwrap();
+        assert_eq!(news.len(), told);
+
+        // 「[Opus 5.5] Done by QNTX, asked of it once, as the person who pressed.」
+        answers.store(200, std::sync::atomic::Ordering::SeqCst);
+        asks.lock().unwrap().clear();
+        let done = signed_ask(front, "POST", &release, &node, &pressed).await;
+        assert_eq!(done.status, 200, "{}", done.text);
+        let asked = asks.lock().unwrap().clone();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].0, done_at);
+        assert_eq!(asked[0].1["person"], "google:1");
+        assert_eq!(asked[0].1["peer"], did(&node));
+
+        // 「[Opus 5.5] And the agent that asked is told, by its own DID, and no other.」
+        let news: Vec<laye_front::collected::News> = kv
+            .under(laye_front::collected::NEWS)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, kv)| serde_json::from_slice(&kv.value).unwrap())
+            .collect();
+        assert_eq!(news.len(), told + 1);
+        for one in &news {
+            assert_eq!(one.did, SEINE);
+            let words: Vec<&str> = one.note.split_whitespace().collect();
+            let approved = words.contains(&"approved,") && words.contains(&"done");
+            assert!(approved, "{}", one.note);
+        }
+        assert_eq!(waits_on_them(front, &node).await.len(), 0);
+    }
 }
 
 /// The next event a watch says, within `within`.
