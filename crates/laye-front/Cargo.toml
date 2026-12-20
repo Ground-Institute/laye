@@ -44,6 +44,8 @@ prost-types = "=0.14.4"
 
 [build-dependencies]
 prost-build = "=0.14.4"
+# 「[Opus 5.5] The contract compiled in Rust, with the google/protobuf files it imports: no builder needs protoc.」
+protox = "=0.10.0"
 
 [dev-dependencies]
 futures = "=0.3.32"
