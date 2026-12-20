@@ -80,7 +80,7 @@ pub struct Rns {
 impl Rns {
     /// 「[Opus 5.5] The service at at.origin.」
     ///
-    /// # Errors
+    /// 「[Opus 5.5] # Errors」
     ///
     /// 「[Opus 5.5] Where the origin is not one, or TLS is not set up.」
     pub fn new(at: &RnsAt) -> Result<Self, String> {
@@ -138,7 +138,7 @@ impl Rns {
     /// 「[Opus 5.5] word and title, and it ends LASTS after. Whether name is a word the island takes is the」
     /// 「[Opus 5.5] service's to say. What was kept of it, or the Error the service or the way to it answered.」
     ///
-    /// # Errors
+    /// 「[Opus 5.5] # Errors」
     ///
     /// 「[Opus 5.5] The service's refusal as it made it, or laye's where the service was not reached.」
     pub async fn start(&self, signed: String, name: &str, now: u64) -> Result<Started, Error> {
@@ -161,7 +161,7 @@ impl Rns {
 
     /// 「[Opus 5.5] Ends the start kept, at now: what it displays last is the agent's name, with no time left.」
     ///
-    /// # Errors
+    /// 「[Opus 5.5] # Errors」
     ///
     /// 「[Opus 5.5] The service's refusal as it made it, or laye's where the service was not reached.」
     pub async fn end(&self, signed: String, kept: &Started, now: u64) -> Result<(), Error> {
