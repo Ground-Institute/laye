@@ -134,6 +134,7 @@ fn config(qntx: SocketAddr, dir: &std::path::Path) -> Config {
         provenance: None,
         c: None,
         nats: None,
+        rns: None,
     }
 }
 

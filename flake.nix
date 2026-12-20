@@ -41,6 +41,8 @@
           };
           cargoBuildFlags = [ "-p" "laye-front" ];
           cargoTestFlags = [ "-p" "laye-front" ];
+          # 「[Opus 5.5] laye-front builds remote-notification-service's contract with prost, which runs protoc.」
+          nativeBuildInputs = [ pkgs.protobuf ];
           # Names are kept in etcd, and their tests run a real one.
           nativeCheckInputs = [ pkgs.etcd ];
           # laye's page loads laye's wasm, from beside the binary.
