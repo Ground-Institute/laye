@@ -127,11 +127,11 @@ impl<K: Store> Devices<'_, K> {
             return refused(
                 400,
                 "invalid_request",
-                "label names the key asking, which the person reads before saying yes",
+                crate::governance::say("label-names-the-key-asking-which-the", &[]),
             );
         }
         if let Err(e) = laye_me::didkey::decode(did) {
-            return refused(400, "invalid_request", format!("did is no did:key: {e}"));
+            return refused(400, "invalid_request", crate::governance::say("did-is-no-did-key", &[("error", &e.to_string())]));
         }
         let device_code: String = (0..32)
             .map(|_| format!("{:02x}", rand::random::<u8>()))
@@ -146,7 +146,7 @@ impl<K: Store> Devices<'_, K> {
         };
         let (Ok(record), Ok(pointer)) = (serde_json::to_vec(&waiting), serde_json::to_vec(&code))
         else {
-            return refused(500, "server_error", "the sign-in was not written down");
+            return refused(500, "server_error", crate::governance::say("the-sign-in-was-not-written-down", &[]));
         };
         let at_user = format!("{BY_USER_CODE}{code}");
         let at_code = format!("{BY_DEVICE_CODE}{}", hashed(&device_code));
@@ -159,7 +159,7 @@ impl<K: Store> Devices<'_, K> {
             .await
         {
             Ok(true) => {}
-            Ok(false) => return refused(503, "slow_down", "that user code is taken; ask again"),
+            Ok(false) => return refused(503, "slow_down", crate::governance::say("that-user-code-is-taken-ask-again", &[])),
             Err(why) => return refused(503, "server_error", why),
         }
         let approve = format!("{}/laye/me", self.approve_at.trim_end_matches('/'));
@@ -183,14 +183,14 @@ impl<K: Store> Devices<'_, K> {
             .get(&at)
             .await
             .map_err(|why| refused(503, "server_error", why))?
-            .ok_or_else(|| refused(404, "not_found", "no sign-in waits under this code"))?;
+            .ok_or_else(|| refused(404, "not_found", crate::governance::say("no-sign-in-waits-under-this-code", &[])))?;
         let waiting: Waiting = serde_json::from_slice(&held.value)
-            .map_err(|e| refused(500, "server_error", format!("{at} does not read: {e}")))?;
+            .map_err(|e| refused(500, "server_error", crate::governance::say("does-not-read", &[("key", &at.to_string()), ("error", &e.to_string())])))?;
         if waiting.until <= now {
             return Err(refused(
                 404,
                 "expired_token",
-                "this sign-in waited past its time",
+                crate::governance::say("this-sign-in-waited-past-its-time", &[]),
             ));
         }
         Ok((waiting, held.mod_revision))
@@ -225,7 +225,7 @@ impl<K: Store> Devices<'_, K> {
             Err(answer) => return answer,
         };
         if waiting.yes.is_some() {
-            return refused(409, "invalid_grant", "this sign-in was already said yes to");
+            return refused(409, "invalid_grant", crate::governance::say("this-sign-in-was-already-said-yes", &[]));
         }
         let yes = Yes {
             person: person.into(),
@@ -244,7 +244,7 @@ impl<K: Store> Devices<'_, K> {
         let key = format!("{KEYS}{}", waiting.did);
         let (Ok(record), Ok(kept)) = (serde_json::to_vec(&waiting), serde_json::to_vec(&yes))
         else {
-            return refused(500, "server_error", "the yes was not written down");
+            return refused(500, "server_error", crate::governance::say("the-yes-was-not-written-down", &[]));
         };
         match self
             .kept
@@ -261,7 +261,7 @@ impl<K: Store> Devices<'_, K> {
             Ok(false) => refused(
                 409,
                 "invalid_grant",
-                "the sign-in changed while you said yes; look again",
+                crate::governance::say("the-sign-in-changed-while-you-said", &[]),
             ),
             Err(why) => refused(503, "server_error", why),
         }
@@ -277,13 +277,13 @@ impl<K: Store> Devices<'_, K> {
                 return refused(
                     400,
                     "expired_token",
-                    "no sign-in is held under this device code",
+                    crate::governance::say("no-sign-in-is-held-under-this", &[]),
                 );
             }
             Err(why) => return refused(503, "server_error", why),
         };
         let Ok(code) = serde_json::from_slice::<String>(&pointer) else {
-            return refused(500, "server_error", format!("{at_code} does not read"));
+            return refused(500, "server_error", crate::governance::say("does-not-read-3", &[("at-code", &at_code.to_string())]));
         };
         let (waiting, _) = match self.waiting(&code, now).await {
             Ok(w) => w,
@@ -293,7 +293,7 @@ impl<K: Store> Devices<'_, K> {
             return refused(
                 400,
                 "authorization_pending",
-                format!("waiting for the person at {}/laye/me", self.approve_at),
+                crate::governance::say("waiting-for-the-person-at-laye-me", &[("approve-at", self.approve_at)]),
             );
         };
         // Answered once: the sign-in goes, the key stays the person's.
@@ -322,7 +322,7 @@ pub async fn whose<K: Store>(kept: &K, did: &str) -> Result<Option<Yes>, String>
     match kept.get(&format!("{KEYS}{did}")).await? {
         Some(held) => serde_json::from_slice(&held.value)
             .map(Some)
-            .map_err(|e| format!("{KEYS}{did} does not read: {e}")),
+            .map_err(|e| crate::governance::say("does-not-read-2", &[("asked", KEYS), ("id", did), ("error", &e.to_string())])),
         None => Ok(None),
     }
 }

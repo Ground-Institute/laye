@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::governance::say;
 use crate::{Op, Store};
 
 /// Where a session's admission is kept: `/admitted/<did>`.
@@ -75,20 +76,20 @@ impl<K: Store> Names<K> {
         if !said_yes_to && !self.admitters.iter().any(|a| a == signer) {
             return (
                 403,
-                format!("{signer} is not a key laye takes to admit a session's key"),
+                crate::governance::say("is-not-a-key-laye-takes-to", &[("signer", signer)]),
             );
         }
         if let Err(e) = laye_me::didkey::decode(did) {
-            return (400, format!("did is no did:key: {e}"));
+            return (400, crate::governance::say("did-is-no-did-key", &[("error", &e.to_string())]));
         }
         if did == signer {
-            return (400, "a key does not admit itself".into());
+            return (400, crate::governance::say("a-key-does-not-admit-itself", &[]));
         }
         let label = label.trim();
         if label.is_empty() {
             return (
                 400,
-                "label is what the session is called, and is required".into(),
+                crate::governance::say("label-is-what-the-session-is-called", &[]),
             );
         }
         let key = format!("{ADMITTED}{did}");
@@ -110,7 +111,7 @@ impl<K: Store> Names<K> {
                 200,
                 json!({ "did": did, "admitted_by": signer }).to_string(),
             ),
-            Ok(false) => (409, format!("{did} is already held")),
+            Ok(false) => (409, crate::governance::say("is-already-held", &[("did", did)])),
             Err(e) => (503, e),
         }
     }
@@ -127,18 +128,13 @@ impl<K: Store> Names<K> {
         {
             return (
                 400,
-                format!("{given:?} is not who gives a name: {}", GIVERS.join(", ")),
+                crate::governance::say("is-not-who-gives-a-name", &[("given", &format!("{:?}", given)), ("givers", &(GIVERS.join(", ")).to_string())]),
             );
         }
         match self.kept.get(&format!("{ADMITTED}{did}")).await {
             Ok(Some(_)) => {}
             Ok(None) => {
-                return (
-                    401,
-                    format!(
-                        "{did} is not admitted at laye: a key laye takes admits it first, at /auth/admit"
-                    ),
-                );
+                return (401, say("name-not-admitted", &[("did", did)]));
             }
             Err(e) => return (503, e),
         }
@@ -155,16 +151,11 @@ impl<K: Store> Names<K> {
                 .transpose()
             {
                 Ok(holder) => holder,
-                Err(e) => return (500, format!("what is kept at {at} does not read: {e}")),
+                Err(e) => return (500, crate::governance::say("what-is-kept-at-does-not-read", &[("at", &at.to_string()), ("error", &e.to_string())])),
             };
             if let Some(holder) = &holder {
                 if holder.did != did {
-                    return (
-                        403,
-                        format!(
-                            "{name:?} is taken: another agent holds it. Ask again with another name."
-                        ),
-                    );
+                    return (403, say("name-taken", &[("name", &format!("{name:?}"))]));
                 }
                 if holder.name == name {
                     return (200, named(name, did));
@@ -218,8 +209,12 @@ impl<K: Store> Names<K> {
         }
         (
             503,
-            format!(
-                "{name:?} was asked for by others as often as this asked {TRIES} times; ask again"
+            say(
+                "name-asked-for",
+                &[
+                    ("name", &format!("{name:?}")),
+                    ("times", &TRIES.to_string()),
+                ],
             ),
         )
     }
@@ -242,7 +237,7 @@ impl<K: Store> Names<K> {
         }
         let reads = |key: &str, value: &[u8]| {
             serde_json::from_slice::<Held>(value)
-                .map_err(|e| format!("what is kept at {key} does not read: {e}"))
+                .map_err(|e| crate::governance::say("what-is-kept-at-does-not-read", &[("at", key), ("error", &e.to_string())]))
         };
         let (mut kept, mut already) = (0, 0);
         for (key, value) in handed.iter().filter(|(key, _)| key.starts_with(ADMITTED)) {
@@ -321,13 +316,13 @@ fn named(name: &str, did: &str) -> String {
 /// Why this is no name, as QNTX says it (`noName`); None when it is one.
 pub fn no_name(name: &str) -> Option<String> {
     if name.is_empty() || name.chars().any(char::is_control) {
-        return Some("a name is one line of text".into());
+        return Some(say("name-one-line", &[]));
     }
     if name.len() > MAX_NAME {
-        return Some(format!("the name is longer than {MAX_NAME} characters"));
+        return Some(say("name-too-long", &[("most", &MAX_NAME.to_string())]));
     }
     if name.eq_ignore_ascii_case(ROOT_NAME) {
-        return Some(format!("{ROOT_NAME} is not available"));
+        return Some(say("name-not-available", &[("name", ROOT_NAME)]));
     }
     // "i want to ban numbers in names"
     // "a name is an Uppercase character followed by normal lowercase characters"
@@ -338,13 +333,11 @@ pub fn no_name(name: &str) -> Option<String> {
     // "Names need to be compatible with STT/TTS"
     let words: Vec<&str> = name.split(' ').collect();
     if words.len() > 3 {
-        return Some("a name is one, two or three words".into());
+        return Some(say("name-words", &[]));
     }
     for word in words {
         if !can_be_said(word) {
-            return Some(format!(
-                "a name is one, two or three words, each a capital letter and then lowercase letters, with a vowel to say it by: {word:?} is not one"
-            ));
+            return Some(say("name-word", &[("word", &format!("{word:?}"))]));
         }
     }
     None
