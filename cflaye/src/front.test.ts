@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, atItsName, inTurn, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -226,4 +226,12 @@ test("the next is asked at its own name, as it came", async () => {
   assert.equal(at.method, "POST");
   assert.equal(at.headers.get("Authorization"), "Signed x");
   assert.equal(await at.text(), "said");
+});
+
+test("one no key admits at is not woken while there is a next one", () => {
+  const here = async () => new Response("here");
+  const next = async () => new Response("next");
+  assert.deepEqual(whoIsAsked(here, next, false), [next]);
+  assert.deepEqual(whoIsAsked(here, next, true), [here, next]);
+  assert.deepEqual(whoIsAsked(here, null, false), [here], "alone, it answers for itself");
 });

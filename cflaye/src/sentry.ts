@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { HANDS_ON, KEPT_WHY, WATCH, atItsName, inTurn, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { HANDS_ON, KEPT_WHY, WATCH, atItsName, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 import type { Asks, Collected, Row } from "./front";
 
 // "C will still be my C,"
@@ -28,6 +28,7 @@ type Env = {
   PEER: DurableObjectNamespace;
   NAME: string;
   LAYE?: string;
+  ADMITTERS?: string;
   // 「[Opus 5.6] The CFLaye asked next, and the name it is reached at: src/front.ts inTurn.」
   NEXT?: Fetcher;
   NEXT_AT?: string;
@@ -213,8 +214,8 @@ async function answer(request: Request, env: Env): Promise<Response> {
     const here: Asks = (asked) => peer.fetch(asked);
     const { NEXT, NEXT_AT } = env;
     const next: Asks | null = NEXT && NEXT_AT ? (asked) => NEXT.fetch(atItsName(asked, NEXT_AT)) : null;
-    const each: Asks[] = next ? [here, next] : [here];
-    const ask = inTurn(here, next);
+    const each = whoIsAsked(here, next, !!env.ADMITTERS);
+    const ask = each.length > 1 ? inTurn(here, next) : (each[0] ?? here);
     if (request.method === "GET" && url.pathname === WATCH) return watched(request, each);
     // 「[Opus 5.5] The row a session reads its news off: the laye behind C's, with C's.」
     if (rowAsJson(url, request.method)) {

@@ -112,6 +112,13 @@ export function inTurn(here: Asks, next: Asks | null): Asks {
   };
 }
 
+// 「[Opus 5.6] Who is asked, in order. One no key admits at holds nothing, so while it has a next one it is」
+// 「[Opus 5.6] not woken to say so: its Durable Object sleeps, and the next one is asked straight away.」
+export function whoIsAsked(here: Asks, next: Asks | null, admits: boolean): Asks[] {
+  if (!next) return [here];
+  return admits ? [here, next] : [next];
+}
+
 // 「[Opus 5.6] The next one is asked at its own name, where it hands nothing on itself: the ask as it came,」
 // 「[Opus 5.6] its signature for the name it was made for.」
 export function atItsName(request: Request, name: string): Request {
