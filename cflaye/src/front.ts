@@ -139,7 +139,6 @@ export async function own(asIt: Request, behind: Asks, atC: Asks, said: (where: 
   return kept;
 }
 
-// "a bad sender should not be able to echaust the free tier,"
 // "C being up matters"
 // "like, duh, those will occur, many many many times over, and C should not care about bad senders, "
 // "period."
@@ -152,7 +151,6 @@ export function handedOnByC(request: Request): Request {
   return new Request(request, { headers });
 }
 
-// "a bad sender should not be able to echaust the free tier,"
 // "C being up matters"
 // 「[Opus 5.5] A GET C answered it holds nothing of is remembered for NOT_HELD_FOR: asked again,」
 // 「[Opus 5.5] it goes on without C asking itself. Only where it goes is remembered, nobody's」

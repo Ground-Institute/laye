@@ -39,7 +39,7 @@ type Env = {
 // "no, im saying, it sits next to it, as a 2nd dsn, and we still send to sentry if we cant send to the node"
 const reporting = (env: Env) => ({ node: sentAs(env.NODE, env.NAME), dsn: env.SENTRY_DSN, environment: `${env.NAME}-stack`, traces: 1.0, logs: true });
 
-// 「[Opus 5.5] A DSN names who sends as its key: ix/sentry keeps C's errors under c.」
+// 「[Opus 5.5] A DSN names who sends as its key: the node keeps its errors under its name.」
 function sentAs(dsn: string | undefined, key: string): string | undefined {
   if (!dsn) return dsn;
   const at = new URL(dsn);

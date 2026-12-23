@@ -1,5 +1,5 @@
-// "Brandon gets its own C"
-// "LGI gets its C"
+// "Brandon get's its own C"
+// "LGI get's it's C"
 // "Code that lands on main has ran somewhere before."
 // 「[Opus 5.6] Two CFLayes, one in front of the other at laye's name, as Cloudflare's own runtime runs them:」
 // 「[Opus 5.6] an agent the second one admitted is admitted, named and spoken to at laye's name, and what is」
@@ -62,8 +62,8 @@ const one = (name: string, vars: object, more: object) => {
   );
   return at;
 };
-const front = one("lgi", { LAYE, NEXT_AT: "c.localhost" }, { services: [{ binding: "NEXT", service: "c" }] });
-const next = one("c", { LAYE: "", SIGNED_AT_TOO: `c.localhost,${LAYE}`, ADMITTERS: person.did }, {});
+const front = one("front", { LAYE, NEXT_AT: "next.localhost" }, { services: [{ binding: "NEXT", service: "next" }] });
+const next = one("next", { LAYE: "", SIGNED_AT_TOO: `next.localhost,${LAYE}`, ADMITTERS: person.did }, {});
 
 const wrangler = Bun.spawn(["npx", "--yes", "wrangler@4.177.0", "dev", "-c", front, "-c", next, "--port", String(PORT), "--persist-to", join(dir, "kept")], {
   cwd: root,

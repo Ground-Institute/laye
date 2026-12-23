@@ -200,7 +200,7 @@ impl Peer {
             laye: &did,
         };
         // "ok, i agree with the plan"
-        // 「[Opus 5.5] The keys whose signature admits a session's key: ~/.qntx/key on each machine.」
+        // 「[Opus 5.5] The keys whose signature admits a session's key.」
         let admitters = self
             .env
             .var("ADMITTERS")?
@@ -496,19 +496,19 @@ mod tests {
             )
             .map(|t| format!("Signed {t}"))
         };
-        let at_c = sign("https://c.sbvh.nl").expect("signed");
-        assert_eq!(AtC::signer(&at_c, "laye.ground.institute", "api.q.sbvh.nl,c.sbvh.nl"), Some(did.clone()));
+        let at_c = sign("https://c.example").expect("signed");
+        assert_eq!(AtC::signer(&at_c, "laye.ground.institute", "q.example,c.example"), Some(did.clone()));
         let elsewhere = sign("https://elsewhere.example").expect("signed");
-        assert_eq!(AtC::signer(&elsewhere, "laye.ground.institute", "c.sbvh.nl"), None);
-        assert_eq!(AtC::signer("Bearer x", "laye.ground.institute", "c.sbvh.nl"), None);
+        assert_eq!(AtC::signer(&elsewhere, "laye.ground.institute", "c.example"), None);
+        assert_eq!(AtC::signer("Bearer x", "laye.ground.institute", "c.example"), None);
         assert_eq!(
-            signed_at("", "c.sbvh.nl"),
-            ["https://c.sbvh.nl"],
+            signed_at("", "c.example"),
+            ["https://c.example"],
             "in front of no laye, it is signed for by its own name alone"
         );
         assert_eq!(
-            signed_at("laye.ground.institute", " api.q.sbvh.nl, ,c.sbvh.nl"),
-            ["https://laye.ground.institute", "https://api.q.sbvh.nl", "https://c.sbvh.nl"]
+            signed_at("laye.ground.institute", " q.example, ,c.example"),
+            ["https://laye.ground.institute", "https://q.example", "https://c.example"]
         );
     }
 }

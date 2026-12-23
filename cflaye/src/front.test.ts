@@ -8,14 +8,14 @@ const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
 
 test("at laye's name, everything is handed on as it came, who administers it too", () => {
-  for (const path of ["/", "/laye/administrator/sbvh", "/laye/me", "/laye/passkey/signin/begin", "/auth/token", "/laye/invitations", "/health", "/peer"]) {
+  for (const path of ["/", "/laye/administrator/alice", "/laye/me", "/laye/passkey/signin/begin", "/auth/token", "/laye/invitations", "/health", "/peer"]) {
     assert.equal(handedOn(at(`https://laye.ground.institute${path}`), LAYE), true, path);
   }
 });
 
 test("at its own name, C is the peer it always was", () => {
-  for (const path of ["/", "/health", "/peer", "/laye/administrator/sbvh", "/laye/me"]) {
-    assert.equal(handedOn(at(`https://c.sbvh.nl${path}`), LAYE), false, path);
+  for (const path of ["/", "/health", "/peer", "/laye/administrator/alice", "/laye/me"]) {
+    assert.equal(handedOn(at(`https://c.example${path}`), LAYE), false, path);
   }
 });
 
@@ -56,7 +56,7 @@ test("a C that is told no name for laye hands nothing on", () => {
 
 // "how are we treating error's ? is any of it in line with the recent sacred-error work ?"
 test("what C answers from 500 is C's own, to report; under it, the asker's", async () => {
-  const error = JSON.stringify({ id: "c-1", severity: "error", context: { surface: "c" }, title: "C could not read or write what it keeps", why: "Exceeded allowed rows written in Durable Objects free tier.", at: "" });
+  const error = JSON.stringify({ id: "c-1", severity: "error", context: { surface: "c" }, title: "C could not read or write what it keeps", why: "Exceeded allowed rows written.", at: "" });
   const refused = new Response(error, { status: 503 });
   assert.equal(await ownFailure(refused), error);
   assert.equal(await refused.text(), error, "the asker is still answered the Error whole");
@@ -73,7 +73,6 @@ test("C down is no answer: what C failed at, the laye behind C is asked", () => 
   assert.equal(cAnswered(new Response("", { status: 404, headers: { [HANDS_ON]: "1" } })), false);
 });
 
-// "a bad sender should not be able to echaust the free tier,"
 // "C being up matters"
 // "like, duh, those will occur, many many many times over, and C should not care about bad senders, "
 // "period."
@@ -91,7 +90,6 @@ test("what C handed on says so, whole, so the laye behind C does not ask C again
   assert.equal(await on.text(), "said");
 });
 
-// "a bad sender should not be able to echaust the free tier,"
 // "C being up matters"
 test("a GET C holds nothing of is not asked of C again for a while, and then is", () => {
   let now = 0;
@@ -140,7 +138,7 @@ test("a signed ask is kept by who signed it, and one that does not verify for no
   assert.equal(whoAsks("Bearer s", signerOf), "Bearer s");
   assert.equal(whoAsks(null, signerOf), "");
   const kept = new Kept(() => 0);
-  const ask = new Request("https://c.sbvh.nl/am/statusline/n-1");
+  const ask = new Request("https://c.example/am/statusline/n-1");
   assert.equal(Kept.key(ask, null), null);
   const answered = Response.json({ said: 1 });
   assert.equal(await kept.keep(null, answered), answered, "kept for no one, answered as it came");
@@ -154,7 +152,7 @@ test("what one machine kept, another machine of the data centre gives without as
   const shared = { match: async (r) => store.get(r.url)?.clone() ?? undefined, put: async (r, res) => void store.set(r.url, res) };
   const one = new Kept(() => now, shared);
   const other = new Kept(() => now, shared);
-  const key = Kept.key(new Request("https://c.sbvh.nl/am/statusline/n-1"), "signed did:key:a");
+  const key = Kept.key(new Request("https://c.example/am/statusline/n-1"), "signed did:key:a");
   await one.keep(key, Response.json({ said: 1 }, { headers: { "x-c-hands-on": "1" } }));
   now = 1_000;
   const given = await other.get(key);
@@ -162,7 +160,7 @@ test("what one machine kept, another machine of the data centre gives without as
   assert.equal(given.headers.get("x-c-hands-on"), "1");
   assert.equal(given.headers.get("cache-control"), null, "how long it is kept is the cache's, not the asker's");
   assert.deepEqual(await given.json(), { said: 1 });
-  assert.equal(await other.get(Kept.key(new Request("https://c.sbvh.nl/am/statusline/n-1"), "signed did:key:b")), null, "nobody else's");
+  assert.equal(await other.get(Kept.key(new Request("https://c.example/am/statusline/n-1"), "signed did:key:b")), null, "nobody else's");
   now = KEPT_FOR;
   assert.equal(await new Kept(() => now, shared).get(key), null, "after KEPT_FOR C is asked again");
 });
@@ -171,7 +169,7 @@ test("what the shared cache fails at is reported, and the asker answered anyway"
   const failures = [];
   const broken = { match: async () => { throw new Error("no match"); }, put: async () => { throw new Error("no put"); } };
   const kept = new Kept(() => 0, broken, (why) => failures.push(String(why)));
-  const key = Kept.key(new Request("https://c.sbvh.nl/am/statusline/n-2"), "");
+  const key = Kept.key(new Request("https://c.example/am/statusline/n-2"), "");
   assert.deepEqual(await (await kept.keep(key, Response.json({ said: 2 }))).json(), { said: 2 });
   assert.equal(await new Kept(() => 0, broken, (why) => failures.push(String(why))).get(key), null);
   assert.deepEqual(failures, ["Error: no put", "Error: no match"]);
@@ -223,8 +221,8 @@ test("what one CFLaye does not hold is asked of the next, and what it holds is n
 
 test("the next is asked at its own name, as it came", async () => {
   const asked = new Request(`https://${LAYE}/am/statusline/n-1?format=json`, { method: "POST", headers: { Authorization: "Signed x" }, body: "said" });
-  const at = atItsName(asked, "c.sbvh.nl");
-  assert.equal(at.url, "https://c.sbvh.nl/am/statusline/n-1?format=json");
+  const at = atItsName(asked, "c.example");
+  assert.equal(at.url, "https://c.example/am/statusline/n-1?format=json");
   assert.equal(at.method, "POST");
   assert.equal(at.headers.get("Authorization"), "Signed x");
   assert.equal(await at.text(), "said");

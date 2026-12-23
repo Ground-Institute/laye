@@ -420,7 +420,7 @@ pub async fn person_answer<S: Store>(
             }
             // "why cant i deny it"
             // 「[Opus 5.5] A collection C does not hold is the laye behind C's, even where C holds」
-            // 「[Opus 5.5] others for the same key: q's laye puts a key to admit before its ROOT.」
+            // 「[Opus 5.5] others for the same key: that laye puts a key to admit before its ROOT.」
             if let Some(id) = collection.as_deref()
                 && !kept.iter().any(|(key, _)| key.rsplit('/').next() == Some(id))
             {
@@ -449,8 +449,7 @@ pub async fn person_answer<S: Store>(
 
 // "nothing you create is a black box"
 /// 「[Fable 5.2] Why what `from` says to `to` is C's to keep, as their own laye told C of them」
-/// 「[Fable 5.2] (/keys/); None when both are one person's. On 2026-12-18 C kept what one of a」
-/// 「[Fable 5.2] person's agents said to another, and nothing said which of these it was.」
+/// 「[Fable 5.2] (/keys/); None when both are one person's.」
 pub async fn between<S: Store>(
     held: &Collections<'_, S>,
     from: &str,
@@ -790,7 +789,7 @@ mod tests {
     /// 「[Opus 5.5] A store that refuses, as Cloudflare refuses C's past its rows of the day.」
     struct Refusing;
 
-    const REFUSED: &str = "Exceeded allowed rows written in Durable Objects free tier.";
+    const REFUSED: &str = "Exceeded allowed rows written.";
 
     impl laye_said::Store for Refusing {
         async fn get(&self, _: &str) -> Result<Option<laye_said::Kv>, String> {
@@ -964,7 +963,7 @@ mod tests {
         };
         // 「[Opus 5.5] The person said yes to the key that admits, as /keys/ brought from etcd says.」
         let said_yes = serde_json::json!({
-            "person": "sbvh", "level": "ROOT", "label": "l", "at": 1, "by": "did:key:laye"
+            "person": "alice", "level": "ROOT", "label": "l", "at": 1, "by": "did:key:laye"
         })
         .to_string();
         kept.txn(
@@ -988,7 +987,7 @@ mod tests {
             &signs_in,
             &jwt::Claims {
                 iss: did_of(&signs_in),
-                sub: "sbvh".into(),
+                sub: "alice".into(),
                 route: "github:1".into(),
                 aud: vec![laye_said::sessions::SESSION_AUD.into()],
                 exp: NOW + 600,
@@ -999,7 +998,7 @@ mod tests {
         )
         .unwrap();
         let who = who_bears(&session, &did_of(&signs_in), NOW).unwrap();
-        assert_eq!((who.person.as_str(), who.route.as_str()), ("sbvh", "github:1"));
+        assert_eq!((who.person.as_str(), who.route.as_str()), ("alice", "github:1"));
         assert!(
             who_bears(&session, &did_of(&yes), NOW).is_err(),
             "a session another laye issued is taken"
