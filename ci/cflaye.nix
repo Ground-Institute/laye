@@ -1,5 +1,5 @@
-# The workflow that checks CFLaye, emitted to .github/workflows/cflaye.yml and never edited by hand:
-#   nix eval --json --file ci/cflaye.nix | jq . > .github/workflows/cflaye.yml
+# 「[Opus 5.6] The workflow that checks CFLaye, emitted to .github/workflows/cflaye.yml and never edited by hand:」
+#   「[Opus 5.6] nix eval --json --file ci/cflaye.nix | jq . > .github/workflows/cflaye.yml」
 #
 # "why isnt it just a different distribution of laye? in the laye repo?"
 # "the deployment of it needs to be like private."
