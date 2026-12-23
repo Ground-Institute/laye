@@ -3,9 +3,9 @@
 // "i prefer the shape of OTEL."
 
 // 「[Opus 5.5] C's Worker and Durable Object, wrapped by @sentry/cloudflare as its
-// docs show: withSentry on a plain handler, instrumentDurableObjectWithSentry on a
-// plain DurableObject class. worker-build exports its classes and their instances
-// as Proxies, which Sentry's wrappers cannot set their context on, so the Rust
+// 「[Opus 5.6] docs show: withSentry on a plain handler, instrumentDurableObjectWithSentry on a」
+// 「[Opus 5.6] plain DurableObject class. worker-build exports its classes and their instances」
+// 「[Opus 5.6] as Proxies, which Sentry's wrappers cannot set their context on, so the Rust」
 // Peer is held inside a plain class rather than wrapped itself.」
 
 import { from } from "sacred-error";
