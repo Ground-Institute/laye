@@ -86,7 +86,7 @@ struct Held {
     recent: Recent,
 }
 
-/// The last laye events C said, newest last: what /health shows of the peer.
+/// 「[Opus 5.6] The last laye events C said, newest last: what /health shows of the peer.」
 type Recent = Rc<RefCell<VecDeque<String>>>;
 const RECENT: usize = 50;
 
@@ -99,7 +99,7 @@ fn keep(recent: &Recent, line: String) {
 }
 
 impl Peer {
-    /// The peer, started the first time C is asked for it.
+    /// 「[Opus 5.6] The peer, started the first time C is asked for it.」
     fn started(&self) -> Result<()> {
         if self.held.borrow().is_some() {
             return Ok(());
@@ -436,7 +436,7 @@ impl DurableObject for Peer {
         }
         let pair = WebSocketPair::new()?;
         let socket: &web_sys::WebSocket = pair.server.as_ref();
-        // Handed in first, so laye-net listens before the first byte can come.
+        // 「[Opus 5.6] Handed in first, so laye-net listens before the first byte can come.」
         let taken = self
             .held
             .borrow()
