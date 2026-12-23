@@ -40,8 +40,10 @@ function signed(k: Key): string {
 
 const [itself, person, slate, alder] = [fresh(), fresh(), fresh(), fresh()];
 
+// 「[Opus 5.6] The runtime wrangler 4.156.0 brings ends at compatibility date 2026-10-30, and a CFLaye」
+// 「[Opus 5.6] runs at 2026-11-01 (wrangler.jsonc): this one knows that date.」
 const wrangler = Bun.spawn(
-  ["npx", "--yes", "wrangler@4.156.0", "dev", "--port", String(PORT), "--var", `ADMITTERS:${person.did}`, "--var", `C_KEY:${asKept(itself)}`],
+  ["npx", "--yes", "wrangler@4.177.0", "dev", "--port", String(PORT), "--var", `ADMITTERS:${person.did}`, "--var", `C_KEY:${asKept(itself)}`],
   { cwd: join(import.meta.dir, ".."), stdout: "inherit", stderr: "inherit", env: { ...process.env, CI: "1" } },
 );
 
