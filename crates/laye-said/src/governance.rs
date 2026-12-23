@@ -1,4 +1,4 @@
-//! What laye says to an agent, as the pbt in `governance/`.
+//! 「[Opus 5.6] What laye says to an agent, as the pbt in `governance/`.」
 
 // "anywhere its hardcoded in the QNTX or laye code, all of it needs to be seen as part of the goal"
 // "I want to be the one in control of Governance"
