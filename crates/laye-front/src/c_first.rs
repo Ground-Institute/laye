@@ -3,7 +3,7 @@
 // "ok, i agree with the plan"
 
 //! 「[Opus 5.5] C keeps who is admitted, the names sessions hold, and what is said to a」
-//! 「[Opus 5.5] name (Ground-Institute/laye.ground.institute, c/src/said.rs). What a key」
+//! 「[Opus 5.5] name (cflaye/src/said.rs). What a key」
 //! 「[Opus 5.5] says of those at this laye is asked of C first, at C's own name, where C」
 //! 「[Opus 5.5] hands nothing on: what C does not hold it answers with HANDS_ON, and this」
 //! 「[Opus 5.5] laye answers it as it did before.」
@@ -15,7 +15,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{HeaderMap, Method, Request, StatusCode};
 
-/// 「[Opus 5.5] What C answers with when it holds nothing of what was asked (c/src/lib.rs).」
+/// 「[Opus 5.5] What C answers with when it holds nothing of what was asked (cflaye/src/lib.rs).」
 pub const HANDS_ON: &str = "x-c-hands-on";
 
 /// 「[Opus 5.5] How long C is waited for, each way, before this laye answers itself.」
@@ -195,7 +195,7 @@ impl C {
 
     // "laye decides who a person is, by one id"
     /// 「[Opus 5.5] Brings C which User each route reaches, signed by this laye's key. C keeps」
-    /// 「[Opus 5.5] each where it holds none yet (c/src/said.rs, Import).」
+    /// 「[Opus 5.5] each where it holds none yet (cflaye/src/said.rs, Import).」
     pub async fn bring_routes(
         &self,
         key: &laye_me::Keypair,
@@ -234,7 +234,7 @@ impl C {
 
     // "the problem is simple comprehension, i dont have it the way its given to me"
     /// 「[Opus 5.5] Who C admitted and the names it holds, asked by this laye's key, which C」
-    /// 「[Opus 5.5] takes to admit (c/src/said.rs, Export).」
+    /// 「[Opus 5.5] takes to admit (cflaye/src/said.rs, Export).」
     pub async fn admitted(
         &self,
         key: &laye_me::Keypair,

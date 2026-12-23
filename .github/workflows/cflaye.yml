@@ -1,0 +1,91 @@
+{
+  "jobs": {
+    "clippy": {
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "components": "clippy",
+            "targets": "wasm32-unknown-unknown"
+          }
+        },
+        {
+          "name": "clippy says nothing",
+          "run": "cargo clippy --locked --target wasm32-unknown-unknown --all-targets -- -D warnings",
+          "working-directory": "cflaye"
+        }
+      ]
+    },
+    "tests": {
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "targets": "wasm32-unknown-unknown"
+          }
+        },
+        {
+          "uses": "taiki-e/install-action@v2",
+          "with": {
+            "tool": "wasm-pack"
+          }
+        },
+        {
+          "name": "its tests pass as wasm32",
+          "run": "wasm-pack test --node",
+          "working-directory": "cflaye"
+        }
+      ]
+    },
+    "worker": {
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "targets": "wasm32-unknown-unknown"
+          }
+        },
+        {
+          "name": "bun 1.3.9",
+          "run": "curl -sSL -o bun.zip \"https://github.com/oven-sh/bun/releases/download/bun-v1.3.9/bun-linux-x64.zip\"\nunzip -q bun.zip\necho \"$PWD/bun-linux-x64\" >> \"$GITHUB_PATH\"\n"
+        },
+        {
+          "name": "what it hands on is what it should",
+          "run": "bun test src/front.test.ts",
+          "working-directory": "cflaye"
+        },
+        {
+          "name": "its dependencies",
+          "run": "npm ci",
+          "working-directory": "cflaye"
+        },
+        {
+          "name": "its TypeScript is typed",
+          "run": "npx tsc -p .",
+          "working-directory": "cflaye"
+        },
+        {
+          "name": "the whole Worker is one Cloudflare takes",
+          "run": "npx --yes wrangler@4.156.0 deploy --dry-run",
+          "working-directory": "cflaye"
+        }
+      ]
+    }
+  },
+  "name": "cflaye",
+  "on": {
+    "push": {}
+  }
+}

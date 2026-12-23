@@ -1,0 +1,42 @@
+{
+  // "just the durable object cloudflare deployment, also made easy for other people"
+  // "to just point their agent at, and have something that just works for them"
+  // "the deployment of it needs to be like private."
+  // 「[Opus 5.6] What a CFLaye is started from. It runs as it is here with `npx wrangler dev`; a deployment」
+  // 「[Opus 5.6] has a wrangler.jsonc of its own, in its owner's own repository, and says these for itself.」
+  "name": "cflaye",
+  // The Rust worker-build makes, as @sentry/cloudflare wraps it.
+  "main": "src/sentry.ts",
+  "compatibility_date": "2026-11-01",
+  // @sentry/cloudflare keeps its scope per request in AsyncLocalStorage.
+  "compatibility_flags": ["nodejs_compat"],
+  "build": {
+    "command": "npm ci --silent && cargo install -q worker-build@=0.8.0 && worker-build --release"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "PEER", "class_name": "Peer" }]
+  },
+  // SQLite-backed, the kind of Durable Object the free plan has.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Peer"] }],
+  "vars": {
+    // 「[Opus 5.6] What this one is called: what its Errors come from, and which Durable Object holds what it」
+    // 「[Opus 5.6] keeps. Another name is another, empty, one.」
+    "NAME": "cflaye",
+    // Where a browser's laye dials it.
+    "LISTEN": "/dns4/localhost/tcp/8787/ws",
+    // The topics it carries between the peers connected to it.
+    "TOPICS": "laye/cluster",
+    // 「[Opus 5.6] The name a key signs for to speak to it.」
+    "LAYE": "localhost",
+    // 「[Opus 5.5] The other names a key may sign for, comma-separated.」
+    "SIGNED_AT_TOO": "",
+    // 「[Opus 5.5] The keys whose signature admits a session's key, comma-separated did:key.」
+    "ADMITTERS": "",
+    // 「[Opus 5.5] The laye that signs a person in, whose sessions are taken: its did:key.」
+    "SESSIONS_FROM": ""
+    // 「[Opus 5.6] NODE, the node its errors go to first, is said only by who has one. C_KEY, its own key in」
+    // 「[Opus 5.6] base64, and SENTRY_DSN are secrets: `npx wrangler secret put C_KEY`.」
+  },
+  // 「[Opus 5.5] No line per request: its own lines are what went wrong.」
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}

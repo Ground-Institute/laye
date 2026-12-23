@@ -1,0 +1,54 @@
+# The workflow that checks CFLaye, emitted to .github/workflows/cflaye.yml and never edited by hand:
+#   nix eval --json --file ci/cflaye.nix | jq . > .github/workflows/cflaye.yml
+#
+# "why isnt it just a different distribution of laye? in the laye repo?"
+# "the deployment of it needs to be like private."
+#
+# 「[Opus 5.6] It is checked here, as wasm32, as it runs. It is deployed from nowhere here.」
+let
+  inherit (import ./shared/page.nix) bun;
+  inCflaye = name: run: {
+    inherit name run;
+    working-directory = "cflaye";
+  };
+  setup = components: [
+    { uses = "actions/checkout@v5"; }
+    {
+      uses = "dtolnay/rust-toolchain@stable";
+      "with" = { targets = "wasm32-unknown-unknown"; } // components;
+    }
+  ];
+in
+{
+  name = "cflaye";
+  on.push = { };
+  jobs = {
+    clippy = {
+      runs-on = "ubuntu-latest";
+      steps = setup { components = "clippy"; } ++ [
+        (inCflaye "clippy says nothing" "cargo clippy --locked --target wasm32-unknown-unknown --all-targets -- -D warnings")
+      ];
+    };
+    tests = {
+      runs-on = "ubuntu-latest";
+      steps = setup { } ++ [
+        {
+          uses = "taiki-e/install-action@v2";
+          "with".tool = "wasm-pack";
+        }
+        # 「[Fable 5.2] wasm-pack fetches the wasm-bindgen Cargo.lock names, and runs the tests under node.」
+        (inCflaye "its tests pass as wasm32" "wasm-pack test --node")
+      ];
+    };
+    worker = {
+      runs-on = "ubuntu-latest";
+      steps = setup { } ++ [
+        (bun "linux-x64")
+        (inCflaye "what it hands on is what it should" "bun test src/front.test.ts")
+        (inCflaye "its dependencies" "npm ci")
+        (inCflaye "its TypeScript is typed" "npx tsc -p .")
+        (inCflaye "the whole Worker is one Cloudflare takes" "npx --yes wrangler@4.156.0 deploy --dry-run")
+      ];
+    };
+  };
+}
