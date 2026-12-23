@@ -85,6 +85,11 @@
           "name": "with nothing behind it, it holds what is said",
           "run": "timeout 600 bun ci/alone.ts",
           "working-directory": "cflaye"
+        },
+        {
+          "name": "one in front of another, each keeps its own",
+          "run": "timeout 300 bun ci/between.ts",
+          "working-directory": "cflaye"
         }
       ]
     }

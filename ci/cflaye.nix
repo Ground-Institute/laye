@@ -50,6 +50,8 @@ in
         (inCflaye "the whole Worker is one Cloudflare takes" "npx --yes wrangler@4.156.0 deploy --dry-run")
         # "something that just works for them"
         (inCflaye "with nothing behind it, it holds what is said" "timeout 600 bun ci/alone.ts")
+        # "LGI would be getting its own CFLaye"
+        (inCflaye "one in front of another, each keeps its own" "timeout 300 bun ci/between.ts")
       ];
     };
   };

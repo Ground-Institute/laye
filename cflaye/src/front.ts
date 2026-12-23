@@ -92,7 +92,35 @@ export const ALONE = "x-c-alone";
 export const KEPT_WHY = "x-c-kept-why";
 
 // 「[Fable 5.2] said: told where what was said is kept, and when C kept it, why (src/sentry.js keptAt).」
-type Asks = (request: Request) => Promise<Response>;
+export type Asks = (request: Request) => Promise<Response>;
+
+// "C will still be my C,"
+// "the one of Brandon."
+// "but LGI would be getting its own CFLaye"
+// 「[Opus 5.6] One CFLaye stands in front of another: what is here is answered here, and what is not is」
+// 「[Opus 5.6] asked of the next. Not here is what it hands on, a key it does not know (401, 403), and what」
+// 「[Opus 5.6] it failed at. Two agents it knows as one person's ("own") are known here. The last one asked」
+// 「[Opus 5.6] is who answers, its refusal too.」
+export function inTurn(here: Asks, next: Asks | null): Asks {
+  if (!next) return here;
+  return async (request) => {
+    const again = request.clone();
+    const answered = await here(request);
+    const whose = answered.headers.get(HANDS_ON);
+    const notHere = whose === null ? answered.status === 401 || answered.status === 403 || answered.status >= 500 : whose !== "own";
+    return notHere ? next(again) : answered;
+  };
+}
+
+// 「[Opus 5.6] The next one is asked at its own name, where it hands nothing on itself: the ask as it came,」
+// 「[Opus 5.6] its signature for the name it was made for.」
+export function atItsName(request: Request, name: string): Request {
+  const at = new URL(request.url);
+  at.protocol = "https:";
+  at.port = "";
+  at.hostname = name;
+  return new Request(at.href, request);
+}
 
 export async function own(asIt: Request, behind: Asks, atC: Asks, said: (where: string, why: string | null) => void = () => {}): Promise<Response> {
   const again = new Request(asIt.clone());

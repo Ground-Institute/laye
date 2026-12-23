@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { ALONE, atItsName, inTurn, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -199,4 +199,33 @@ test("what a person's own agents say is their own laye's, and C's when that laye
     ["C", "their own laye did not take it: it answered 502"],
     ["C", "their own laye did not take it: it answered 404"],
   ]);
+});
+
+// "C will still be my C,"
+// "the one of Brandon."
+// "but LGI would be getting its own CFLaye"
+test("what one CFLaye does not hold is asked of the next, and what it holds is not", async () => {
+  const said = () => new Request(`https://${LAYE}/a2a/Slate/message:send`, { method: "POST", body: "the build on k is red" });
+  const next = async (r: Request) => new Response(`the next took ${await r.text()}`);
+  const answers = (status: number, headers = {}) => async (r: Request) => {
+    await r.text();
+    return new Response("here", { status, headers });
+  };
+  for (const here of [answers(404, { [HANDS_ON]: "1" }), answers(401), answers(403), answers(503)]) {
+    assert.equal(await (await inTurn(here, next)(said())).text(), "the next took the build on k is red");
+  }
+  const never = () => assert.fail("the next was asked");
+  assert.equal(await (await inTurn(answers(200), never)(said())).text(), "here");
+  assert.equal((await inTurn(answers(400), never)(said())).status, 400, "how it was asked is said here");
+  assert.equal((await inTurn(answers(404, { [HANDS_ON]: "own" }), never)(said())).headers.get(HANDS_ON), "own");
+  assert.equal((await inTurn(answers(403), null)(said())).status, 403, "alone, its refusal stands");
+});
+
+test("the next is asked at its own name, as it came", async () => {
+  const asked = new Request(`https://${LAYE}/am/statusline/n-1?format=json`, { method: "POST", headers: { Authorization: "Signed x" }, body: "said" });
+  const at = atItsName(asked, "c.sbvh.nl");
+  assert.equal(at.url, "https://c.sbvh.nl/am/statusline/n-1?format=json");
+  assert.equal(at.method, "POST");
+  assert.equal(at.headers.get("Authorization"), "Signed x");
+  assert.equal(await at.text(), "said");
 });
