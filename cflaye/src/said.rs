@@ -35,9 +35,11 @@ pub fn named_as(name: &str) {
     });
 }
 
-/// 「[Opus 5.6] Before it is named, it is laye.」
+/// 「[Opus 5.6] Before it is named, it is laye, and it can still be named.」
+static UNNAMED: (&str, Origin) = ("laye", Origin::new("laye", clock));
+
 fn here() -> &'static (&'static str, Origin) {
-    HERE.get_or_init(|| ("laye", Origin::new("laye", clock)))
+    HERE.get().unwrap_or(&UNNAMED)
 }
 
 fn clock() -> String {

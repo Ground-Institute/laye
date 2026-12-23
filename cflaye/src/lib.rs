@@ -60,7 +60,9 @@ impl AtC {
 /// 「[Opus 5.5] asks C first by (SIGNED_AT_TOO), signed for it.」
 fn signed_at(laye: &str, too: &str) -> Vec<String> {
     std::iter::once(laye)
-        .chain(too.split(',').map(str::trim).filter(|o| !o.is_empty()))
+        .chain(too.split(','))
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
         .map(|o| format!("https://{o}"))
         .collect()
 }
@@ -499,6 +501,11 @@ mod tests {
         let elsewhere = sign("https://elsewhere.example").expect("signed");
         assert_eq!(AtC::signer(&elsewhere, "laye.ground.institute", "c.sbvh.nl"), None);
         assert_eq!(AtC::signer("Bearer x", "laye.ground.institute", "c.sbvh.nl"), None);
+        assert_eq!(
+            signed_at("", "c.sbvh.nl"),
+            ["https://c.sbvh.nl"],
+            "in front of no laye, it is signed for by its own name alone"
+        );
         assert_eq!(
             signed_at("laye.ground.institute", " api.q.sbvh.nl, ,c.sbvh.nl"),
             ["https://laye.ground.institute", "https://api.q.sbvh.nl", "https://c.sbvh.nl"]

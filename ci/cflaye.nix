@@ -48,6 +48,8 @@ in
         (inCflaye "its dependencies" "npm ci")
         (inCflaye "its TypeScript is typed" "npx tsc -p .")
         (inCflaye "the whole Worker is one Cloudflare takes" "npx --yes wrangler@4.156.0 deploy --dry-run")
+        # "something that just works for them"
+        (inCflaye "with nothing behind it, it holds what is said" "timeout 600 bun ci/alone.ts")
       ];
     };
   };

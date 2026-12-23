@@ -26,10 +26,11 @@
     "LISTEN": "/dns4/localhost/tcp/8787/ws",
     // The topics it carries between the peers connected to it.
     "TOPICS": "laye/cluster",
-    // 「[Opus 5.6] The name a key signs for to speak to it.」
-    "LAYE": "localhost",
-    // 「[Opus 5.5] The other names a key may sign for, comma-separated.」
-    "SIGNED_AT_TOO": "",
+    // 「[Opus 5.6] The name at which it stands in front of another laye, and hands on what is not its own.」
+    // 「[Opus 5.6] Empty: there is none behind it.」
+    "LAYE": "",
+    // 「[Opus 5.6] The names it is itself reached at, comma-separated: what a key signs for to speak to it.」
+    "SIGNED_AT_TOO": "localhost",
     // 「[Opus 5.5] The keys whose signature admits a session's key, comma-separated did:key.」
     "ADMITTERS": "",
     // 「[Opus 5.5] The laye that signs a person in, whose sessions are taken: its did:key.」
