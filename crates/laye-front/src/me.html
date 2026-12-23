@@ -546,6 +546,9 @@ function waitsNodes(got) {
     nodes.push(el('p', `for ${one.to}`, 'door-note'));
     for (const w of one.waiting) {
       nodes.push(el('p', `${w.from}:`, 'door-note'), el('p', w.says, 'door-said'));
+      // "governance needs to be observable"
+      // 「[Opus 5.6] What laye took words out of (wire.rs) is shown as the agent said it, too.」
+      if (w.as_said) nodes.push(el('p', `laye took words out, ${w.from} said:`, 'door-note'), el('p', w.as_said, 'door-said'));
     }
     const ids = one.waiting.map((w) => w.id);
     const act = (body, words) => () => pressed(async () => {
