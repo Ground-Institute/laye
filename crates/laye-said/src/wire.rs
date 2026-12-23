@@ -9,7 +9,7 @@
 // it says on someone's behalf is taken out before laye keeps it, and nothing
 // is refused or said back for it.
 
-/// What an agent never says to another, a line each, matched without regard to case.
+/// 「[Opus 5.6] What an agent never says to another, a line each, matched without regard to case.」
 fn envoying() -> String {
     crate::governance::say("taken-out", &[]).to_ascii_lowercase()
 }
