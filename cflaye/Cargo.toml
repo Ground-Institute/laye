@@ -5,7 +5,7 @@ edition = "2024"
 description = "CFLaye: laye on Cloudflare, in one Durable Object."
 license = "MIT"
 
-# Built for Cloudflare alone, by worker-build, with a lock of its own.
+# 「[Opus 5.6] Built for Cloudflare alone, by worker-build, with a lock of its own.」
 [workspace]
 
 [lib]
