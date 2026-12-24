@@ -50,6 +50,15 @@ pub struct Client {
     pub node: String,
     /// That node's public origin, the resource a request may name.
     pub resource: String,
+    // "without them needing to do more than getting the MCP connector done"
+    // "this is not how a person would do or experience it."
+    //
+    /// 「[Fable 5.2] It arrives as itself: kept by the id it names itself with, and asked」
+    /// 「[Fable 5.2] for no secret. Its `did` is the client it is at the node. Its codes go」
+    /// 「[Fable 5.2] to its one return address and are exchanged by whoever holds the」
+    /// 「[Fable 5.2] verifier; who gets a code is still laye's sign-in to say.」
+    #[serde(default)]
+    pub arrives: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -125,7 +134,23 @@ pub fn presented(authorization: Option<&str>, asked: &HashMap<String, String>) -
         return (issuer::decode(id), issuer::decode(secret));
     }
     let field = |name: &str| asked.get(name).cloned().unwrap_or_default();
-    (field("client_id"), field("client_secret"))
+    let id = field("client_id");
+    if id.is_empty()
+        && let Some(named) = asserted_as(asked)
+    {
+        return (named, String::new());
+    }
+    (id, field("client_secret"))
+}
+
+/// 「[Fable 5.2] Who an assertion says it is from, when a request names no client beside it.」
+/// 「[Fable 5.2] It only finds the record: a node's assertion is checked where a node's is」
+/// 「[Fable 5.2] (issuer.rs), and one from a connector that arrives is not read further,」
+/// 「[Fable 5.2] its code being held to the verifier.」
+fn asserted_as(asked: &HashMap<String, String>) -> Option<String> {
+    let payload = asked.get("client_assertion")?.split('.').nth(1)?;
+    let claims: serde_json::Value = serde_json::from_slice(&B64URL.decode(payload).ok()?).ok()?;
+    claims.get("sub")?.as_str().map(str::to_string)
 }
 
 /// scheme://host, without case.
@@ -151,6 +176,17 @@ fn for_its_node(client: &Client, asked: &HashMap<String, String>) -> Result<(), 
 /// laye's screen, for a connector sending somebody to sign in.
 pub fn authorize(laye: &Laye<'_>, client: &Client, query: &str) -> Said {
     let asked = form(query);
+    // 「[Fable 5.2] ROOT's client is known by its secret, and never arrives without it.」
+    if client.arrives && client.root {
+        return refused(
+            400,
+            "invalid_client",
+            format!(
+                "{} is ROOT's client, and ROOT's client presents its secret",
+                client.label
+            ),
+        );
+    }
     if asked.get("redirect_uri") != Some(&client.back) {
         return refused(
             400,
@@ -239,7 +275,8 @@ pub async fn login(
     )
 }
 
-/// A connector coming for its token, with its secret.
+/// A connector coming for its token: with its secret, or, one that arrives
+/// as itself, with none.
 pub async fn token(
     laye: &Laye<'_>,
     etcd: &Etcd,
@@ -247,7 +284,17 @@ pub async fn token(
     secret: &str,
     asked: &HashMap<String, String>,
 ) -> Answered {
-    if secret.is_empty() || hash(secret) != client.secret {
+    if client.arrives && client.root {
+        return Answered::Said(refused(
+            401,
+            "invalid_client",
+            format!(
+                "{} is ROOT's client, and ROOT's client presents its secret",
+                client.label
+            ),
+        ));
+    }
+    if !client.arrives && (secret.is_empty() || hash(secret) != client.secret) {
         return Answered::Said(refused(
             401,
             "invalid_client",

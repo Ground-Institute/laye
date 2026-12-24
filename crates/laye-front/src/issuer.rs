@@ -167,7 +167,11 @@ impl Laye<'_> {
                 // A connector, claude.ai or ChatGPT, is handed a refresh
                 // token, and presents its secret (connectors.rs).
                 "grant_types_supported": ["authorization_code", "refresh_token"],
-                "token_endpoint_auth_methods_supported": ["private_key_jwt", "client_secret_basic", "client_secret_post"],
+                // 「[Fable 5.2] "none" and the document: a connector laye keeps by the id it」
+                // 「[Fable 5.2] names itself with is asked for no secret (connectors.rs, arrives).」
+                // 「[Fable 5.2] laye reads no document: it takes the ids it keeps and no other.」
+                "token_endpoint_auth_methods_supported": ["private_key_jwt", "client_secret_basic", "client_secret_post", "none"],
+                "client_id_metadata_document_supported": true,
                 "code_challenge_methods_supported": ["S256"],
             }),
         )
