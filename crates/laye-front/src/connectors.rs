@@ -65,19 +65,19 @@ pub struct Client {
     /// 「[Fable 5.2] is a connector, and what its agent is told (QNTX ADR-038).」
     #[serde(default)]
     pub layes: bool,
-    /// What its agent is told on initialize, when laye keeps it itself.
+    /// 「[Fable 5.2] What its agent is told on initialize, when laye keeps it itself.」
     #[serde(default)]
     pub told: String,
 }
 
-/// The ids Claude names itself with, as Anthropic publishes them.
+/// 「[Fable 5.2] The ids Claude names itself with, as Anthropic publishes them.」
 const CLAUDE_ARRIVES_AS: [&str; 2] = [
     "https://claude.ai/oauth/mcp-oauth-client-metadata",
     "https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client",
 ];
-/// Where Claude is sent back to, as those documents say.
+/// 「[Fable 5.2] Where Claude is sent back to, as those documents say.」
 pub const CLAUDE_IS_SENT_BACK_TO: &str = "https://claude.ai/api/mcp/auth_callback";
-/// laye's own connector is named laye and stays in the namespace laye.
+/// 「[Fable 5.2] laye's own connector is named laye and stays in the namespace laye.」
 pub const OWN: &str = "laye";
 // "Laye is your ambassador who manages everything Ground Institute related to you."
 const OWN_IS_TOLD: &str =
@@ -169,8 +169,8 @@ pub enum Answered {
     NotLayes,
 }
 
-/// The connector a client id names, when laye issues for it: one kept, or
-/// laye's own.
+/// 「[Fable 5.2] The connector a client id names, when laye issues for it: one kept, or」
+/// 「[Fable 5.2] laye's own.」
 pub async fn client(laye: &Laye<'_>, etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
     if did.is_empty() {
         return Ok(None);
