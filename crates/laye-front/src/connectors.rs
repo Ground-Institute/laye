@@ -162,11 +162,19 @@ fn origin(uri: &str) -> Option<String> {
 
 /// Whether the resource a request names, if it names one, is the client's
 /// node (RFC 8707).
-fn for_its_node(client: &Client, asked: &HashMap<String, String>) -> Result<(), String> {
+fn for_its_node(
+    laye: &Laye<'_>,
+    client: &Client,
+    asked: &HashMap<String, String>,
+) -> Result<(), String> {
     let Some(named) = asked.get("resource") else {
         return Ok(());
     };
-    if origin(named).is_some() && origin(named) == origin(&client.resource) {
+    let at = origin(named);
+    // "laye owns identity, laye owns login, laye owns A2A"
+    // 「[Fable 5.2] laye's own name is an address of the node it stands in front of.」
+    let at_laye = at == origin(laye.issuer) && client.node == laye.in_front_of;
+    if at.is_some() && (at == origin(&client.resource) || at_laye) {
         Ok(())
     } else {
         Err(laye_said::governance::say("s-tokens-are-for-not", &[("label", &client.label.to_string()), ("resource", &client.resource.to_string()), ("named", &named.to_string())]))
@@ -202,7 +210,7 @@ pub fn authorize(laye: &Laye<'_>, client: &Client, query: &str) -> Said {
     if !s256 || !has_challenge {
         return refused(400, "invalid_request", laye_said::governance::say("laye-takes-a-code-challenge-s256", &[]));
     }
-    if let Err(why) = for_its_node(client, &asked) {
+    if let Err(why) = for_its_node(laye, client, &asked) {
         return refused(400, "invalid_target", why);
     }
     laye.page(Some(query))
@@ -301,7 +309,7 @@ pub async fn token(
             laye_said::governance::say("the-secret-presented-is-not-s", &[("label", &client.label.to_string())]),
         ));
     }
-    if let Err(why) = for_its_node(client, asked) {
+    if let Err(why) = for_its_node(laye, client, asked) {
         return Answered::Said(refused(400, "invalid_target", why));
     }
     match asked.get("grant_type").map(String::as_str) {

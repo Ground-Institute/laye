@@ -130,6 +130,8 @@ struct Answer {
     status: u16,
     body: serde_json::Value,
     text: String,
+    /// Its WWW-Authenticate, when it carries one.
+    told: String,
 }
 
 async fn ask(
@@ -159,6 +161,12 @@ async fn ask(
         .await
         .map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
+    let told = resp
+        .headers()
+        .get("www-authenticate")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
     let bytes = resp
         .into_body()
         .collect()
@@ -170,6 +178,7 @@ async fn ask(
         status,
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
+        told,
     })
 }
 
@@ -218,12 +227,18 @@ struct At {
 /// A laye on this etcd that issues for one connector, ROOT's, whose tokens
 /// are for the node.
 async fn laye(name: &str, store: &Etcd, roots: Vec<String>) -> At {
+    // The node behind this laye never answers.
+    laye_in_front_of(name, store, roots, free_addr().await).await
+}
+
+/// The same, in front of the node at `qntx`.
+async fn laye_in_front_of(name: &str, store: &Etcd, roots: Vec<String>, qntx: SocketAddr) -> At {
     let node = laye_me::fresh();
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
             listen: "127.0.0.1:0".parse().unwrap(),
-            qntx: format!("http://{}", free_addr().await),
+            qntx: format!("http://{qntx}"),
             qntx_did: did(&node),
             public_origins: vec![AT_RP.into(), NODE_AT.into()],
             held_at: dir.join("held.jsonl"),
@@ -296,6 +311,11 @@ fn journey() -> String {
 }
 
 fn journey_as(client: &str) -> String {
+    journey_for(client, &format!("{NODE_AT}/mcp"))
+}
+
+/// The journey of a connector added by the address `resource`.
+fn journey_for(client: &str, resource: &str) -> String {
     let challenge = B64URL.encode(Sha256::digest(VERIFIER.as_bytes()));
     form(&[
         ("response_type", "code"),
@@ -304,7 +324,7 @@ fn journey_as(client: &str) -> String {
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
         ("state", "the-connector-s-state"),
-        ("resource", &format!("{NODE_AT}/mcp")),
+        ("resource", resource),
     ])
 }
 
@@ -865,4 +885,133 @@ async fn roots_client_never_arrives_without_its_secret() {
     .unwrap();
     assert_eq!(page.status, 400, "{}", page.text);
     assert_eq!(page.body["error"], "invalid_client");
+}
+
+/// What the node says of where it is, to a connector it does not know yet.
+const THE_NODES_OWN: &str =
+    "Bearer resource_metadata=\"https://api.q.example/.well-known/oauth-protected-resource\"";
+
+/// A node that asks every caller who it is, and says where the node is, as
+/// QNTX answers an unsigned connector.
+async fn a_node_asking_who() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let service =
+                    hyper::service::service_fn(|_req: Request<hyper::body::Incoming>| async {
+                        Ok::<_, std::convert::Infallible>(
+                            hyper::Response::builder()
+                                .status(401)
+                                .header("www-authenticate", THE_NODES_OWN)
+                                .body(Full::new(Bytes::from(r#"{"error":"no session"}"#)))
+                                .unwrap(),
+                        )
+                    });
+                if let Err(e) = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                {
+                    eprintln!("the node in this test ended a connection: {e}");
+                }
+            });
+        }
+    });
+    addr
+}
+
+// "laye owns identity, laye owns login, laye owns A2A"
+#[tokio::test]
+async fn a_connector_added_at_layes_own_name_is_told_of_that_address_and_signs_in_for_it() {
+    let store = etcd("own-name").await;
+    let root = laye_me::fresh();
+    let at = laye_in_front_of(
+        "own-name",
+        &store,
+        vec![did(&root)],
+        a_node_asking_who().await,
+    )
+    .await;
+    let added_by = format!("{AT_RP}/mcp/laye");
+
+    // The node's 401 comes back through laye, naming the address it was added by.
+    let unsigned = ask(at.laye, RP, "POST", "/mcp/laye", "", "{}")
+        .await
+        .unwrap();
+    assert_eq!(unsigned.status, 401, "{}", unsigned.text);
+    assert_eq!(
+        unsigned.told,
+        format!(
+            "Bearer resource_metadata=\"{AT_RP}/.well-known/oauth-protected-resource/mcp/laye\""
+        ),
+    );
+    let document = ask(
+        at.laye,
+        RP,
+        "GET",
+        "/.well-known/oauth-protected-resource/mcp/laye",
+        "",
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(document.status, 200, "{}", document.text);
+    assert_eq!(document.body["resource"], added_by.as_str());
+    assert_eq!(
+        document.body["authorization_servers"],
+        serde_json::json!([AT_RP])
+    );
+
+    // At the node's own name the node's answer stands as it came.
+    let at_the_node = ask(at.laye, "api.q.example", "POST", "/mcp/laye", "", "{}")
+        .await
+        .unwrap();
+    assert_eq!(at_the_node.status, 401, "{}", at_the_node.text);
+    assert_eq!(at_the_node.told, THE_NODES_OWN);
+
+    // laye signs it in for that address.
+    let page = ask(
+        at.laye,
+        RP,
+        "GET",
+        &format!("/auth/authorize?{}", journey_for(CLIENT, &added_by)),
+        "",
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.status, 200, "{}", page.text);
+    let code = signed_in(&at, &root)
+        .await
+        .unwrap_or_else(|a| panic!("{}", a.text));
+    let given = token(
+        &at,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", BACK),
+            ("code_verifier", VERIFIER),
+            ("resource", &added_by),
+        ],
+    )
+    .await;
+    assert_eq!(given.status, 200, "{}", given.text);
+
+    // And for no address that is neither the node's nor laye's.
+    let elsewhere = ask(
+        at.laye,
+        RP,
+        "GET",
+        &format!(
+            "/auth/authorize?{}",
+            journey_for(CLIENT, "https://elsewhere.example/mcp/laye")
+        ),
+        "",
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(elsewhere.status, 400, "{}", elsewhere.text);
+    assert_eq!(elsewhere.body["error"], "invalid_target");
 }

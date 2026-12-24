@@ -150,6 +150,8 @@ pub(crate) struct Laye<'a> {
     pub invitations: &'a Invitations,
     /// Where an account proves itself: the provider ceremony's origin.
     pub ceremony: &'a str,
+    /// The node this laye stands in front of, by its did:key.
+    pub in_front_of: &'a str,
     pub now: u64,
 }
 
@@ -173,6 +175,21 @@ impl Laye<'_> {
                 "token_endpoint_auth_methods_supported": ["private_key_jwt", "client_secret_basic", "client_secret_post", "none"],
                 "client_id_metadata_document_supported": true,
                 "code_challenge_methods_supported": ["S256"],
+            }),
+        )
+    }
+
+    // "laye owns identity, laye owns login, laye owns A2A"
+    //
+    /// 「[Fable 5.2] What a connector added at laye's own name is told of the address it was」
+    /// 「[Fable 5.2] added by, `/mcp` or `/mcp/<namespace>`: that address, and that it signs in here.」
+    pub(crate) fn its_address(&self, at: &str) -> Said {
+        json(
+            200,
+            serde_json::json!({
+                "resource": format!("{}{at}", self.issuer),
+                "authorization_servers": [self.issuer],
+                "bearer_methods_supported": ["header"],
             }),
         )
     }

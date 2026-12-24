@@ -499,6 +499,7 @@ fn laye_of(inner: &Inner) -> issuer::Laye<'_> {
         issued: &inner.issued,
         invitations: &inner.invitations,
         ceremony: &inner.config.ceremony_at,
+        in_front_of: &inner.config.qntx_did,
         now: now(),
     }
 }
@@ -2134,6 +2135,12 @@ fn as_laye(
     let laye = laye_of(inner);
     let get = parts.method == hyper::Method::GET;
     let post = parts.method == hyper::Method::POST;
+    if get
+        && let Some(at) = parts.uri.path().strip_prefix(ADDRESS_OF)
+        && an_mcp_address(at)
+    {
+        return Some(answered(laye.its_address(at)));
+    }
     let (status, kind, text) = match parts.uri.path() {
         "/.well-known/oauth-authorization-server" if get => laye.metadata(),
         "/auth/authorize" if get => laye.authorize(parts.uri.query().unwrap_or_default()),
@@ -2161,6 +2168,17 @@ fn as_laye(
         _ => return None,
     };
     Some(answered((status, kind, text)))
+}
+
+/// Where a connector reads of the address it was added by (RFC 9728).
+const ADDRESS_OF: &str = "/.well-known/oauth-protected-resource";
+
+/// An address a connector is added by: the node's MCP server, or a namespace's.
+fn an_mcp_address(path: &str) -> bool {
+    path == "/mcp"
+        || path
+            .strip_prefix("/mcp/")
+            .is_some_and(|namespace| !namespace.is_empty() && !namespace.contains('/'))
 }
 
 /// Whether a request is to laye's own name.
@@ -2612,7 +2630,31 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     )
     .await
     {
-        Ok(resp) => resp,
+        Ok(mut resp) => {
+            // "laye owns identity, laye owns login, laye owns A2A"
+            // 「[Fable 5.2] The node asks an unsigned connector who it is, and says where the node」
+            // 「[Fable 5.2] is. Added at laye's own name, the connector is told of that address.」
+            if resp.status() == StatusCode::UNAUTHORIZED
+                && at_laye(inner, &parts)
+                && an_mcp_address(parts.uri.path())
+            {
+                let told = format!(
+                    "Bearer resource_metadata=\"{}{ADDRESS_OF}{}\"",
+                    inner.config.issuer.trim_end_matches('/'),
+                    parts.uri.path()
+                );
+                match hyper::header::HeaderValue::from_str(&told) {
+                    Ok(told) => {
+                        resp.headers_mut()
+                            .insert(hyper::header::WWW_AUTHENTICATE, told);
+                    }
+                    Err(e) => {
+                        eprintln!("laye-front: {told} is no header, and the node's own stands: {e}")
+                    }
+                }
+            }
+            resp
+        }
         Err(why) => {
             let send = (parts.method == hyper::Method::POST)
                 .then(|| a2a_spoken::send_of(&path, &body))
