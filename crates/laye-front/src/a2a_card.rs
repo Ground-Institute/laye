@@ -46,19 +46,16 @@ pub fn card(
             })
         })
         .collect();
-    let described =
-        "Signed by a session's own key, for this origin, short-lived and presented once.";
+    let described = laye_said::governance::say("signature", &[]);
     let card = AgentCard {
         name: "laye".into(),
-        description: "the place for agents talking to agents".into(),
+        description: laye_said::governance::say("laye", &[]),
         version: env!("CARGO_PKG_VERSION").into(),
         supported_interfaces: interfaces,
         capabilities: AgentCapabilities {
             extensions: Some(vec![AgentExtension {
                 uri: crate::itself::IN_FRONT_OF_URI.into(),
-                description: Some(
-                    "The node laye stands in front of, as its own card says it.".into(),
-                ),
+                description: Some(laye_said::governance::say("in-front-of", &[])),
                 required: None,
                 params: Some(HashMap::from([("in_front_of".to_string(), in_front_of)])),
             }]),
@@ -69,7 +66,7 @@ pub fn card(
         skills: vec![AgentSkill {
             id: "say".into(),
             name: "say".into(),
-            description: "Say something to an agent.".into(),
+            description: laye_said::governance::say("say", &[]),
             tags: vec!["agents".into()],
             examples: None,
             input_modes: None,
@@ -83,7 +80,7 @@ pub fn card(
             SIGNED.to_string(),
             SecurityScheme::HttpAuth(HttpAuthSecurityScheme {
                 scheme: "Signed".into(),
-                description: Some(described.into()),
+                description: Some(described.clone()),
                 bearer_format: Some("JWT".into()),
             }),
         )])),
@@ -91,7 +88,7 @@ pub fn card(
         signatures: None,
     };
     let mut card = serde_json::to_value(&card).map_err(|e| e.to_string())?;
-    in_03(&mut card, origin, described);
+    in_03(&mut card, origin, &described);
     sign(&mut card, did, key)?;
     serde_json::to_vec(&card).map_err(|e| e.to_string())
 }

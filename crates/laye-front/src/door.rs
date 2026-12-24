@@ -29,17 +29,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 /// and each binding is about that key and made by a signer laye trusts.
 pub fn vouched<'a>(login: &'a Login, signers: &[String]) -> Result<Vec<&'a SignedBinding>, String> {
     let key = laye_me::didkey::decode(&login.did)
-        .map_err(|e| format!("{} is not a did:key: {e}", login.did))?;
+        .map_err(|e| laye_said::governance::say("is-not-a-did-key", &[("did", &login.did.to_string()), ("error", &e.to_string())]))?;
     let public = libp2p_identity::ed25519::PublicKey::try_from_bytes(&key)
-        .map_err(|e| format!("{} is not an ed25519 key: {e}", login.did))?;
+        .map_err(|e| laye_said::governance::say("is-not-an-ed25519-key", &[("did", &login.did.to_string()), ("error", &e.to_string())]))?;
     let signature = B64URL
         .decode(&login.signature)
-        .map_err(|e| format!("the signature is not base64url: {e}"))?;
+        .map_err(|e| laye_said::governance::say("the-signature-is-not-base64url", &[("error", &e.to_string())]))?;
     if !public.verify(login.challenge.as_bytes(), &signature) {
-        return Err(format!(
-            "the signature is not {}'s over the challenge",
-            login.did
-        ));
+        return Err(laye_said::governance::say("the-signature-is-not-s-over-the", &[("did", &login.did.to_string())]));
     }
     Ok(login
         .bindings
@@ -63,5 +60,5 @@ pub fn admitted_as(login: &Login, roots: &Roots, signers: &[String]) -> Result<S
         .iter()
         .find(|b| roots.holds(&b.claim.canonical_id))
         .map(|b| b.claim.canonical_id.clone())
-        .ok_or_else(|| "nothing presented is one of laye's root identities".into())
+        .ok_or_else(|| laye_said::governance::say("nothing-presented-is-one-of-layes-root", &[]))
 }

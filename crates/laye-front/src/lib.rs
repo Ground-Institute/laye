@@ -499,6 +499,7 @@ fn laye_of(inner: &Inner) -> issuer::Laye<'_> {
         issued: &inner.issued,
         invitations: &inner.invitations,
         ceremony: &inner.config.ceremony_at,
+        in_front_of: &inner.config.qntx_did,
         now: now(),
     }
 }
@@ -532,7 +533,7 @@ fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
                 .strip_prefix(passkeys::SESSION_COOKIE)
                 .and_then(|rest| rest.strip_prefix('='))
         })
-        .ok_or("no person's session is presented")?;
+        .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
     laye_said::sessions::who(token, &inner.did, now())
 }
 
@@ -661,7 +662,7 @@ async fn as_person(
                 },
                 Err(why) => passkeys::Answer {
                     status: 500,
-                    body: serde_json::json!({ "error": format!("the session was not signed: {why}") }),
+                    body: serde_json::json!({ "error": laye_said::governance::say("the-session-was-not-signed", &[("error", &why.to_string())]) }),
                     session: None,
                 },
             }
@@ -719,7 +720,7 @@ async fn as_person(
             }
             Ok(_) => passkeys::Answer {
                 status: 403,
-                body: serde_json::json!({ "error": "who is root is said to a root" }),
+                body: serde_json::json!({ "error": laye_said::governance::say("who-is-root-is-said-to-a", &[]) }),
                 session: None,
             },
             Err(why) => passkeys::Answer {
@@ -754,7 +755,7 @@ async fn as_person(
                     },
                     Err(e) => passkeys::Answer {
                         status: 400,
-                        body: serde_json::json!({ "error": format!("a name is said as {{\"name\"}}: {e}") }),
+                        body: serde_json::json!({ "error": laye_said::governance::say("a-name-is-said-as-name", &[("error", &e.to_string())]) }),
                         session: None,
                     },
                 }
@@ -776,7 +777,7 @@ async fn as_person(
             },
             Err(e) => passkeys::Answer {
                 status: 400,
-                body: serde_json::json!({ "error": format!("the login does not read: {e}") }),
+                body: serde_json::json!({ "error": laye_said::governance::say("the-login-does-not-read", &[("error", &e.to_string())]) }),
                 session: None,
             },
         },
@@ -856,7 +857,7 @@ async fn as_person(
                     }
                     Err(e) => (
                         400,
-                        serde_json::json!({ "error": format!("a yes is {{\"user_code\"}}: {e}") }),
+                        serde_json::json!({ "error": laye_said::governance::say("a-yes-is-user-code", &[("error", &e.to_string())]) }),
                     ),
                 }
             } else {
@@ -993,7 +994,7 @@ async fn as_person(
             else {
                 return Some(said(
                     StatusCode::NOT_FOUND,
-                    format!("a question is asked after at {APP_ASKED}<did>/<id>"),
+                    laye_said::governance::say("a-question-is-asked-after-at-did", &[("app-asked", APP_ASKED)]),
                 ));
             };
             let held = collected::Collections {
@@ -1004,17 +1005,17 @@ async fn as_person(
             if !held.theirs(did, &who.person, &who.level).await {
                 return Some(said(
                     StatusCode::FORBIDDEN,
-                    format!("what waits for {did} is not {}'s to act on", who.route),
+                    laye_said::governance::say("what-waits-for-is-not-s-to", &[("did", did), ("route", &who.route.to_string())]),
                 ));
             }
             return Some(match held.asking(did, id).await {
                 Ok(Some(c)) => match island::asked_surface(&c) {
                     Some(surface) => json(StatusCode::OK, surface.to_string()),
-                    None => said(StatusCode::NOT_FOUND, format!("{id} is no question")),
+                    None => said(StatusCode::NOT_FOUND, laye_said::governance::say("is-no-question", &[("id", id)])),
                 },
                 Ok(None) => json(
                     StatusCode::GONE,
-                    serde_json::json!({ "gone": format!("{did} asks nothing that is {id} now: it was answered, or denied") }).to_string(),
+                    serde_json::json!({ "gone": laye_said::governance::say("asks-nothing-that-is-now-it-was", &[("did", did), ("id", id)]) }).to_string(),
                 ),
                 Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
             });
@@ -1114,9 +1115,7 @@ async fn as_person(
                 Err(e) => {
                     return Some(said(
                         StatusCode::BAD_REQUEST,
-                        format!(
-                            "a phone's token is {{\"token\", \"waits\", \"phone\", \"gone\"}}: {e}"
-                        ),
+                        laye_said::governance::say("a-phones-token-is-token-waits-phone", &[("error", &e.to_string())]),
                     ));
                 }
             };
@@ -1514,7 +1513,10 @@ async fn reach_approved(
             None,
             &collected::Act::Edit {
                 id: one.id.clone(),
-                says: format!("{by} approved, and it is done on {peer}: {line}"),
+                says: laye_said::governance::say(
+                    "approved-and-done",
+                    &[("by", by), ("node", &peer), ("asked", &line)],
+                ),
             },
             by,
             now(),
@@ -1625,7 +1627,7 @@ async fn act_on(
         Err((status, why)) => return refused(status, why),
     };
     if !held.theirs(&did, person, level).await {
-        return refused(403, format!("what waits for {did} is not {by}'s to act on"));
+        return refused(403, laye_said::governance::say("what-waits-for-is-not-s-to", &[("did", &did.to_string()), ("route", by)]));
     }
     // A reach line asked for is written before what waits is released: the
     // asker hears that it was written, or nothing is released.
@@ -1844,10 +1846,10 @@ async fn shown_by(
     let refused = |status: u16, why: String| (status, serde_json::json!({ "error": why }));
     let asked: Asked = match serde_json::from_slice(body) {
         Ok(asked) => asked,
-        Err(e) => return refused(400, format!("this is {{\"binding\", \"shown\"}}: {e}")),
+        Err(e) => return refused(400, laye_said::governance::say("this-is-binding-shown", &[("error", &e.to_string())])),
     };
     if asked.binding.claim.canonical_id != person {
-        return refused(403, format!("the account proven is not {person}"));
+        return refused(403, laye_said::governance::say("the-account-proven-is-not", &[("person", person)]));
     }
     if asked.binding.verify().is_err()
         || !inner
@@ -1855,7 +1857,7 @@ async fn shown_by(
             .binding_signers
             .contains(&door::hex(&asked.binding.signer_pubkey))
     {
-        return refused(403, "the binding is not signed by a key laye trusts".into());
+        return refused(403, laye_said::governance::say("the-binding-is-not-signed-by-a", &[]));
     }
     let value = match serde_json::to_vec(&asked.shown) {
         Ok(value) => value,
@@ -2094,14 +2096,14 @@ fn web_file(inner: &Inner, file: &str) -> Response<Body> {
         _ => {
             return said(
                 StatusCode::NOT_FOUND,
-                "laye serves its wasm, its JS and vitreous's stylesheets, and nothing else here",
+                laye_said::governance::say("laye-serves-its-wasm-its-js-and", &[]),
             );
         }
     };
     let Some(dir) = &inner.web else {
         return said(
             StatusCode::SERVICE_UNAVAILABLE,
-            "laye does not know where its wasm is",
+            laye_said::governance::say("laye-does-not-know-where-its-wasm", &[]),
         );
     };
     match std::fs::read(dir.join(file)) {
@@ -2115,7 +2117,7 @@ fn web_file(inner: &Inner, file: &str) -> Response<Body> {
         }
         Err(e) => said(
             StatusCode::SERVICE_UNAVAILABLE,
-            format!("laye's wasm is not at {}: {e}", dir.display()),
+            laye_said::governance::say("layes-wasm-is-not-at", &[("dir", &dir.display().to_string()), ("error", &e.to_string())]),
         ),
     }
 }
@@ -2133,6 +2135,12 @@ fn as_laye(
     let laye = laye_of(inner);
     let get = parts.method == hyper::Method::GET;
     let post = parts.method == hyper::Method::POST;
+    if get
+        && let Some(at) = parts.uri.path().strip_prefix(ADDRESS_OF)
+        && an_mcp_address(at)
+    {
+        return Some(answered(laye.its_address(at)));
+    }
     let (status, kind, text) = match parts.uri.path() {
         "/.well-known/oauth-authorization-server" if get => laye.metadata(),
         "/auth/authorize" if get => laye.authorize(parts.uri.query().unwrap_or_default()),
@@ -2160,6 +2168,17 @@ fn as_laye(
         _ => return None,
     };
     Some(answered((status, kind, text)))
+}
+
+/// Where a connector reads of the address it was added by (RFC 9728).
+const ADDRESS_OF: &str = "/.well-known/oauth-protected-resource";
+
+/// An address a connector is added by: the node's MCP server, or a namespace's.
+fn an_mcp_address(path: &str) -> bool {
+    path == "/mcp"
+        || path
+            .strip_prefix("/mcp/")
+            .is_some_and(|namespace| !namespace.is_empty() && !namespace.contains('/'))
 }
 
 /// Whether a request is to laye's own name.
@@ -2210,7 +2229,7 @@ async fn as_connectors(
         Ok(found) => found.map(Ok),
         Err(why) => Some(Err(said(
             StatusCode::SERVICE_UNAVAILABLE,
-            format!("laye did not read its connectors: {why}"),
+            laye_said::governance::say("laye-did-not-read-its-connectors", &[("error", &why.to_string())]),
         ))),
     };
     let answer = match parts.uri.path() {
@@ -2270,9 +2289,7 @@ async fn as_connectors(
                             Ok(resp) => resp,
                             Err(why) => said(
                                 StatusCode::SERVICE_UNAVAILABLE,
-                                format!(
-                                    "QNTX did not answer for the refresh token it issued: {why}"
-                                ),
+                                laye_said::governance::say("qntx-did-not-answer-for-the-refresh", &[("error", &why.to_string())]),
                             ),
                         },
                     );
@@ -2388,7 +2405,7 @@ fn administers(governed: Option<&Governed>, name: &str) -> Response<Body> {
     let Some(governed) = governed else {
         return said(
             StatusCode::SERVICE_UNAVAILABLE,
-            "this laye was given nothing ground says of it: its settings name no governed_by",
+            laye_said::governance::say("this-laye-was-given-nothing-ground-says", &[]),
         );
     };
     json(
@@ -2419,7 +2436,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         Err(e) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                format!("the body did not arrive: {e}"),
+                laye_said::governance::say("the-body-did-not-arrive", &[("error", &e.to_string())]),
             );
         }
     };
@@ -2456,7 +2473,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
             Ok(card) => json(StatusCode::OK, card),
             Err(why) => said(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("laye's card was not made: {why}"),
+                laye_said::governance::say("layes-card-was-not-made", &[("error", &why.to_string())]),
             ),
         };
     }
@@ -2613,7 +2630,31 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     )
     .await
     {
-        Ok(resp) => resp,
+        Ok(mut resp) => {
+            // "laye owns identity, laye owns login, laye owns A2A"
+            // 「[Fable 5.2] The node asks an unsigned connector who it is, and says where the node」
+            // 「[Fable 5.2] is. Added at laye's own name, the connector is told of that address.」
+            if resp.status() == StatusCode::UNAUTHORIZED
+                && at_laye(inner, &parts)
+                && an_mcp_address(parts.uri.path())
+            {
+                let told = format!(
+                    "Bearer resource_metadata=\"{}{ADDRESS_OF}{}\"",
+                    inner.config.issuer.trim_end_matches('/'),
+                    parts.uri.path()
+                );
+                match hyper::header::HeaderValue::from_str(&told) {
+                    Ok(told) => {
+                        resp.headers_mut()
+                            .insert(hyper::header::WWW_AUTHENTICATE, told);
+                    }
+                    Err(e) => {
+                        eprintln!("laye-front: {told} is no header, and the node's own stands: {e}")
+                    }
+                }
+            }
+            resp
+        }
         Err(why) => {
             let send = (parts.method == hyper::Method::POST)
                 .then(|| a2a_spoken::send_of(&path, &body))
@@ -2623,7 +2664,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
                 _ if is_grpc(&parts) => unavailable_over_grpc(&why),
                 _ => said(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    format!("QNTX did not answer, and laye is still here: {why}"),
+                    laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", &why.to_string())]),
                 ),
             }
         }
@@ -2649,7 +2690,7 @@ async fn at_names(
         Ok(None) => {
             return said(
                 StatusCode::UNAUTHORIZED,
-                "laye answers this to a key signing as itself",
+                laye_said::governance::say("only-as-itself", &[]),
             );
         }
         Err(why) => return said(StatusCode::UNAUTHORIZED, why),
@@ -2676,7 +2717,7 @@ async fn at_names(
             }
             Err(e) => (
                 400,
-                format!("a name is asked for as {{\"name\": ...}}: {e}"),
+                laye_said::governance::say("a-name-is-asked-for-as-name", &[("error", &e.to_string())]),
             ),
         }
     };
@@ -2778,7 +2819,7 @@ async fn named(etcd: &etcd::Etcd, name: &str) -> Result<Option<(String, String)>
         return Ok(None);
     };
     let held: serde_json::Value = serde_json::from_slice(&kv.value)
-        .map_err(|e| format!("the name {name} does not read: {e}"))?;
+        .map_err(|e| laye_said::governance::say("the-name-does-not-read", &[("name", &name.to_string()), ("error", &e.to_string())]))?;
     Ok(held.get("did").and_then(|d| d.as_str()).map(|did| {
         let called = held
             .get("name")
@@ -2833,13 +2874,13 @@ async fn reach_lacked(
         Ok(_) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                "path, to, asker_did and person are each named",
+                laye_said::governance::say("path-to-asker-did-and-person-are", &[]),
             );
         }
         Err(e) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                format!("not what a refusal lacked: {e}"),
+                laye_said::governance::say("not-what-a-refusal-lacked", &[("error", &e.to_string())]),
             );
         }
     };
@@ -2847,7 +2888,7 @@ async fn reach_lacked(
     if lacked.node_did != signer {
         return said(
             StatusCode::FORBIDDEN,
-            format!("{signer} hands what {} refused", lacked.node_did),
+            laye_said::governance::say("hands-what-refused", &[("signer", signer), ("node-did", &lacked.node_did.to_string())]),
         );
     }
     let held = collected::Collections {
@@ -2905,9 +2946,7 @@ fn asked_by(called: &str, did: &str, handed: &str) -> Result<String, String> {
     if !handed.trim().is_empty() {
         return Ok(handed.trim().to_string());
     }
-    Err(format!(
-        "{did} gave no name, and laye holds none for it: a key says its name before it is put before anyone"
-    ))
+    Err(laye_said::governance::say("gave-no-name", &[("did", did)]))
 }
 
 /// 「[Opus 5.5] Who asks, by the name a person is shown (asked_by), or the answer to a node that」
@@ -2945,11 +2984,11 @@ async fn key_unknown(
 ) -> Response<Body> {
     let unknown = match serde_json::from_slice::<Unknown>(body) {
         Ok(u) if !u.did.is_empty() && !u.person.is_empty() => u,
-        Ok(_) => return said(StatusCode::BAD_REQUEST, "did and person are each named"),
+        Ok(_) => return said(StatusCode::BAD_REQUEST, laye_said::governance::say("did-and-person-are-each-named", &[])),
         Err(e) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                format!("not a key a node holds nothing for: {e}"),
+                laye_said::governance::say("not-a-key-a-node-holds-nothing", &[("error", &e.to_string())]),
             );
         }
     };
@@ -2957,7 +2996,7 @@ async fn key_unknown(
     if unknown.node_did != signer {
         return said(
             StatusCode::FORBIDDEN,
-            format!("{signer} hands what {} holds nothing for", unknown.node_did),
+            laye_said::governance::say("hands-what-holds-nothing-for", &[("signer", signer), ("node-did", &unknown.node_did.to_string())]),
         );
     }
     let held = collected::Collections {
@@ -3070,7 +3109,7 @@ async fn asked(
                 Ok(Some(now)) => json(StatusCode::OK, now.to_string()),
                 Ok(None) => said(
                     StatusCode::NOT_FOUND,
-                    format!("{subject} asked nothing at laye that is {id}"),
+                    laye_said::governance::say("asked-nothing-at-laye-that-is", &[("subject", subject), ("id", id)]),
                 ),
                 Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
             };
@@ -3087,7 +3126,7 @@ async fn asked(
                 Err(e) => {
                     return said(
                         StatusCode::BAD_REQUEST,
-                        format!("what the terminal answered is {{\"answers\"}}: {e}"),
+                        laye_said::governance::say("what-the-terminal-answered-is-answers", &[("error", &e.to_string())]),
                     );
                 }
             };
@@ -3104,7 +3143,7 @@ async fn asked(
                 }
                 Ok(false) => said(
                     StatusCode::NOT_FOUND,
-                    format!("{subject} asks nothing at laye that is {id}"),
+                    laye_said::governance::say("asks-nothing-at-laye-that-is", &[("subject", subject), ("id", id)]),
                 ),
                 Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
             };
@@ -3112,9 +3151,7 @@ async fn asked(
         _ => {
             return said(
                 StatusCode::NOT_FOUND,
-                format!(
-                    "{ASKED_PATH} is asked with POST, and what became of a question with GET {ASKED_PATH}/<id>"
-                ),
+                laye_said::governance::say("is-asked-with-post-and-what-became", &[("asked-path", ASKED_PATH)]),
             );
         }
     }
@@ -3130,13 +3167,13 @@ async fn asked(
         Ok(false) => {
             return said(
                 StatusCode::FORBIDDEN,
-                format!("{subject} is no session laye admitted, so it has no person here to ask"),
+                laye_said::governance::say("no-person-to-ask", &[("did", subject)]),
             );
         }
         Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
     }
     let questions = match serde_json::from_slice::<Asking>(body)
-        .map_err(|e| format!("what is asked is AskUserQuestion's input, with its questions: {e}"))
+        .map_err(|e| laye_said::governance::say("what-is-asked-is-askuserquestions-input-with", &[("error", &e.to_string())]))
         .and_then(|a| {
             collected::Asked::of(a.questions).map(|asked| collected::Asked {
                 line: a.line,
@@ -3211,13 +3248,13 @@ async fn turned(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Respo
         Ok(_) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                "tasks and a state, as A2A names it, are each named",
+                laye_said::governance::say("tasks-and-a-state-as-a2a-names", &[]),
             );
         }
         Err(e) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                format!("not how a turn ended: {e}"),
+                laye_said::governance::say("not-how-a-turn-ended", &[("error", &e.to_string())]),
             );
         }
     };
@@ -3317,11 +3354,11 @@ async fn for_a_person(
 ) -> Response<Body> {
     let (route, from) = match serde_json::from_slice::<ForAPerson>(body) {
         Ok(asked) if !asked.person.is_empty() => (asked.person, asked.from),
-        Ok(_) => return said(StatusCode::BAD_REQUEST, "person names whom it is asked for"),
+        Ok(_) => return said(StatusCode::BAD_REQUEST, laye_said::governance::say("person-names-whom-it-is-asked-for", &[])),
         Err(e) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                format!("not what is asked for a person: {e}"),
+                laye_said::governance::say("not-what-is-asked-for-a-person", &[("error", &e.to_string())]),
             );
         }
     };
@@ -3367,11 +3404,11 @@ async fn task_asked(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> R
     };
     let asked = match serde_json::from_slice::<TaskAsked>(body) {
         Ok(a) if !a.id.is_empty() && !a.to.is_empty() => a,
-        Ok(_) => return said(StatusCode::BAD_REQUEST, "id and to are each named"),
+        Ok(_) => return said(StatusCode::BAD_REQUEST, laye_said::governance::say("id-and-to-are-each-named", &[])),
         Err(e) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                format!("not a Task asked after: {e}"),
+                laye_said::governance::say("not-a-task-asked-after", &[("error", &e.to_string())]),
             );
         }
     };
@@ -3381,10 +3418,7 @@ async fn task_asked(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> R
         }
         Ok(_) => said(
             StatusCode::NOT_FOUND,
-            format!(
-                "laye keeps no Task {} of what was said to {}",
-                asked.id, asked.to
-            ),
+            laye_said::governance::say("laye-keeps-no-task-of-what-was", &[("id", &asked.id.to_string()), ("to", &asked.to.to_string())]),
         ),
         Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
     }
@@ -3414,13 +3448,13 @@ async fn connector_said(
         Ok(_) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                "to, from_did and says are each named",
+                laye_said::governance::say("to-from-did-and-says-are-each", &[]),
             );
         }
         Err(e) => {
             return said(
                 StatusCode::BAD_REQUEST,
-                format!("not what a connector said: {e}"),
+                laye_said::governance::say("not-what-a-connector-said", &[("error", &e.to_string())]),
             );
         }
     };
@@ -3434,7 +3468,7 @@ async fn connector_said(
         Ok(None) => {
             return said(
                 StatusCode::NOT_FOUND,
-                format!("nobody holds the name {}", asked.to),
+                laye_said::governance::say("nobody-holds-the-name", &[("to", &asked.to.to_string())]),
             );
         }
         Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
@@ -3535,7 +3569,7 @@ async fn as_collections(
             if says.is_empty() {
                 return Some(said(
                     StatusCode::BAD_REQUEST,
-                    "what is said to a name crosses the row as text, and this said none",
+                    laye_said::governance::say("no-text", &[]),
                 ));
             }
             let a2ui = match a2ui::messages_of(&send.message.parts) {
@@ -3706,7 +3740,7 @@ fn unavailable_over_grpc(why: &str) -> Response<Body> {
     );
     headers.insert("grpc-status", hyper::header::HeaderValue::from_static("14"));
     // Percent-encoded as gRPC says: what is not printable ASCII, and %.
-    let message: String = format!("QNTX did not answer, and laye is still here: {why}")
+    let message: String = laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", why)])
         .bytes()
         .map(|b| match b {
             b' '..=b'~' if b != b'%' => (b as char).to_string(),
@@ -3731,22 +3765,19 @@ async fn node_card(inner: &Inner) -> Result<serde_json::Value, String> {
         .map_err(|e| e.to_string())?;
     let resp = tokio::time::timeout(NODE_CARD_WITHIN, inner.client.request(req))
         .await
-        .map_err(|elapsed| format!("{at} did not answer: {elapsed}"))?
-        .map_err(|e| format!("{at} did not answer: {e}"))?;
+        .map_err(|elapsed| laye_said::governance::say("did-not-answer", &[("at", &at.to_string()), ("elapsed", &elapsed.to_string())]))?
+        .map_err(|e| laye_said::governance::say("did-not-answer", &[("at", &at.to_string()), ("elapsed", &e.to_string())]))?;
     let status = resp.status();
     let body = resp
         .into_body()
         .collect()
         .await
-        .map_err(|e| format!("{at} answered {status}, and its body was not read: {e}"))?
+        .map_err(|e| laye_said::governance::say("answered-and-its-body-was-not-read", &[("at", &at.to_string()), ("status", &status.to_string()), ("error", &e.to_string())]))?
         .to_bytes();
     if !status.is_success() {
-        return Err(format!(
-            "{at} answered {status}: {}",
-            String::from_utf8_lossy(&body)
-        ));
+        return Err(laye_said::governance::say("answered", &[("at", &at.to_string()), ("status", &status.to_string()), ("body", (String::from_utf8_lossy(&body)).as_ref())]));
     }
-    serde_json::from_slice(&body).map_err(|e| format!("{at} answered what is not a card: {e}"))
+    serde_json::from_slice(&body).map_err(|e| laye_said::governance::say("answered-what-is-not-a-card", &[("at", &at.to_string()), ("error", &e.to_string())]))
 }
 
 fn is_the_card(parts: &hyper::http::request::Parts) -> bool {
@@ -3815,7 +3846,7 @@ async fn carry_upgrade(
         Err(e) => {
             return said(
                 StatusCode::SERVICE_UNAVAILABLE,
-                format!("QNTX did not answer, and laye is still here: {e}"),
+                laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", &e.to_string())]),
             );
         }
     };
@@ -3854,10 +3885,7 @@ fn who_signed(inner: &Inner, token: &str) -> Result<String, String> {
     let mut seen = inner.seen.lock().unwrap_or_else(|p| p.into_inner());
     seen.retain(|_, until| *until > now);
     if seen.insert(claims.jti.clone(), claims.exp).is_some() {
-        return Err(format!(
-            "the signature {} was already presented",
-            claims.jti
-        ));
+        return Err(laye_said::governance::say("the-signature-was-already-presented", &[("jti", &claims.jti.to_string())]));
     }
     Ok(claims.iss)
 }
@@ -3978,7 +4006,7 @@ fn keep(
         }
         Err(why) => said(
             StatusCode::SERVICE_UNAVAILABLE,
-            format!("QNTX did not answer, and laye could not keep what was said: {why}"),
+            laye_said::governance::say("qntx-did-not-answer-and-laye-could", &[("error", &why.to_string())]),
         ),
     }
 }

@@ -118,7 +118,7 @@ pub async fn client(etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
     match etcd.get(&key).await? {
         Some(kv) => serde_json::from_slice(&kv.value)
             .map(Some)
-            .map_err(|e| format!("the client kept at {key} does not read: {e}")),
+            .map_err(|e| laye_said::governance::say("the-client-kept-at-does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())])),
         None => Ok(None),
     }
 }
@@ -162,17 +162,22 @@ fn origin(uri: &str) -> Option<String> {
 
 /// Whether the resource a request names, if it names one, is the client's
 /// node (RFC 8707).
-fn for_its_node(client: &Client, asked: &HashMap<String, String>) -> Result<(), String> {
+fn for_its_node(
+    laye: &Laye<'_>,
+    client: &Client,
+    asked: &HashMap<String, String>,
+) -> Result<(), String> {
     let Some(named) = asked.get("resource") else {
         return Ok(());
     };
-    if origin(named).is_some() && origin(named) == origin(&client.resource) {
+    let at = origin(named);
+    // "laye owns identity, laye owns login, laye owns A2A"
+    // 「[Fable 5.2] laye's own name is an address of the node it stands in front of.」
+    let at_laye = at == origin(laye.issuer) && client.node == laye.in_front_of;
+    if at.is_some() && (at == origin(&client.resource) || at_laye) {
         Ok(())
     } else {
-        Err(format!(
-            "{}'s tokens are for {}, not {named}",
-            client.label, client.resource
-        ))
+        Err(laye_said::governance::say("s-tokens-are-for-not", &[("label", &client.label.to_string()), ("resource", &client.resource.to_string()), ("named", &named.to_string())]))
     }
 }
 
@@ -194,21 +199,18 @@ pub fn authorize(laye: &Laye<'_>, client: &Client, query: &str) -> Said {
         return refused(
             400,
             "invalid_request",
-            format!(
-                "{} is sent back to {}, and nowhere else",
-                client.label, client.back
-            ),
+            laye_said::governance::say("is-sent-back-to-and-nowhere-else", &[("label", &client.label.to_string()), ("back", &client.back.to_string())]),
         );
     }
     if asked.get("response_type").map(String::as_str) != Some("code") {
-        return refused(400, "unsupported_response_type", "laye answers with a code");
+        return refused(400, "unsupported_response_type", laye_said::governance::say("laye-answers-with-a-code", &[]));
     }
     let s256 = asked.get("code_challenge_method").map(String::as_str) == Some("S256");
     let has_challenge = asked.get("code_challenge").is_some_and(|c| !c.is_empty());
     if !s256 || !has_challenge {
-        return refused(400, "invalid_request", "laye takes a code challenge, S256");
+        return refused(400, "invalid_request", laye_said::governance::say("laye-takes-a-code-challenge-s256", &[]));
     }
-    if let Err(why) = for_its_node(client, &asked) {
+    if let Err(why) = for_its_node(laye, client, &asked) {
         return refused(400, "invalid_target", why);
     }
     laye.page(Some(query))
@@ -232,20 +234,14 @@ pub async fn login(
         return refused(
             400,
             "invalid_request",
-            format!(
-                "{} is sent back to {}, and nowhere else",
-                client.label, client.back
-            ),
+            laye_said::governance::say("is-sent-back-to-and-nowhere-else", &[("label", &client.label.to_string()), ("back", &client.back.to_string())]),
         );
     }
     if client.root && level != issuer::ROOT {
         return refused(
             403,
             "access_denied",
-            format!(
-                "{} is ROOT's client, and {person} is not ROOT",
-                client.label
-            ),
+            laye_said::governance::say("is-roots-client-and-is-not-root", &[("label", &client.label.to_string()), ("person", &person.to_string())]),
         );
     }
     let code = random_hex(32);
@@ -258,14 +254,14 @@ pub async fn login(
         until: laye.now + CODE_LIFE,
     };
     let Ok(value) = serde_json::to_vec(&held) else {
-        return refused(500, "server_error", "the code was not written");
+        return refused(500, "server_error", laye_said::governance::say("the-code-was-not-written", &[]));
     };
     match etcd
         .txn(&[], vec![Op::Put(format!("{CODES}{}", hash(&code)), value)])
         .await
     {
         Ok(true) => {}
-        Ok(false) => return refused(500, "server_error", "etcd did not keep the code"),
+        Ok(false) => return refused(500, "server_error", laye_said::governance::say("etcd-did-not-keep-the-code", &[])),
         Err(why) => return refused(503, "temporarily_unavailable", why),
     }
     eprintln!(
@@ -310,10 +306,10 @@ pub async fn token(
         return Answered::Said(refused(
             401,
             "invalid_client",
-            format!("the secret presented is not {}'s", client.label),
+            laye_said::governance::say("the-secret-presented-is-not-s", &[("label", &client.label.to_string())]),
         ));
     }
-    if let Err(why) = for_its_node(client, asked) {
+    if let Err(why) = for_its_node(laye, client, asked) {
         return Answered::Said(refused(400, "invalid_target", why));
     }
     match asked.get("grant_type").map(String::as_str) {
@@ -322,7 +318,7 @@ pub async fn token(
         _ => Answered::Said(refused(
             400,
             "unsupported_grant_type",
-            "laye issues a connector a token for a code or a refresh token",
+            laye_said::governance::say("laye-issues-a-connector-a-token-for", &[]),
         )),
     }
 }
@@ -341,7 +337,7 @@ async fn by_code(
             return refused(
                 400,
                 "invalid_grant",
-                "laye issued no such code, or it is spent",
+                laye_said::governance::say("laye-issued-no-such-code-or-it", &[]),
             );
         }
         Err(why) => return refused(503, "temporarily_unavailable", why),
@@ -350,7 +346,7 @@ async fn by_code(
         return refused(
             500,
             "server_error",
-            format!("the code kept at {key} does not read"),
+            laye_said::governance::say("the-code-kept-at-does-not-read", &[("key", &key.to_string())]),
         );
     };
     let verifier = asked
@@ -366,7 +362,7 @@ async fn by_code(
         return refused(
             400,
             "invalid_grant",
-            "the code is not this client's, not for here, or the verifier is not its",
+            laye_said::governance::say("the-code-is-not-this-clients-not", &[]),
         );
     }
     let (answer, mut ops, _) = issue(laye.now, client, &held.person, &held.level);
@@ -382,7 +378,7 @@ async fn by_code(
         Ok(false) => refused(
             400,
             "invalid_grant",
-            "the code was spent at the same moment",
+            laye_said::governance::say("the-code-was-spent-at-the-same", &[]),
         ),
         Err(why) => refused(503, "temporarily_unavailable", why),
     }
@@ -410,14 +406,14 @@ async fn by_refresh(
         return Answered::Said(refused(
             500,
             "server_error",
-            format!("the refresh token kept at {key} does not read"),
+            laye_said::governance::say("the-refresh-token-kept-at-does-not", &[("key", &key.to_string())]),
         ));
     };
     if held.client != client.did {
         return Answered::Said(refused(
             400,
             "invalid_grant",
-            format!("the refresh token is not {}'s", client.label),
+            laye_said::governance::say("the-refresh-token-is-not-s", &[("label", &client.label.to_string())]),
         ));
     }
     // "A refresh token presented twice is still treated as stolen, as qq does now."
@@ -430,20 +426,17 @@ async fn by_refresh(
         return Answered::Said(refused(
             400,
             "invalid_grant",
-            "the refresh token was already spent, and what it was spent for is revoked",
+            laye_said::governance::say("the-refresh-token-was-already-spent-and", &[]),
         ));
     }
     if held.until <= laye.now {
-        return Answered::Said(refused(400, "invalid_grant", "the refresh token has ended"));
+        return Answered::Said(refused(400, "invalid_grant", laye_said::governance::say("the-refresh-token-has-ended", &[])));
     }
     if !laye.still_as(&held.person, &held.level) {
         return Answered::Said(refused(
             400,
             "invalid_grant",
-            format!(
-                "{} is no longer a root, or let in by an invitation",
-                held.person
-            ),
+            laye_said::governance::say("is-no-longer-a-root-or-let", &[("person", &held.person.to_string())]),
         ));
     }
     let (answer, mut ops, next) = issue(laye.now, client, &held.person, &held.level);
@@ -453,7 +446,7 @@ async fn by_refresh(
         return Answered::Said(refused(
             500,
             "server_error",
-            "the spent refresh token was not written",
+            laye_said::governance::say("the-spent-refresh-token-was-not-written", &[]),
         ));
     };
     ops.push(Op::Put(key.clone(), value));
@@ -468,7 +461,7 @@ async fn by_refresh(
         Ok(false) => Answered::Said(refused(
             400,
             "invalid_grant",
-            "the refresh token was spent at the same moment",
+            laye_said::governance::say("the-refresh-token-was-spent-at-the", &[]),
         )),
         Err(why) => Answered::Said(refused(503, "temporarily_unavailable", why)),
     }

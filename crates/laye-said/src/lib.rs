@@ -8,6 +8,7 @@
 pub mod at_c;
 pub mod collected;
 pub mod devices;
+pub mod governance;
 pub mod jwt;
 pub mod names;
 pub mod people;
