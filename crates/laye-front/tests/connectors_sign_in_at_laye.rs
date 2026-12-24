@@ -1016,8 +1016,8 @@ async fn a_connector_added_at_layes_own_name_is_told_of_that_address_and_signs_i
     assert_eq!(elsewhere.body["error"], "invalid_target");
 }
 
-/// The id Claude names itself with, and where it is sent back to, as
-/// Anthropic publishes them.
+/// 「[Fable 5.2] The id Claude names itself with, and where it is sent back to, as」
+/// 「[Fable 5.2] Anthropic publishes them.」
 const CLAUDES: &str = "https://claude.ai/oauth/mcp-oauth-client-metadata";
 const CLAUDE_IS_SENT_BACK_TO: &str = "https://claude.ai/api/mcp/auth_callback";
 
@@ -1062,7 +1062,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     .unwrap();
     assert_eq!(page.status, 200, "{}", page.text);
 
-    // The person signs in on laye's screen, and Claude is sent back with a code.
+    // 「[Fable 5.2] The person signs in on laye's screen, and Claude is sent back with a code.」
     let asked = ask(at.laye, RP, "GET", "/laye/challenge", "", "")
         .await
         .unwrap();
@@ -1092,7 +1092,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
         .unwrap()
         .to_string();
 
-    // Claude comes for its token with no secret.
+    // 「[Fable 5.2] Claude comes for its token with no secret.」
     let given = with_no_secret(
         &at,
         &[
@@ -1109,7 +1109,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     let access = given.body["access_token"].as_str().unwrap().to_string();
     let refresh = given.body["refresh_token"].as_str().unwrap().to_string();
 
-    // The node asks who it is, and laye says: a connector laye keeps itself.
+    // 「[Fable 5.2] The node asks who it is, and laye says: a connector laye keeps itself.」
     let who = introspected(&at, &access).await;
     assert_eq!(who.status, 200, "{}", who.text);
     assert_eq!(who.body["active"], true, "{}", who.text);
@@ -1125,7 +1125,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     assert!(its_id.starts_with("did:key:z"), "{its_id}");
     assert_ne!(its_id, CLAUDES);
 
-    // It refreshes as itself.
+    // 「[Fable 5.2] It refreshes as itself.」
     let next = with_no_secret(
         &at,
         &[
@@ -1138,7 +1138,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     .await;
     assert_eq!(next.status, 200, "{}", next.text);
 
-    // Whoever names its own id is it too, and is asked for no secret.
+    // 「[Fable 5.2] Whoever names its own id is it too, and is asked for no secret.」
     let by_its_id = ask(
         at.laye,
         RP,
@@ -1154,7 +1154,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     .unwrap();
     assert_eq!(by_its_id.status, 200, "{}", by_its_id.text);
 
-    // It is sent back to Claude and nowhere else.
+    // 「[Fable 5.2] It is sent back to Claude and nowhere else.」
     let elsewhere = ask(
         at.laye,
         RP,
@@ -1170,7 +1170,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     .unwrap();
     assert_eq!(elsewhere.status, 400, "{}", elsewhere.text);
 
-    // A connector kept for a node that minted it is said as it was.
+    // 「[Fable 5.2] A connector kept for a node that minted it is said as it was.」
     let code = signed_in(&at, &root)
         .await
         .unwrap_or_else(|a| panic!("{}", a.text));
