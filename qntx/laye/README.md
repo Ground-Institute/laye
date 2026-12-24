@@ -1,4 +1,4 @@
-# laye's Signum
+# 「[Fable 5.2] laye's Signum」
 
 "a plugin exposes a signum, and that plugin is a connector to something,"
 "you would expect it's signum to be the only real authority on what goes in there."
@@ -8,7 +8,7 @@
 
 「[Fable 5.2] A QNTX plugin named `laye`: the last segment of this directory's URL is its name, and its Signum's ([ADR-002](https://github.com/teranos/QNTX/blob/main/docs/adr/ADR-002-plugin-configuration.md)). A node serves a signum as its own MCP ([ADR-038](https://github.com/teranos/QNTX/blob/main/docs/adr/ADR-038-MCP.md)), so what is here is what a person's Laye connector holds, and nothing else is.」
 
-## What it holds
+## 「[Fable 5.2] What it holds」
 
 | Sigil | |
 | --- | --- |
@@ -18,7 +18,7 @@
 
 「[Fable 5.2] `am` says what the node says of who asks and adds nothing: the account that signed in, the level, and the connector. It is where what a person's Claude is at laye gets settled, and that is not settled.」
 
-## Building
+## 「[Fable 5.2] Building」
 
     cargo test
     cargo build --release
