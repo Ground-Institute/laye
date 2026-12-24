@@ -66,5 +66,50 @@ in
         }
       ];
     };
+    # "but i want the 2nd App you know."
+    # "and i want to shed bevy"
+    # 「[Opus 5.6] laye App: the same app with no scene, under an identity of its own (app/laye-app/).」
+    # 「[Opus 5.6] Its Apple ID is APPLE_APP_ID of the environment laye-app, which stands before the」
+    # 「[Opus 5.6] repo's own APPLE_APP_ID, laye's.」
+    laye-app =
+      let
+        job = ios {
+          dir = "app";
+          inherit tag;
+          profile = (builtins.fromJSON (builtins.readFile ../app/laye-app/apple.json)).profile;
+          island = {
+            node = "https://laye.ground.institute";
+            sentry = "\${{ vars.ISLAND_SENTRY_DSN }}";
+          };
+          cache = {
+            path = [ "app/target" ];
+            key = [ "app/Cargo.lock" ];
+          };
+          prepare = [
+            (bun "darwin-aarch64")
+            {
+              name = "This checkout is laye App";
+              run = "python3 laye-app/become.py";
+            }
+            {
+              name = "The page, with no scene";
+              env.LAYE_SCENE = "false";
+              run = "./page.sh";
+            }
+          ];
+        };
+        # 「[Opus 5.6] Two apps in one run: an artifact's name is one app's.」
+        named =
+          step:
+          if (step."with".name or "") == "ipa" then
+            step // { "with" = step."with" // { name = "ipa-laye-app"; }; }
+          else
+            step;
+      in
+      job
+      // {
+        environment = "laye-app";
+        steps = map named job.steps;
+      };
   };
 }

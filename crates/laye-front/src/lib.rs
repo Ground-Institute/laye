@@ -537,6 +537,19 @@ fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
     laye_said::sessions::who(token, &inner.did, now())
 }
 
+// "it's just a shame i cant do it on my phone."
+/// 「[Opus 5.6] Who the session laye's app holds is (APP_SESSION), presented as a bearer: the app's」
+/// 「[Opus 5.6] page is at another site than laye, so its session is no cookie.」
+fn app_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who, String> {
+    let token = parts
+        .headers
+        .get(hyper::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
+    laye_said::sessions::who(token.trim(), &inner.did, now())
+}
+
 /// A cookie the request carries, by name.
 fn cookie_of<'a>(parts: &'a hyper::http::request::Parts, name: &str) -> Option<&'a str> {
     parts
@@ -2156,18 +2169,25 @@ fn as_laye(
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
         "/laye/roots" if post => laye.roots(body),
-        "/laye/invitations" | "/laye/invitations/withdraw" => {
+        "/laye/invitations" | "/laye/invitations/withdraw" | "/laye/invitations/qr" => {
             // "and i own the invites"
             // A root's own key, or a root in its passkey session at laye's page.
             let signer = match signer_of(inner, parts) {
                 Ok(Some(signer)) => Some(signer),
-                Ok(None) => session_asking(inner, parts).ok().map(|who| who.route),
+                Ok(None) => session_asking(inner, parts)
+                    .or_else(|_| app_asking(inner, parts))
+                    .ok()
+                    .map(|who| who.route),
                 Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
             };
             match (parts.uri.path(), get, post) {
                 ("/laye/invitations", true, _) => laye.invitations(signer.as_deref()),
                 ("/laye/invitations", _, true) => laye.invite(signer.as_deref(), body),
                 ("/laye/invitations/withdraw", _, true) => laye.withdraw(signer.as_deref(), body),
+                // "i want both link and qr code and mail"
+                ("/laye/invitations/qr", true, _) => {
+                    laye.qr(signer.as_deref(), parts.uri.query().unwrap_or_default())
+                }
                 _ => return None,
             }
         }
@@ -3916,7 +3936,9 @@ async fn mailed(inner: &Inner, answered: Response<Body>) -> Response<Body> {
     let Ok(inv) = serde_json::from_slice::<invitations::Invitation>(&made) else {
         return json(StatusCode::OK, made);
     };
-    let mut told = serde_json::json!(inv);
+    // 「[Fable 5.2] The answer as laye made it, with its link when it is one.」
+    let mut told = serde_json::from_slice::<serde_json::Value>(&made)
+        .unwrap_or_else(|_| serde_json::json!(inv));
     if let Some(asked) = mail::invited(&inv, &inner.config.issuer)
         && let Some(fields) = told.as_object_mut()
     {

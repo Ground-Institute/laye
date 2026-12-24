@@ -34,6 +34,9 @@ main {
   transform: translateX(-50%);
   width: calc(100% - 32px);
   max-width: 22rem;
+  /* 「[Opus 5.6] A root with many links open scrolls to them.」 */
+  max-height: calc(100% - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
   box-sizing: border-box;
   padding: 1.5em 1.2em;
   background: var(--panel);
@@ -63,6 +66,15 @@ button {
 button:hover { background: var(--press-hover); }
 button.quiet { background: none; border: none; padding: 0.3em; }
 #said { min-height: 1.5em; margin: 0; }
+#invitation { display: grid; gap: 0.6em; }
+#invitation p { margin: 0.4em 0 0; }
+#invitation input {
+  box-sizing: border-box; width: 100%; padding: 0.7em 1em;
+  background: var(--ground); color: var(--ink); border: 1px solid var(--edge);
+  /* 「[Opus 5.6] Under 16px iOS zooms the page in on a field that is pressed.」 */
+  font: inherit; font-size: 16px;
+}
+#invitation img { width: 240px; max-width: 100%; margin: 0 auto; background: #fff; }
 .bad { color: var(--press-ink); }
 
 /* 「[Opus 5.5] A press the island did not do, opened from the island (laye.ts, opened): whole, under the top」
@@ -87,6 +99,7 @@ main:has(#asked > *) {
   transform: none;
   width: 100%;
   max-width: none;
+  max-height: none;
   display: flex;
   flex-direction: column;
   padding: calc(40px + env(safe-area-inset-top)) 12px calc(28px + env(safe-area-inset-bottom));

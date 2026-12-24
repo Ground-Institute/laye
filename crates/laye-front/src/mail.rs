@@ -37,6 +37,38 @@ fn signs_in_with(inv: &Invitation) -> String {
 /// root's copy with its cancel. None when the invitation names no address.
 pub(crate) fn invited(inv: &Invitation, laye: &str) -> Option<serde_json::Value> {
     let email = inv.email.as_deref()?;
+    // "i want both link and qr code and mail"
+    // 「[Fable 5.2] A link is mailed as the link it is: laye's page, carrying its code.」
+    if let (Some(code), Some(seats)) = (inv.code.as_deref(), inv.seats) {
+        let may = if seats == 1 {
+            "one person".to_string()
+        } else {
+            format!("{seats} people")
+        };
+        return Some(serde_json::json!({
+            "invitation": inv.id,
+            "email": email,
+            "invited_by": inv.invited_by,
+            "friend": {
+                "template": template(),
+                "values": {
+                    "subject": "You are invited to laye",
+                    "body": format!("{} invites you to laye.", inv.invited_by),
+                    "link": format!("{laye}/?invite={}", crate::issuer::encode(code)),
+                    "link_label": "Accept the invitation",
+                },
+            },
+            "root": {
+                "template": template(),
+                "values": {
+                    "subject": format!("You invited {email}"),
+                    "body": format!("You mailed {email} a link to laye that {may} may claim."),
+                    "link": format!("{laye}/laye/me?cancel={}", inv.id),
+                    "link_label": "Cancel the invitation",
+                },
+            },
+        }));
+    }
     let accounts = signs_in_with(inv);
     Some(serde_json::json!({
         "invitation": inv.id,

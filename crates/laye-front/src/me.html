@@ -456,7 +456,53 @@ function invitesNodes(got) {
   if (got.invitations === null || got.invitations === undefined) return [];
   const nodes = [el('p', 'invites', 'door-note')];
   if (got.invitesError) nodes.push(el('p', got.invitesError, 'door-note'));
-  for (const inv of got.invitations.filter((i) => i.state === 'open' || i.state === 'accepted')) {
+  // "invitation link with max x who can claim"
+  // "i want both link and qr code and mail"
+  // A link: how many may still claim it, the link itself, its QR code to point
+  // a phone at, and each one who claimed it.
+  for (const inv of got.invitations.filter((i) => i.link && (i.state === 'open' || i.state === 'full'))) {
+    const claimed = inv.claimed || [];
+    const row = el('div', undefined, 'door-row door-invited');
+    row.append(el('p', `link · ${inv.seats_left} of ${inv.seats} left${inv.email ? ` · mailed ${inv.email}` : ''}`, 'door-said'));
+    const sure = el('div', undefined, 'door-row');
+    const keep = button('keep', 'door-press', () => sure.replaceWith(row));
+    sure.append(button(claimed.length ? 'yes, kick all' : 'yes, cancel', 'door-press', () => pressed(async () => {
+      await asked('/laye/invitations/withdraw', { id: inv.id });
+      return claimed.length ? 'the link is closed, and everyone it let in is out' : 'cancelled';
+    })), keep);
+    row.append(act(claimed.length ? 'kick all' : 'cancel', () => { row.replaceWith(sure); keep.focus(); }));
+    nodes.push(inv.id === cancelling ? sure : row);
+    const link = el('input', undefined, 'door-input');
+    link.readOnly = true;
+    link.value = inv.link;
+    link.setAttribute('aria-label', 'The invitation link');
+    link.addEventListener('focus', () => link.select());
+    const copy = button('copy the link', 'door-press', async () => {
+      try { await navigator.clipboard.writeText(inv.link); say('copied'); } catch (e) { say('the link was not copied: ' + (e.message || e), true); }
+    });
+    const qr = el('img');
+    qr.src = '/laye/invitations/qr?id=' + encodeURIComponent(inv.id);
+    qr.alt = 'The invitation link as a QR code';
+    qr.width = 240;
+    qr.height = 240;
+    qr.addEventListener('error', () => say('laye did not draw the QR code of the link', true));
+    nodes.push(link, copy, qr);
+    for (const one of claimed) {
+      const seat = el('div', undefined, 'door-row door-invited');
+      seat.append(el('p', one.kicked_at ? `${one.account} · out` : `${one.account} · in`, 'door-said'));
+      if (!one.kicked_at) {
+        const out = el('div', undefined, 'door-row');
+        const stay = button('keep', 'door-press', () => out.replaceWith(seat));
+        out.append(button('yes, kick', 'door-press', () => pressed(async () => {
+          await asked('/laye/invitations/withdraw', { id: inv.id, account: one.account });
+          return `${one.account} is out`;
+        })), stay);
+        seat.append(act('kick', () => { seat.replaceWith(out); stay.focus(); }));
+      }
+      nodes.push(seat);
+    }
+  }
+  for (const inv of got.invitations.filter((i) => !i.link && (i.state === 'open' || i.state === 'accepted'))) {
     const kick = inv.state === 'accepted';
     const who = inv.accounts.map((a) => a.account).join(' or ');
     const row = el('div', undefined, 'door-row door-invited');
@@ -511,6 +557,24 @@ function invitesNodes(got) {
   email.autocomplete = 'off';
   email.addEventListener('keydown', (e) => { if (e.key === 'Enter') invite.click(); });
   nodes.push(ways, account, email, invite);
+  // "invitation link with max x who can claim"
+  // A link instead: how many may claim it. The e-mail above, when given, is mailed the link.
+  const seats = el('input', undefined, 'door-input');
+  seats.type = 'number';
+  seats.min = '1';
+  seats.placeholder = 'or a link: how many may claim it';
+  const linked = button('make a link', 'door-press', () => {
+    const many = Number(seats.value);
+    if (!Number.isInteger(many) || many < 1) { say('how many may claim the link?'); return; }
+    const to = email.value.trim();
+    pressed(async () => {
+      const made = await asked('/laye/invitations', { seats: many, ...(to ? { email: to } : {}) });
+      if (made.mail_error) return `the link is made; the mail to ${to} did not go: ${made.mail_error}`;
+      return made.mailed ? `the link is made, mailed ${made.mailed}` : 'the link is made';
+    });
+  });
+  seats.addEventListener('keydown', (e) => { if (e.key === 'Enter') linked.click(); });
+  nodes.push(seats, linked);
   return nodes;
 }
 
@@ -634,6 +698,9 @@ async function enrol() {
   const options = await asked('/laye/passkey/enrol/begin', {
     did: laye.did(), signature: b64url(signature), challenge, bindings: JSON.parse(laye.bindings()),
     shown: storedShown(),
+    // "invitation link with max x who can claim"
+    // The code of the invitation link laye's page was opened by, when it was.
+    invite: localStorage.getItem('laye.invite') || undefined,
   });
   const text = options.publicKey.challenge;
   options.publicKey.challenge = unb64url(text);

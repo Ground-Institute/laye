@@ -1,0 +1,20 @@
+{
+  "profile": "laye App",
+  "ids": {
+    "": [
+      "PUSH_NOTIFICATIONS",
+      "USERNOTIFICATIONS_TIMESENSITIVE"
+    ],
+    ".island": []
+  },
+  "island": {
+    "profile": "laye App island",
+    "display": "laye App",
+    "session": "session",
+    "agent": "laye-app-island",
+    "release": "laye-app-island",
+    "mark": "circle.hexagongrid",
+    "name": "laye App",
+    "accent": "c8a06e"
+  }
+}

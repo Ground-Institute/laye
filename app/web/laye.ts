@@ -16,8 +16,12 @@ import { define, type SacredErrorElement } from 'sacred-error/element';
 import { shown } from 'sacred-error/report';
 import { drawAsked, type Json } from './asked';
 
-const LAYE = 'https://laye.ground.institute';
-const CEREMONY = 'https://api.q.sbvh.nl';
+// 「[Opus 5.6] Said when the page is built (app/page.sh).」
+declare const LAYE_AT: string;
+declare const LAYE_CEREMONY: string;
+declare const LAYE_SCENE: boolean;
+const LAYE = LAYE_AT;
+const CEREMONY = LAYE_CEREMONY;
 // Where the ceremony returns to: a door the node names in am.toml.
 const DOOR = 'laye://door';
 
@@ -102,9 +106,13 @@ const said = (words: string, bad?: boolean) => {
 type Scene = { default(): Promise<unknown>; known(is: boolean): void };
 let scene: Scene | null = null;
 const sceneAt = './scene/laye_scene.js';
-(import(sceneAt) as Promise<Scene>)
-  .then(async (built) => { await built.default(); scene = built; drawn(); })
-  .catch(() => { /* No scene built: the page stands on its own ground. */ });
+// "and i want to shed bevy"
+// 「[Opus 5.6] laye App is built with none.」
+if (LAYE_SCENE) {
+  (import(sceneAt) as Promise<Scene>)
+    .then(async (built) => { await built.default(); scene = built; drawn(); })
+    .catch(() => { /* No scene built: the page stands on its own ground. */ });
+}
 
 function store(): Promise<IDBDatabase> {
   return new Promise((ok, no) => {
@@ -199,8 +207,17 @@ async function prove(provider: string, host: string) {
 const SESSION = 'session';
 const SESSION_AGAIN = 30 * 60 * 1000;
 
+// "invitation link with max x who can claim"
+// 「[Opus 5.6] The code of the invitation link the person gave the app, kept until laye let them in by it.」
+const INVITE = 'laye.invite';
+const carried = () => localStorage.getItem(INVITE) ?? undefined;
+
+// 「[Opus 5.6] Whether laye gave this key a session since the app opened.」
+let inside = false;
+
 async function hold() {
   const held = await proven();
+  inside = false;
   if (!held) {
     try { localStorage.removeItem(SESSION); } catch { /* kept nowhere */ }
     return;
@@ -211,13 +228,96 @@ async function hold() {
   const answer = await ask(LAYE + '/laye/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ did: self.did, signature: b64url(signature), challenge, bindings: [held.binding] }),
+    body: JSON.stringify({ did: self.did, signature: b64url(signature), challenge, bindings: [held.binding], invite: carried() }),
   });
   // What laye says is read as it came: a laye without /laye/session answers in
   // plain text, and parsing that as JSON says only that it is not JSON.
   const text = await answer.text();
   if (!answer.ok) { refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status); return; }
   localStorage.setItem(SESSION, JSON.parse(text).session);
+  localStorage.removeItem(INVITE);
+  inside = true;
+  await step('drawing the invitations', drawInvitation);
+}
+
+// 「[Opus 5.6] An invitation link is laye's page with its code: https://laye.ground.institute/?invite=<code>.」
+function codeOf(link: string): string | null {
+  try { return new URL(link.trim()).searchParams.get('invite'); } catch { return null; }
+}
+
+// 「[Opus 5.6] The link, pasted, or handed over as laye-app://invite?invite=<code>.」
+async function invitedBy(link: string) {
+  const code = codeOf(link);
+  if (!code) { said('that is no invitation link', true); return; }
+  localStorage.setItem(INVITE, code);
+  if (!(await proven())) { said('now sign in'); return; }
+  said('');
+  await hold();
+}
+
+function field(label: string, type: string): HTMLInputElement {
+  const input = document.createElement('input');
+  input.type = type;
+  input.placeholder = label;
+  input.setAttribute('aria-label', label);
+  return input;
+}
+
+type Link = { id: string; link?: string; state: string; seats?: number; seats_left?: number };
+
+// 「[Opus 5.6] Before laye let the person in: where their invitation link goes. Once in, and a root: the links」
+// 「[Opus 5.6] they made that may still be claimed, and one more to make.」
+async function drawInvitation() {
+  const place = document.getElementById('invitation')!;
+  if (!inside) {
+    const link = field('paste your invitation link', 'url');
+    place.replaceChildren(link, press('take the invitation', false, async () => {
+      await invitedBy(link.value);
+    }));
+    return;
+  }
+  const by = { Authorization: 'Bearer ' + localStorage.getItem(SESSION) };
+  const answer = await ask(LAYE + '/laye/invitations', { headers: by });
+  const text = await answer.text();
+  // 「[Opus 5.6] Only a root is shown invitations: laye saying so is no failure of the page.」
+  if (answer.status === 403) { place.replaceChildren(); return; }
+  if (!answer.ok) { refused('laye /laye/invitations', text, 'the app asked laye for the invitations and was answered ' + answer.status); return; }
+  const links = (JSON.parse(text) as { invitations: Link[] }).invitations.filter((i) => i.link && i.state === 'open');
+  const rows = links.flatMap((i) => {
+    const link = field('the invitation link', 'text');
+    link.readOnly = true;
+    link.value = i.link!;
+    const left = document.createElement('p');
+    left.className = 'quiet';
+    left.textContent = `${i.seats_left} of ${i.seats} left`;
+    const copy = press('copy the link', false, async () => { await navigator.clipboard.writeText(i.link!); said('copied'); });
+    const qr = press('show the QR code', true, async () => {
+      const drawnBy = await ask(LAYE + '/laye/invitations/qr?id=' + encodeURIComponent(i.id), { headers: by });
+      const svg = await drawnBy.text();
+      if (!drawnBy.ok) { refused('laye /laye/invitations/qr', svg, 'the app asked laye for the QR code and was answered ' + drawnBy.status); return; }
+      const img = document.createElement('img');
+      img.alt = 'The invitation link as a QR code';
+      img.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+      qr.replaceWith(img);
+    });
+    return [left, link, copy, qr];
+  });
+  const seats = field('how many may claim a link', 'number');
+  seats.min = '1';
+  seats.inputMode = 'numeric';
+  place.replaceChildren(...rows, seats, press('make an invitation link', false, async () => {
+    const many = Number(seats.value);
+    if (!Number.isInteger(many) || many < 1) { said('how many may claim the link?', true); return; }
+    const made = await ask(LAYE + '/laye/invitations', {
+      method: 'POST',
+      headers: { ...by, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seats: many }),
+    });
+    const back = await made.text();
+    if (!made.ok) { refused('laye /laye/invitations', back, 'the app asked laye for an invitation link and was answered ' + made.status); return; }
+    said('');
+    await drawInvitation();
+  }));
 }
 
 async function cameBack(url: string) {
@@ -254,6 +354,7 @@ async function signIn(journey: string) {
       challenge,
       bindings: held ? [held.binding] : [],
       authorize: journey,
+      invite: carried(),
     }),
   });
   const text = await answer.text();
@@ -267,6 +368,7 @@ async function arrived(url: string) {
   const at = new URL(url);
   if (at.host === 'door') return cameBack(url);
   if (at.host === 'sign') return signIn(at.search.replace(/^\?/, ''));
+  if (at.host === 'invite') return invitedBy(url);
   if (at.host === 'error') return opened(at.searchParams.get('e') ?? '');
   if (at.host === 'asked') return answering(at.pathname.replace(/^\//, ''));
 }
@@ -353,6 +455,7 @@ async function draw(): Promise<void> {
     pressed.push(press('forget this account', true, async () => {
       await write('held', 'binding', undefined);
       await hold();
+      await drawInvitation();
       await drawn();
     }));
     presses.replaceChildren(...pressed);
@@ -376,7 +479,10 @@ async function draw(): Promise<void> {
 async function begin() {
   if (!('subtle' in crypto)) { failed('making the key this app is', new Error('this web view has no crypto.subtle')); return; }
   await step('drawing the page', drawn);
-  step('holding a laye session', hold);
+  step('holding a laye session', async () => {
+    await hold();
+    if (!inside) await drawInvitation();
+  });
   setInterval(() => step('holding a laye session again', hold), SESSION_AGAIN);
   const deepLink = tauri?.deepLink;
   if (!deepLink) return;
