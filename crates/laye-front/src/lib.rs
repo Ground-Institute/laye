@@ -2170,10 +2170,10 @@ fn as_laye(
     Some(answered((status, kind, text)))
 }
 
-/// Where a connector reads of the address it was added by (RFC 9728).
+/// 「[Fable 5.2] Where a connector reads of the address it was added by (RFC 9728).」
 const ADDRESS_OF: &str = "/.well-known/oauth-protected-resource";
 
-/// An address a connector is added by: the node's MCP server, or a namespace's.
+/// 「[Fable 5.2] An address a connector is added by: the node's MCP server, or a namespace's.」
 fn an_mcp_address(path: &str) -> bool {
     path == "/mcp"
         || path
