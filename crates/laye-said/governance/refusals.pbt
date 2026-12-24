@@ -384,6 +384,11 @@ control {
 }
 
 control {
+  name: "laye-sent-no-code-by-this-or"
+  msg: "laye sent no code by this, or the connector it was sent to did not come for its token in time"
+}
+
+control {
   name: "the-code-kept-at-does-not-read"
   msg: "the code kept at ${key} does not read"
 }
