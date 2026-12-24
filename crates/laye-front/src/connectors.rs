@@ -420,8 +420,8 @@ pub async fn came(etcd: &Etcd, now: u64, sent: &str) -> Said {
     }
 }
 
-/// A connector coming for its token: with its secret, or, one that arrives
-/// as itself, with none.
+/// 「[Fable 5.2] A connector coming for its token: with its secret, or, one that arrives」
+/// 「[Fable 5.2] as itself, with none.」
 pub async fn token(
     laye: &Laye<'_>,
     etcd: &Etcd,
@@ -757,7 +757,7 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
     json(200, said)
 }
 
-/// Codes, tokens, refresh tokens and who came for one, past their end, deleted. Why any was not.
+/// 「[Fable 5.2] Codes, tokens, refresh tokens and who came for one, past their end, deleted. Why any was not.」
 pub async fn sweep(etcd: &Etcd, now: u64) -> Vec<String> {
     let mut why = Vec::new();
     for prefix in [CODES, TOKENS, REFRESH, CAME] {

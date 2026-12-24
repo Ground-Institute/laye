@@ -1668,10 +1668,16 @@ async fn act_on(
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
-        Err(failure) => (
-            409,
-            answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
-        ),
+        // 「[Opus 5.6] What laye could not keep is laye's own failure, reported as one (reported). As a」
+        // 「[Opus 5.6] 409, seven presses failed on q and nothing said so (2026-12-24 20:09:27).」
+        Err(failure) => {
+            let status = if failure.severity() == sacred_error::Severity::Error { 500 } else { 409 };
+            eprintln!("laye-front: what {by} asked of what waits for {did} is not done: {}: {}", failure.title(), failure.why());
+            (
+                status,
+                answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
+            )
+        }
     }
 }
 
@@ -2170,10 +2176,10 @@ fn as_laye(
     Some(answered((status, kind, text)))
 }
 
-/// Where a connector reads of the address it was added by (RFC 9728).
+/// 「[Fable 5.2] Where a connector reads of the address it was added by (RFC 9728).」
 const ADDRESS_OF: &str = "/.well-known/oauth-protected-resource";
 
-/// An address a connector is added by: the node's MCP server, or a namespace's.
+/// 「[Fable 5.2] An address a connector is added by: the node's MCP server, or a namespace's.」
 fn an_mcp_address(path: &str) -> bool {
     path == "/mcp"
         || path

@@ -150,7 +150,7 @@ pub(crate) struct Laye<'a> {
     pub invitations: &'a Invitations,
     /// Where an account proves itself: the provider ceremony's origin.
     pub ceremony: &'a str,
-    /// The node this laye stands in front of, by its did:key.
+    /// 「[Fable 5.2] The node this laye stands in front of, by its did:key.」
     pub in_front_of: &'a str,
     pub now: u64,
 }
