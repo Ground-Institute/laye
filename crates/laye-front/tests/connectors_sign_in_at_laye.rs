@@ -1180,3 +1180,162 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     assert_eq!(minted.body["active"], true, "{}", minted.text);
     assert!(minted.body.get("connector").is_none(), "{}", minted.text);
 }
+
+/// 「[Fable 5.2] Written into the test's etcd as laye keeps it.」
+async fn put(store: &Etcd, key: &str, value: &str) {
+    let etcd_at: SocketAddr = store.at.trim_start_matches("http://").parse().unwrap();
+    let put = serde_json::json!({ "key": B64.encode(key), "value": B64.encode(value) });
+    let kept = ask(
+        etcd_at,
+        "127.0.0.1",
+        "POST",
+        "/v3/kv/put",
+        "",
+        &put.to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.status, 200, "{}", kept.text);
+}
+
+// "and green when it knows its connected"
+// "The page does not turn green yet; nothing tells it a connector is there."
+// "lame"
+//
+// 「[Fable 5.2] The sign-in screen is handed the hash of the code Claude is sent back with.」
+// 「[Fable 5.2] laye's page asks by it: not connected while the code waits, connected and as」
+// 「[Fable 5.2] whom once Claude came for its token.」
+#[tokio::test]
+async fn layes_page_is_told_that_claude_came_and_as_whom_the_person_is_connected() {
+    let store = etcd("came").await;
+    let root = laye_me::fresh();
+    let at = laye_in_front_of(
+        "came",
+        &store,
+        vec![did(&root)],
+        a_node_asking_who().await,
+    )
+    .await;
+    let at = &at;
+    let added_by = format!("{AT_RP}/mcp/laye");
+    let challenge = B64URL.encode(Sha256::digest(VERIFIER.as_bytes()));
+    let authorize = form(&[
+        ("response_type", "code"),
+        ("client_id", CLAUDES),
+        ("redirect_uri", CLAUDE_IS_SENT_BACK_TO),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+        ("state", "claude-s-state"),
+        ("resource", &added_by),
+    ]);
+    let sign_in = || async {
+        let asked = ask(at.laye, RP, "GET", "/laye/challenge", "", "")
+            .await
+            .unwrap();
+        let asked = asked.body["challenge"].as_str().unwrap().to_string();
+        let login = serde_json::json!({
+            "did": did(&root),
+            "signature": B64URL.encode(root.sign(asked.as_bytes()).unwrap()),
+            "challenge": asked,
+            "bindings": [],
+            "authorize": authorize,
+        });
+        let sent = ask(at.laye, RP, "POST", "/laye/login", "", &login.to_string())
+            .await
+            .unwrap();
+        assert_eq!(sent.status, 200, "{}", sent.text);
+        let code = sent.body["redirect"]
+            .as_str()
+            .unwrap()
+            .split_once("code=")
+            .unwrap()
+            .1
+            .split('&')
+            .next()
+            .unwrap()
+            .to_string();
+        (code, sent.body["sent"].as_str().unwrap().to_string())
+    };
+    let came = |sent: String| async move {
+        ask(
+            at.laye,
+            RP,
+            "GET",
+            &format!("/laye/connector/came/{sent}"),
+            "",
+            "",
+        )
+        .await
+        .unwrap()
+    };
+    let claude_comes = |code: String| {
+        let added_by = added_by.clone();
+        async move {
+            let given = with_no_secret(
+                at,
+                &[
+                    ("grant_type", "authorization_code"),
+                    ("code", &code),
+                    ("redirect_uri", CLAUDE_IS_SENT_BACK_TO),
+                    ("code_verifier", VERIFIER),
+                    ("client_id", CLAUDES),
+                    ("resource", &added_by),
+                ],
+            )
+            .await;
+            assert_eq!(given.status, 200, "{}", given.text);
+        }
+    };
+
+    // 「[Fable 5.2] What the screen is handed is the code's hash, and it is no code.」
+    let (code, sent) = sign_in().await;
+    assert_eq!(sent, hex_sha256(&code));
+    let waits = came(sent.clone()).await;
+    assert_eq!(waits.status, 200, "{}", waits.text);
+    assert_eq!(waits.body, serde_json::json!({ "connected": false }));
+
+    // 「[Fable 5.2] Claude comes for its token. The person has said no name at laye, so」
+    // 「[Fable 5.2] they are connected as what signed in.」
+    claude_comes(code).await;
+    let connected = came(sent.clone()).await;
+    assert_eq!(connected.status, 200, "{}", connected.text);
+    assert_eq!(
+        connected.body,
+        serde_json::json!({ "connected": true, "as": did(&root), "connector": "laye" })
+    );
+
+    // 「[Fable 5.2] A person laye keeps a name for is connected as that name.」
+    put(&store, &format!("/routes/{}", did(&root)), "u-1").await;
+    put(
+        &store,
+        "/users/u-1",
+        &serde_json::json!({
+            "id": "u-1",
+            "name": "alice",
+            "keys": [{ "did": did(&root), "origin": "BROWSER" }],
+            "accounts": [],
+            "by": "the test",
+            "at": 0,
+        })
+        .to_string(),
+    )
+    .await;
+    let named = came(sent).await;
+    assert_eq!(named.body["as"], "alice", "{}", named.text);
+
+    // 「[Fable 5.2] The code itself asks about nothing, and neither does anything else.」
+    let (code, _) = sign_in().await;
+    for nothing in [
+        code.as_str(),
+        &hex_sha256("a code laye never sent"),
+        "not-a-hash",
+    ] {
+        let none = came(nothing.to_string()).await;
+        assert_eq!(none.status, 404, "{nothing}: {}", none.text);
+        assert_eq!(
+            none.body["error_description"],
+            "laye sent no code by this, or the connector it was sent to did not come for its token in time",
+            "{nothing}"
+        );
+    }
+}

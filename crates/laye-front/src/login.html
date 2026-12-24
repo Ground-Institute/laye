@@ -139,6 +139,9 @@ async function signIn(binding) {
   const body = await answer.json();
   if (!answer.ok) { said(body.error_description || 'laye did not let you in', true); return; }
   sessionStorage.removeItem('laye.journey');
+  // "and green when it knows its connected"
+  // What laye's page, open in this browser, asks laye by: whether the connector came for its token.
+  if (body.sent) localStorage.setItem('laye.sent', JSON.stringify({ sent: body.sent, at: Date.now() }));
   location.assign(body.redirect);
 }
 

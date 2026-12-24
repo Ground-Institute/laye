@@ -21,9 +21,20 @@ pub const CLIENTS: &str = "/oauth/clients/";
 const CODES: &str = "/oauth/codes/";
 const TOKENS: &str = "/oauth/tokens/";
 const REFRESH: &str = "/oauth/refresh/";
+// "and green when it knows its connected"
+// "The page does not turn green yet; nothing tells it a connector is there."
+// "lame"
+//
+/// 「[Fable 5.2] A connector that came for its token, by the hash of the code it came」
+/// 「[Fable 5.2] with: what laye's page asks about, to say a person is connected.」
+const CAME: &str = "/oauth/came/";
 
 const CODE_LIFE: u64 = 120;
 const TOKEN_LIFE: u64 = 3600;
+// "like if the user returns to the page, maybe we know about this"
+//
+/// 「[Fable 5.2] How long laye says a connector came: a day.」
+const CAME_LIFE: u64 = 24 * 3600;
 /// A yes lasts thirty days of silence, as it did at QNTX: every refresh is
 /// handed a new thirty days.
 const REFRESH_LIFE: u64 = 30 * 24 * 3600;
@@ -155,6 +166,14 @@ struct Refresh {
     /// The refresh token it was spent for, by hash.
     #[serde(default)]
     next: Option<String>,
+}
+
+/// 「[Fable 5.2] A connector that came for its token: its label, and the person it is for.」
+#[derive(Serialize, Deserialize)]
+struct Came {
+    label: String,
+    person: String,
+    until: u64,
 }
 
 #[derive(Deserialize)]
@@ -340,8 +359,65 @@ pub async fn login(
                 issuer::encode(&code),
                 issuer::encode(&state)
             ),
+            // 「[Fable 5.2] What the screen leaves in the person's browser for laye's page to」
+            // 「[Fable 5.2] ask by (`came`): the code's hash, which no token is given for.」
+            "sent": hash(&code),
         }),
     )
+}
+
+/// 「[Fable 5.2] What laye's page asks by the hash of a code laye sent: whether the」
+/// 「[Fable 5.2] connector came for its token, and as whom the person is connected. The」
+/// 「[Fable 5.2] name is what the person goes by at laye, or what signed in when they」
+/// 「[Fable 5.2] have said none.」
+pub async fn came(etcd: &Etcd, now: u64, sent: &str) -> Said {
+    let a_hash = sent.len() == 64 && sent.bytes().all(|b| b.is_ascii_hexdigit());
+    let none = || {
+        refused(
+            404,
+            "invalid_request",
+            laye_said::governance::say("laye-sent-no-code-by-this-or", &[]),
+        )
+    };
+    if !a_hash {
+        return none();
+    }
+    let key = format!("{CAME}{sent}");
+    match etcd.get(&key).await {
+        Ok(Some(kv)) => match serde_json::from_slice::<Came>(&kv.value) {
+            Ok(held) if held.until > now => {
+                let goes_by = match crate::users::reached(etcd, &held.person).await {
+                    Ok(Some(user)) if !user.name.is_empty() => user.name,
+                    Ok(_) => held.person.clone(),
+                    Err(why) => return refused(503, "temporarily_unavailable", why),
+                };
+                return json(
+                    200,
+                    serde_json::json!({ "connected": true, "as": goes_by, "connector": held.label }),
+                );
+            }
+            Ok(_) => return none(),
+            Err(e) => {
+                return refused(
+                    500,
+                    "server_error",
+                    laye_said::governance::say(
+                        "what-is-kept-at-does-not-read",
+                        &[("at", &key), ("error", &e.to_string())],
+                    ),
+                );
+            }
+        },
+        Ok(None) => {}
+        Err(why) => return refused(503, "temporarily_unavailable", why),
+    }
+    match etcd.get(&format!("{CODES}{sent}")).await {
+        Ok(Some(kv)) if serde_json::from_slice::<Until>(&kv.value).is_ok_and(|u| u.until > now) => {
+            json(200, serde_json::json!({ "connected": false }))
+        }
+        Ok(_) => none(),
+        Err(why) => refused(503, "temporarily_unavailable", why),
+    }
 }
 
 /// 「[Fable 5.2] A connector coming for its token: with its secret, or, one that arrives」
@@ -428,6 +504,15 @@ async fn by_code(
     }
     let (answer, mut ops, _) = issue(laye.now, client, &held.person, &held.level);
     ops.push(Op::Delete(key.clone()));
+    // 「[Fable 5.2] Written with the token or not at all: the page is told of a connector」
+    // 「[Fable 5.2] that holds one.」
+    if let Ok(came) = serde_json::to_vec(&Came {
+        label: client.label.clone(),
+        person: held.person.clone(),
+        until: laye.now + CAME_LIFE,
+    }) {
+        ops.push(Op::Put(format!("{CAME}{}", hash(code)), came));
+    }
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
             eprintln!(
@@ -672,10 +757,10 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
     json(200, said)
 }
 
-/// Codes, tokens and refresh tokens past their end, deleted. Why any was not.
+/// 「[Fable 5.2] Codes, tokens, refresh tokens and who came for one, past their end, deleted. Why any was not.」
 pub async fn sweep(etcd: &Etcd, now: u64) -> Vec<String> {
     let mut why = Vec::new();
-    for prefix in [CODES, TOKENS, REFRESH] {
+    for prefix in [CODES, TOKENS, REFRESH, CAME] {
         let held = match etcd.under(prefix).await {
             Ok(held) => held,
             Err(e) => {

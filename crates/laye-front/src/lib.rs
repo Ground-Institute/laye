@@ -2207,6 +2207,10 @@ fn answered((status, kind, text): issuer::Said) -> Response<Body> {
     resp
 }
 
+/// 「[Fable 5.2] Where laye's page asks whether a connector came, by the hash of the code」
+/// 「[Fable 5.2] the sign-in screen was handed.」
+const CAME_AT: &str = "/laye/connector/came/";
+
 // "BUT I WANT LAYE TO OWN IT, LAYE IS SUPPOSED TO FALL DOWN LESS EASILY THAN QNTX"
 //
 /// The connectors' authorization server, at laye's own name, in the etcd laye
@@ -2256,6 +2260,11 @@ async fn as_connectors(
                 }
                 Err(refused) => return Some(refused),
             }
+        }
+        // "and green when it knows its connected"
+        path if get && path.starts_with(CAME_AT) => {
+            let sent = path.strip_prefix(CAME_AT).unwrap_or_default();
+            connectors::came(etcd, now(), sent).await
         }
         "/auth/token" if post => {
             let asked = issuer::form(&String::from_utf8_lossy(body));
