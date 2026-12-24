@@ -76,6 +76,21 @@ try {
   const after = await ask("and is told it waits", `/a2a/Slate/tasks/${sent.task.id}`, { headers: { Authorization: signed(alder) } }, 200);
   if (after.id !== sent.task.id) throw new Error("it was told of another Task");
   console.log("a CFLaye alone holds what is said");
+
+  // 「[Opus 5.6] Asked of names and of what waits, it holds no peer awake. Dialled, it does, and when the」
+  // 「[Opus 5.6] dialer has gone it lets the peer go (src/lib.rs NOBODY_FOR).」
+  const awake = async (): Promise<boolean> => (await (await fetch(`${AT}/health`)).json()).peer.awake;
+  if (await awake()) throw new Error("it is awake with nobody connected");
+  const dialled = new WebSocket(`ws://localhost:${PORT}/`);
+  await new Promise((up, not) => ((dialled.onopen = up), (dialled.onerror = not)));
+  if (!(await awake())) throw new Error("it was dialled and holds no peer");
+  dialled.close();
+  const gone = Date.now();
+  while (await awake()) {
+    if (Date.now() - gone > 90_000) throw new Error("nobody is connected and it stays awake");
+    await Bun.sleep(5_000);
+  }
+  console.log(`a CFLaye nobody is connected to is let go after ${Math.round((Date.now() - gone) / 1000)} s`);
 } finally {
   wrangler.kill();
   await wrangler.exited;
