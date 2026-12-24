@@ -5,8 +5,8 @@
 // 「[Opus 5.5] C is one laye peer in one Durable Object, Peer. Every WebSocket C
 // takes is handed to that peer's laye-net, which takes it as a connection.」
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -74,16 +74,31 @@ fn signed_at(laye: &str, too: &str) -> Vec<String> {
 pub struct Peer {
     state: State,
     env: Env,
-    held: RefCell<Option<Held>>,
+    held: Rc<RefCell<Option<Held>>>,
 }
 
+/// 「[Opus 5.6] The peer, held only while somebody is connected to it: its timers and its connections keep」
+/// 「[Opus 5.6] the Durable Object awake. What is asked of names and of what waits needs none of it.」
 struct Held {
+    accepting: Accepting,
+    recent: Recent,
+    /// 「[Opus 5.6] When a WebSocket was last handed in, in ms.」
+    handed: Rc<Cell<f64>>,
+}
+
+/// 「[Opus 5.6] Who this laye is, by C_KEY: known without the peer.」
+struct Own {
+    keypair: laye_me::Keypair,
     peer: String,
     /// 「[Opus 5.5] C's did:key: what C collects is kept under it.」
     did: String,
-    dial: String,
-    accepting: Accepting,
-    recent: Recent,
+}
+
+/// 「[Opus 5.6] How long the peer stays with nobody connected: a dialer has this long to be let in.」
+const NOBODY_FOR: f64 = 60_000.0;
+
+fn is_let_go(connected: usize, last: f64, now: f64) -> bool {
+    connected == 0 && now - last >= NOBODY_FOR
 }
 
 /// 「[Opus 5.6] The last laye events C said, newest last: what /health shows of the peer.」
@@ -99,11 +114,7 @@ fn keep(recent: &Recent, line: String) {
 }
 
 impl Peer {
-    /// 「[Opus 5.6] The peer, started the first time C is asked for it.」
-    fn started(&self) -> Result<()> {
-        if self.held.borrow().is_some() {
-            return Ok(());
-        }
+    fn own(&self) -> Result<Own> {
         let key = base64::engine::general_purpose::STANDARD
             .decode(self.env.secret("C_KEY")?.to_string().trim())
             .map_err(|e| worker::Error::RustError(format!("C_KEY is not base64: {e}")))?;
@@ -114,6 +125,19 @@ impl Peer {
             .try_into_ed25519()
             .map(|public| laye_me::didkey::encode(&public.to_bytes()))
             .map_err(|e| worker::Error::RustError(format!("C_KEY is not an ed25519 key: {e}")))?;
+        Ok(Own {
+            peer: keypair.public().to_peer_id().to_string(),
+            keypair,
+            did,
+        })
+    }
+
+    /// 「[Opus 5.6] The peer, started when somebody dials and nobody was connected.」
+    fn started(&self) -> Result<()> {
+        if self.held.borrow().is_some() {
+            return Ok(());
+        }
+        let keypair = self.own()?.keypair;
         let listen = self.env.var("LISTEN")?.to_string();
         let topics = self
             .env
@@ -125,18 +149,22 @@ impl Peer {
             .map(|t| Topic(t.to_string()))
             .collect();
         let (net, drive, accepting) =
-            laye_net::new_accepting(keypair, IDENTIFY.into(), listen.clone(), topics)
+            laye_net::new_accepting(keypair, IDENTIFY.into(), listen, topics)
                 .map_err(|e| worker::Error::RustError(format!("the peer did not start: {e}")))?;
-        let peer = net.identity().0.clone();
         wasm_bindgen_futures::spawn_local(drive);
         let recent: Recent = Rc::new(RefCell::new(VecDeque::new()));
-        wasm_bindgen_futures::spawn_local(said(net, recent.clone()));
+        let handed = Rc::new(Cell::new(js_sys::Date::now()));
         *self.held.borrow_mut() = Some(Held {
-            dial: format!("{listen}/p2p/{peer}"),
-            peer,
-            did,
             accepting,
-            recent,
+            recent: recent.clone(),
+            handed: handed.clone(),
+        });
+        let held = self.held.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let net = said(net, recent, handed).await;
+            // 「[Opus 5.6] The swarm ends when Net is dropped. Both go at once: a dialer finds a peer or starts one.」
+            held.borrow_mut().take();
+            drop(net);
         });
         Ok(())
     }
@@ -147,9 +175,9 @@ impl Peer {
     /// 「[Opus 5.5] What a session says at laye's name, answered by C from what it keeps,」
     /// 「[Opus 5.5] or handed on to the laye behind C.」
     async fn said(&self, req: &mut Request, asked: said::Asked<'_>) -> Result<Response> {
-        let did = match self.held.borrow().as_ref() {
-            Some(held) => held.did.clone(),
-            None => return failure(500, said::made(500, "the peer is not held", "")),
+        let did = match self.own() {
+            Ok(own) => own.did,
+            Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
         };
         let kept = kept::Kept(kept::InStorage(self.state.storage()));
         let too = self.env.var("SIGNED_AT_TOO").map(|t| t.to_string()).unwrap_or_default();
@@ -373,7 +401,9 @@ impl Lines {
 }
 
 /// 「[Opus 5.5] Every laye event, kept for /health.」
-async fn said(net: Net, recent: Recent) {
+/// 「[Opus 5.6] It ends, and hands Net back, when nobody has been connected for NOBODY_FOR.」
+async fn said(net: Net, recent: Recent, handed: Rc<Cell<f64>>) -> Net {
+    let mut connected = HashSet::new();
     // "stop writing loglines for banale things"
     // 「[Opus 5.5] A line only for what went wrong,」
     // "over an hour i cant believe we need more than x loglines"
@@ -382,6 +412,16 @@ async fn said(net: Net, recent: Recent) {
     loop {
         let hour = (js_sys::Date::now() / 3_600_000.0) as u64;
         for event in net.poll_events() {
+            match &event {
+                NetEvent::PeerUp { peer, .. } => {
+                    connected.insert(peer.0.clone());
+                }
+                NetEvent::PeerDown { peer, .. } => {
+                    connected.remove(&peer.0);
+                    handed.set(js_sys::Date::now());
+                }
+                _ => {}
+            }
             match serde_json::to_string(&event) {
                 Ok(line) => {
                     let wrong = matches!(event, NetEvent::Error(_) | NetEvent::Unreachable { .. });
@@ -397,6 +437,9 @@ async fn said(net: Net, recent: Recent) {
                 }
             }
         }
+        if is_let_go(connected.len(), handed.get(), js_sys::Date::now()) {
+            return net;
+        }
         futures_timer::Delay::new(Duration::from_millis(200)).await;
     }
 }
@@ -409,30 +452,34 @@ impl DurableObject for Peer {
         Self {
             state,
             env,
-            held: RefCell::new(None),
+            held: Rc::new(RefCell::new(None)),
         }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
-        if let Err(why) = self.started() {
-            return failure(500, said::made(500, "the peer did not start", why.to_string()));
-        }
         let method = req.method().to_string();
         let path = req.path();
         if let Some(asked) = said::asked(&method, &path) {
             return self.said(&mut req, asked).await;
         }
         if req.path() == "/peer" {
-            let held = self.held.borrow();
-            let Some(held) = held.as_ref() else {
-                return failure(500, said::made(500, "the peer is not held", ""));
+            let peer = match self.own() {
+                Ok(own) => own.peer,
+                Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
             };
+            let dial = format!("{}/p2p/{peer}", self.env.var("LISTEN")?);
+            let held = self.held.borrow();
+            let recent = held.as_ref().map(|held| held.recent.borrow().clone()).unwrap_or_default();
+            // 「[Opus 5.6] awake: whether the peer is held, which keeps the Durable Object awake with it.」
             return Response::from_json(
-                &serde_json::json!({ "peer": held.peer, "dial": held.dial, "recent": *held.recent.borrow() }),
+                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "recent": recent }),
             );
         }
         if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
             return failure(426, said::made(426, "a peer dials here with a WebSocket", ""));
+        }
+        if let Err(why) = self.started() {
+            return failure(500, said::made(500, "the peer did not start", why.to_string()));
         }
         let pair = WebSocketPair::new()?;
         let socket: &web_sys::WebSocket = pair.server.as_ref();
@@ -441,7 +488,10 @@ impl DurableObject for Peer {
             .held
             .borrow()
             .as_ref()
-            .is_some_and(|held| held.accepting.accept(socket.clone()));
+            .is_some_and(|held| {
+                held.handed.set(js_sys::Date::now());
+                held.accepting.accept(socket.clone())
+            });
         if !taken {
             return failure(503, said::made(503, "the peer is gone", ""));
         }
@@ -466,6 +516,13 @@ mod tests {
         assert_eq!(room.iter().filter(|r| **r).count() as u32, LINES_AN_HOUR);
         assert!(!room[LINES_AN_HOUR as usize]);
         assert!(lines.room(8), "a new hour has room again");
+    }
+
+    #[wasm_bindgen_test]
+    fn the_peer_is_let_go_only_when_nobody_was_connected_for_a_while() {
+        assert!(!is_let_go(1, 0.0, NOBODY_FOR * 100.0), "somebody is connected");
+        assert!(!is_let_go(0, 1000.0, 999.0 + NOBODY_FOR), "a dialer is still being let in");
+        assert!(is_let_go(0, 1000.0, 1000.0 + NOBODY_FOR));
     }
 
     // "but these are' layes' what  if laye adds another one"
