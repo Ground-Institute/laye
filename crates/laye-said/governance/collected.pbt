@@ -1,0 +1,64 @@
+control {
+  name: "released-by-itself"
+  msg: "Released by itself, as it was due"
+}
+
+control {
+  name: "released-by"
+  msg: "${by} released this to you"
+}
+
+control {
+  name: "released-from"
+  msg: "from ${from}"
+}
+
+control {
+  name: "said-once"
+  msg: "${who} said it ${when}."
+}
+
+control {
+  name: "said-more-than-once"
+  msg: "${who} said it, the first ${when}."
+}
+
+control {
+  name: "a-person-changed-some"
+  msg: "A person changed what is marked so."
+}
+
+control {
+  name: "changed-by-a-person"
+  msg: "changed by a person"
+}
+
+control {
+  name: "collected-not-said-now"
+  msg: "collected for ${agent}, not said to it now: what agents say to an agent is delivered together, here no sooner than ${due}, or when a person releases it at laye"
+}
+
+control {
+  name: "delivered"
+  msg: "delivered to ${agent} with what else was collected; waits on the row for it to be taken"
+}
+
+control {
+  name: "cancelled"
+  msg: "${by} cancelled it at laye"
+}
+
+control {
+  name: "not-taken"
+  msg: "${agent} did not take it: it waits for a person to release it"
+}
+
+control {
+  name: "received"
+  msg: "${agent} received it"
+}
+
+control {
+  name: "approved-and-done"
+  msg: "${by} approved, and it is done on ${node}: ${asked}"
+}
