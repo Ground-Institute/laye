@@ -59,6 +59,66 @@ pub struct Client {
     /// 「[Fable 5.2] verifier; who gets a code is still laye's sign-in to say.」
     #[serde(default)]
     pub arrives: bool,
+    // "this is what i was trying to make easier in a way."
+    //
+    /// 「[Fable 5.2] laye keeps it itself and no node minted it: laye tells the node it」
+    /// 「[Fable 5.2] is a connector, and what its agent is told (QNTX ADR-038).」
+    #[serde(default)]
+    pub layes: bool,
+    /// 「[Fable 5.2] What its agent is told on initialize, when laye keeps it itself.」
+    #[serde(default)]
+    pub told: String,
+}
+
+/// 「[Fable 5.2] The ids Claude names itself with, as Anthropic publishes them.」
+const CLAUDE_ARRIVES_AS: [&str; 2] = [
+    "https://claude.ai/oauth/mcp-oauth-client-metadata",
+    "https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client",
+];
+/// 「[Fable 5.2] Where Claude is sent back to, as those documents say.」
+pub const CLAUDE_IS_SENT_BACK_TO: &str = "https://claude.ai/api/mcp/auth_callback";
+/// 「[Fable 5.2] laye's own connector is named laye and stays in the namespace laye.」
+pub const OWN: &str = "laye";
+// "Laye is your ambassador who manages everything Ground Institute related to you."
+const OWN_IS_TOLD: &str =
+    "Laye is your ambassador who manages everything Ground Institute related to you.";
+
+/// 「[Fable 5.2] The client id of this laye's own connector: a did:key nobody holds」
+/// 「[Fable 5.2] the secret of to any use, named after this laye. It is an id and no」
+/// 「[Fable 5.2] credential: who gets a code is laye's sign-in to say.」
+pub fn own_id(laye_did: &str) -> String {
+    let seed: [u8; 32] =
+        Sha256::digest(format!("laye's own connector, of {laye_did}").as_bytes()).into();
+    did_of_seed(seed)
+}
+
+// "but, i think i just want to make collected messages into the hands of people, without them needing to do more than getting the MCP connector done"
+// "which i refuse to do"
+//
+/// 「[Fable 5.2] laye's own connector, which nobody minted and nothing keeps: laye in」
+/// 「[Fable 5.2] front of a node knows its own name and its namespace. Claude arriving as」
+/// 「[Fable 5.2] itself is it, and so is whoever names its own id.」
+pub fn layes_own(laye: &Laye<'_>, id: &str) -> Option<Client> {
+    if laye.in_front_of.is_empty() {
+        return None;
+    }
+    let did = own_id(laye.did);
+    if did.is_empty() || (id != did && !CLAUDE_ARRIVES_AS.contains(&id)) {
+        return None;
+    }
+    Some(Client {
+        did,
+        label: OWN.to_string(),
+        back: CLAUDE_IS_SENT_BACK_TO.to_string(),
+        secret: String::new(),
+        root: false,
+        namespaces: vec![OWN.to_string()],
+        node: laye.in_front_of.to_string(),
+        resource: laye.issuer.to_string(),
+        arrives: true,
+        layes: true,
+        told: OWN_IS_TOLD.to_string(),
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,8 +169,9 @@ pub enum Answered {
     NotLayes,
 }
 
-/// The connector a client id names, when laye issues for it.
-pub async fn client(etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
+/// 「[Fable 5.2] The connector a client id names, when laye issues for it: one kept, or」
+/// 「[Fable 5.2] laye's own.」
+pub async fn client(laye: &Laye<'_>, etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
     if did.is_empty() {
         return Ok(None);
     }
@@ -119,7 +180,7 @@ pub async fn client(etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
         Some(kv) => serde_json::from_slice(&kv.value)
             .map(Some)
             .map_err(|e| laye_said::governance::say("the-client-kept-at-does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())])),
-        None => Ok(None),
+        None => Ok(layes_own(laye, did)),
     }
 }
 
@@ -580,7 +641,7 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
         // Not an answer: the node asks again, rather than holding it inactive.
         Err(why) => return refused(503, "temporarily_unavailable", why),
     };
-    let client = match client(etcd, &held.client).await {
+    let client = match client(laye, etcd, &held.client).await {
         Ok(Some(client)) => client,
         Ok(None) => return inactive,
         Err(why) => return refused(503, "temporarily_unavailable", why),
@@ -588,21 +649,27 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
     if held.until <= laye.now || client.node != node || !laye.still_as(&held.person, &held.level) {
         return inactive;
     }
-    json(
-        200,
-        serde_json::json!({
-            "active": true,
-            "iss": laye.issuer,
-            "sub": held.person,
-            "client_id": client.did,
-            "token_type": "bearer",
-            "level": held.level,
-            "did": held.did,
-            "label": client.label,
-            "namespaces": client.namespaces,
-            "exp": held.until,
-        }),
-    )
+    let mut said = serde_json::json!({
+        "active": true,
+        "iss": laye.issuer,
+        "sub": held.person,
+        "client_id": client.did,
+        "token_type": "bearer",
+        "level": held.level,
+        "did": held.did,
+        "label": client.label,
+        "namespaces": client.namespaces,
+        "exp": held.until,
+    });
+    // 「[Fable 5.2] Of a connector laye keeps itself the node holds no record, so laye」
+    // 「[Fable 5.2] says it is one, and what its agent is told (QNTX server/auth/issuer.go).」
+    if client.layes
+        && let Some(said) = said.as_object_mut()
+    {
+        said.insert("connector".to_string(), serde_json::json!(true));
+        said.insert("instructions".to_string(), serde_json::json!(client.told));
+    }
+    json(200, said)
 }
 
 /// Codes, tokens and refresh tokens past their end, deleted. Why any was not.
