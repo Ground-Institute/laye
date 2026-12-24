@@ -1015,3 +1015,168 @@ async fn a_connector_added_at_layes_own_name_is_told_of_that_address_and_signs_i
     assert_eq!(elsewhere.status, 400, "{}", elsewhere.text);
     assert_eq!(elsewhere.body["error"], "invalid_target");
 }
+
+/// The id Claude names itself with, and where it is sent back to, as
+/// Anthropic publishes them.
+const CLAUDES: &str = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+const CLAUDE_IS_SENT_BACK_TO: &str = "https://claude.ai/api/mcp/auth_callback";
+
+// "but, i think i just want to make collected messages into the hands of people, without them needing to do more than getting the MCP connector done"
+// "this is what i was trying to make easier in a way."
+//
+// 「[Fable 5.2] Nobody minted a client and nothing was kept for it. Claude adds laye by」
+// 「[Fable 5.2] laye's own name, a person signs in, and laye tells the node who the token」
+// 「[Fable 5.2] is: that person, through laye's own connector, in the namespace laye.」
+#[tokio::test]
+async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
+    let store = etcd("layes-own").await;
+    let root = laye_me::fresh();
+    let at = laye_in_front_of(
+        "layes-own",
+        &store,
+        vec![did(&root)],
+        a_node_asking_who().await,
+    )
+    .await;
+    let added_by = format!("{AT_RP}/mcp/laye");
+    let challenge = B64URL.encode(Sha256::digest(VERIFIER.as_bytes()));
+    let authorize = form(&[
+        ("response_type", "code"),
+        ("client_id", CLAUDES),
+        ("redirect_uri", CLAUDE_IS_SENT_BACK_TO),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+        ("state", "claude-s-state"),
+        ("resource", &added_by),
+    ]);
+
+    let page = ask(
+        at.laye,
+        RP,
+        "GET",
+        &format!("/auth/authorize?{authorize}"),
+        "",
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.status, 200, "{}", page.text);
+
+    // The person signs in on laye's screen, and Claude is sent back with a code.
+    let asked = ask(at.laye, RP, "GET", "/laye/challenge", "", "")
+        .await
+        .unwrap();
+    let asked = asked.body["challenge"].as_str().unwrap().to_string();
+    let login = serde_json::json!({
+        "did": did(&root),
+        "signature": B64URL.encode(root.sign(asked.as_bytes()).unwrap()),
+        "challenge": asked,
+        "bindings": [],
+        "authorize": authorize,
+    });
+    let sent = ask(at.laye, RP, "POST", "/laye/login", "", &login.to_string())
+        .await
+        .unwrap();
+    assert_eq!(sent.status, 200, "{}", sent.text);
+    let redirect = sent.body["redirect"].as_str().unwrap().to_string();
+    assert!(
+        redirect.starts_with(&format!("{CLAUDE_IS_SENT_BACK_TO}?code=")),
+        "{redirect}"
+    );
+    let code = redirect
+        .split_once("code=")
+        .unwrap()
+        .1
+        .split('&')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // Claude comes for its token with no secret.
+    let given = with_no_secret(
+        &at,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", CLAUDE_IS_SENT_BACK_TO),
+            ("code_verifier", VERIFIER),
+            ("client_id", CLAUDES),
+            ("resource", &added_by),
+        ],
+    )
+    .await;
+    assert_eq!(given.status, 200, "{}", given.text);
+    let access = given.body["access_token"].as_str().unwrap().to_string();
+    let refresh = given.body["refresh_token"].as_str().unwrap().to_string();
+
+    // The node asks who it is, and laye says: a connector laye keeps itself.
+    let who = introspected(&at, &access).await;
+    assert_eq!(who.status, 200, "{}", who.text);
+    assert_eq!(who.body["active"], true, "{}", who.text);
+    assert_eq!(who.body["sub"], did(&root).as_str());
+    assert_eq!(who.body["label"], "laye");
+    assert_eq!(who.body["namespaces"], serde_json::json!(["laye"]));
+    assert_eq!(who.body["connector"], true, "{}", who.text);
+    assert_eq!(
+        who.body["instructions"],
+        "Laye is your ambassador who manages everything Ground Institute related to you."
+    );
+    let its_id = who.body["client_id"].as_str().unwrap().to_string();
+    assert!(its_id.starts_with("did:key:z"), "{its_id}");
+    assert_ne!(its_id, CLAUDES);
+
+    // It refreshes as itself.
+    let next = with_no_secret(
+        &at,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh),
+            ("client_id", CLAUDES),
+            ("resource", &added_by),
+        ],
+    )
+    .await;
+    assert_eq!(next.status, 200, "{}", next.text);
+
+    // Whoever names its own id is it too, and is asked for no secret.
+    let by_its_id = ask(
+        at.laye,
+        RP,
+        "GET",
+        &format!(
+            "/auth/authorize?{}",
+            authorize.replace(&encoded(CLAUDES), &encoded(&its_id))
+        ),
+        "",
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(by_its_id.status, 200, "{}", by_its_id.text);
+
+    // It is sent back to Claude and nowhere else.
+    let elsewhere = ask(
+        at.laye,
+        RP,
+        "GET",
+        &format!(
+            "/auth/authorize?{}",
+            authorize.replace(&encoded(CLAUDE_IS_SENT_BACK_TO), &encoded(BACK))
+        ),
+        "",
+        "",
+    )
+    .await
+    .unwrap();
+    assert_eq!(elsewhere.status, 400, "{}", elsewhere.text);
+
+    // A connector kept for a node that minted it is said as it was.
+    let code = signed_in(&at, &root)
+        .await
+        .unwrap_or_else(|a| panic!("{}", a.text));
+    let minted = by_code(&at, &code).await;
+    assert_eq!(minted.status, 200, "{}", minted.text);
+    let minted = introspected(&at, minted.body["access_token"].as_str().unwrap()).await;
+    assert_eq!(minted.body["active"], true, "{}", minted.text);
+    assert!(minted.body.get("connector").is_none(), "{}", minted.text);
+}
