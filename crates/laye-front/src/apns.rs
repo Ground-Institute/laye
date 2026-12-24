@@ -35,6 +35,8 @@ pub struct ApnsAt {
 
 /// One thing said to a Live Activity.
 pub struct Said {
+    /// 「[Opus 5.6] The app the token is of (`app_of`); empty, laye's own.」
+    pub app: String,
     /// The phone's token to start by, or the activity's own to move or end it.
     pub token: String,
     /// "start", "update" or "end".
@@ -48,6 +50,32 @@ pub struct Said {
     /// Seconds since 1970: when it is stale, and, on end, when it leaves.
     pub stale: u64,
     pub dismissal: u64,
+}
+
+// "but we know rns will be involved here."
+// "i would have two Laye's on my phone in order to test this flow out."
+/// 「[Opus 5.6] Which app asks, by how its island names itself (ios-common island/app/WaitsNode.swift:」
+/// 「[Opus 5.6] <agent>/<build>): laye App's identifier, as app/laye-app/ says both. Empty is laye's own,」
+/// 「[Opus 5.6] `ApnsAt::bundle_id`. A token Apple gave one app is taken under that app's topic alone.」
+pub fn app_of(user_agent: &str) -> String {
+    let said = |text: &str, at: &str| {
+        serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|v| v.pointer(at)?.as_str().map(str::to_string))
+            .unwrap_or_default()
+    };
+    let agent = said(
+        include_str!("../../../app/laye-app/apple.json"),
+        "/island/agent",
+    );
+    let asks = user_agent.split('/').next().unwrap_or_default();
+    if agent.is_empty() || asks != agent {
+        return String::new();
+    }
+    said(
+        include_str!("../../../app/laye-app/tauri.conf.json"),
+        "/identifier",
+    )
 }
 
 /// Why Apple did not take what was said.
@@ -118,6 +146,12 @@ impl Apns {
         } else {
             PRODUCTION
         }
+    }
+
+    /// 「[Opus 5.6] What Apple is told the token is of.」
+    fn topic(at: &ApnsAt, app: &str) -> String {
+        let app = if app.is_empty() { &at.bundle_id } else { app };
+        format!("{app}.push-type.liveactivity")
     }
 
     async fn bearer(&self) -> String {
@@ -200,10 +234,7 @@ impl Apns {
         });
         let request = hyper::Request::post(format!("https://{host}/3/device/{}", said.token))
             .header("authorization", format!("bearer {}", self.bearer().await))
-            .header(
-                "apns-topic",
-                format!("{}.push-type.liveactivity", self.at.bundle_id),
-            )
+            .header("apns-topic", Self::topic(&self.at, &said.app))
             .header("apns-push-type", "liveactivity")
             .header("apns-priority", "10")
             .header("content-type", "application/json")
@@ -245,6 +276,7 @@ mod tests {
     #[test]
     fn what_starts_one_carries_its_type_and_what_never_changes() {
         let body = Apns::body(&Said {
+            app: String::new(),
             token: "ab".into(),
             event: "start",
             state: serde_json::json!({ "says": "1 waits" }),
@@ -264,5 +296,24 @@ mod tests {
         assert_eq!(aps["alert"]["title"], "1 waits for Cumulus");
         assert_eq!(aps["stale-date"], 10);
         assert!(aps.get("dismissal-date").is_none());
+    }
+
+    #[test]
+    fn each_app_is_said_to_under_its_own_topic() {
+        let at = ApnsAt {
+            bundle_id: "laye.ground.institute".into(),
+            team_id: String::new(),
+            key_id: String::new(),
+            key: std::path::PathBuf::new(),
+            development: false,
+        };
+        for (agent, app) in [
+            ("laye-island/61 plain", "laye.ground.institute"),
+            ("laye-app-island/62 plain", "app.laye.ground.institute"),
+            ("", "laye.ground.institute"),
+        ] {
+            let topic = format!("{app}.push-type.liveactivity");
+            assert_eq!(Apns::topic(&at, &app_of(agent)), topic, "{agent}");
+        }
     }
 }

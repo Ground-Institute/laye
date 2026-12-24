@@ -150,6 +150,21 @@ async fn asked(
     authorization: &str,
     body: &str,
 ) -> Result<Answer, String> {
+    asked_by("", to, host, method, path, cookie, authorization, body).await
+}
+
+/// 「[Opus 5.6] Asked by an island, which names its app as its User-Agent.」
+#[allow(clippy::too_many_arguments)]
+async fn asked_by(
+    agent: &str,
+    to: SocketAddr,
+    host: &str,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    authorization: &str,
+    body: &str,
+) -> Result<Answer, String> {
     let stream = tokio::net::TcpStream::connect(to)
         .await
         .map_err(|e| e.to_string())?;
@@ -164,6 +179,9 @@ async fn asked(
         .header("content-type", "application/json");
     if !cookie.is_empty() {
         req = req.header("cookie", cookie);
+    }
+    if !agent.is_empty() {
+        req = req.header("user-agent", agent);
     }
     if !authorization.is_empty() {
         req = req.header("authorization", authorization);
@@ -555,4 +573,48 @@ async fn a_spent_challenge_is_given_no_session() {
             .status,
         401
     );
+}
+
+// "i would have two Laye's on my phone in order to test this flow out."
+// "but we know rns will be involved here."
+// 「[Opus 5.6] A phone's token, and an activity's, is kept with the app Apple gave it to.」
+#[tokio::test]
+async fn a_token_is_kept_with_the_app_it_is_of() {
+    let store = etcd("app-of-token").await;
+    let key = laye_me::fresh();
+    let kv = laye_front::etcd::Etcd::new(
+        &store.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let at = laye("app-of-token", &store.at, vec![did(&key)], Vec::new()).await;
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    let bearer = format!("Bearer {}", given.body["session"].as_str().unwrap());
+
+    for (agent, phone, activity, app) in [
+        ("laye-island/61 x", "aa", "bb", None),
+        ("laye-app-island/62 x", "cc", "dd", Some("app.laye.ground.institute")),
+    ] {
+        let (phone, activity) = (phone.repeat(32), activity.repeat(32));
+        let starts = serde_json::json!({ "token": phone });
+        let stands =
+            serde_json::json!({ "token": activity, "waits": "laye/waits-on/x", "phone": phone });
+        for said in [starts, stands] {
+            let said = said.to_string();
+            let kept = asked_by(agent, at, RP, "POST", "/api/phones", "", &bearer, &said)
+                .await
+                .unwrap();
+            assert_eq!(kept.status, 200, "{}", kept.text);
+        }
+        for held_at in [
+            format!("/island/phones/{}/{phone}", did(&key)),
+            format!("/island/stands/{activity}"),
+        ] {
+            let held = kv.get(&held_at).await.unwrap().expect("it is not kept");
+            let held: serde_json::Value = serde_json::from_slice(&held.value).unwrap();
+            assert_eq!(held.get("app").and_then(|a| a.as_str()), app, "{held}");
+        }
+    }
 }
