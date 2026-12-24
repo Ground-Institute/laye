@@ -9,6 +9,8 @@
 //! The app hands laye the tokens Apple gives it: the phone's, to start one by,
 //! and each activity's own, to move and end it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -917,17 +919,40 @@ pub async fn waits_on_whom<'c>(
 ) -> (Vec<WaitsOn<'c>>, Vec<String>) {
     let mut failed = Vec::new();
     let mut on: Vec<WaitsOn<'c>> = Vec::new();
+    // "regardless of policy, we are being terribly inefficient"
+    // 「[Fable 5.2] Within one showing an agent's person and a route's human are each asked of etcd」
+    // 「[Fable 5.2] once: asked for every thing that waits, the same few routes were 77 of the 179」
+    // 「[Fable 5.2] reads laye-front made of q's etcd in 40 s with nobody at work (2026-12-24). What」
+    // 「[Fable 5.2] etcd did not answer is not remembered, and is asked again.」
+    let mut persons: BTreeMap<&str, String> = BTreeMap::new();
+    let mut humans: BTreeMap<String, String> = BTreeMap::new();
     for c in all
         .iter()
         .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
     {
-        for route in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
-            let person = match people::human(held.kept, &route).await {
-                Ok(id) => id,
-                Err(why) => {
-                    failed.push(why);
-                    route.clone()
+        let person = match persons.get(c.did.as_str()) {
+            Some(person) => Some(person.clone()),
+            None => {
+                let person = held.person_of_agent(&c.did).await.ok();
+                if let Some(person) = &person {
+                    persons.insert(c.did.as_str(), person.clone());
                 }
+                person
+            }
+        };
+        for route in people_shown(roots, person) {
+            let person = match humans.get(&route) {
+                Some(id) => id.clone(),
+                None => match people::human(held.kept, &route).await {
+                    Ok(id) => {
+                        humans.insert(route.clone(), id.clone());
+                        id
+                    }
+                    Err(why) => {
+                        failed.push(why);
+                        route.clone()
+                    }
+                },
             };
             match on.iter_mut().find(|(p, _, _)| *p == person) {
                 Some((_, routes, waiting)) => {
