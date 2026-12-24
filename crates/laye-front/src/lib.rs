@@ -2237,7 +2237,7 @@ async fn as_connectors(
             let query = parts.uri.query().unwrap_or_default();
             let asked = issuer::form(query);
             let id = asked.get("client_id").cloned().unwrap_or_default();
-            match known(connectors::client(etcd, &id).await)? {
+            match known(connectors::client(&laye, etcd, &id).await)? {
                 Ok(client) => connectors::authorize(&laye, &client, query),
                 Err(refused) => return Some(refused),
             }
@@ -2250,7 +2250,7 @@ async fn as_connectors(
             let journey = serde_json::from_slice::<Journey>(body).ok()?;
             let asked = issuer::form(&journey.authorize);
             let id = asked.get("client_id").cloned().unwrap_or_default();
-            match known(connectors::client(etcd, &id).await)? {
+            match known(connectors::client(&laye, etcd, &id).await)? {
                 Ok(client) => {
                     connectors::login(&laye, etcd, &client, &journey.authorize, body).await
                 }
@@ -2264,7 +2264,7 @@ async fn as_connectors(
                 .get(hyper::header::AUTHORIZATION)
                 .and_then(|v| v.to_str().ok());
             let (id, secret) = connectors::presented(authorization, &asked);
-            let client = match known(connectors::client(etcd, &id).await)? {
+            let client = match known(connectors::client(&laye, etcd, &id).await)? {
                 Ok(client) => client,
                 Err(refused) => return Some(refused),
             };
