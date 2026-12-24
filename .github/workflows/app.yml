@@ -150,6 +150,161 @@
           "run": "\"$RUNNER_TEMP/asc/bin/python\" \"$IOS_COMMON/delivered.py\" wait \"$BUILD\""
         }
       ]
+    },
+    "laye-app": {
+      "defaults": {
+        "run": {
+          "working-directory": "app"
+        }
+      },
+      "env": {},
+      "environment": "laye-app",
+      "runs-on": "xcode-27",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "name": "Xcode 27.2",
+          "run": "sudo xcode-select -s /Applications/Xcode_27.2.app\nxcodebuild -version\nxcrun --sdk iphoneos --show-sdk-version\n"
+        },
+        {
+          "id": "rust",
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "components": "clippy,llvm-tools",
+            "targets": "aarch64-apple-ios"
+          }
+        },
+        {
+          "uses": "actions/cache@v4",
+          "with": {
+            "key": "ios-xcode-27.2-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('app/Cargo.lock') }}",
+            "path": "app/target",
+            "restore-keys": "ios-xcode-27.2-${{ steps.rust.outputs.cachekey }}-"
+          }
+        },
+        {
+          "name": "ios-common v0.4.29",
+          "run": "git clone -q --depth 1 --branch v0.4.29 https://github.com/teranos/ios-common \"$RUNNER_TEMP/ios-common\"\necho \"IOS_COMMON=$RUNNER_TEMP/ios-common/apple\" >> \"$GITHUB_ENV\"\n"
+        },
+        {
+          "name": "bun 1.3.9",
+          "run": "curl -sSL -o bun.zip \"https://github.com/oven-sh/bun/releases/download/bun-v1.3.9/bun-darwin-aarch64.zip\"\nunzip -q bun.zip\necho \"$PWD/bun-darwin-aarch64\" >> \"$GITHUB_PATH\"\n"
+        },
+        {
+          "name": "This checkout is laye App",
+          "run": "python3 laye-app/become.py"
+        },
+        {
+          "env": {
+            "LAYE_SCENE": "false"
+          },
+          "name": "The page, with no scene",
+          "run": "./page.sh"
+        },
+        {
+          "name": "The lib answers for every error",
+          "run": "cargo clippy --lib --target aarch64-apple-ios -- -D warnings"
+        },
+        {
+          "env": {
+            "APPLE_API_KEY_CONTENT": "${{ secrets.APPLE_API_KEY_CONTENT }}",
+            "IOS_CERTIFICATE": "${{ secrets.IOS_CERTIFICATE }}"
+          },
+          "id": "signing",
+          "name": "Signing material",
+          "run": "if [ -n \"$IOS_CERTIFICATE\" ] && [ -n \"$APPLE_API_KEY_CONTENT\" ]; then\n  echo \"held=true\" >> \"$GITHUB_OUTPUT\"\nelse\n  echo \"::warning::no Apple signing secrets here: the app is proven, not signed\"\n  echo \"held=false\" >> \"$GITHUB_OUTPUT\"\nfi\n"
+        },
+        {
+          "env": {
+            "APPLE_API_ISSUER": "${{ secrets.APPLE_API_ISSUER }}",
+            "APPLE_API_KEY": "${{ secrets.APPLE_API_KEY }}",
+            "APPLE_API_KEY_CONTENT": "${{ secrets.APPLE_API_KEY_CONTENT }}",
+            "IOS_CERTIFICATE": "${{ secrets.IOS_CERTIFICATE }}",
+            "IOS_CERTIFICATE_PASSWORD": "${{ secrets.IOS_CERTIFICATE_PASSWORD }}"
+          },
+          "if": "steps.signing.outputs.held == 'true'",
+          "name": "App IDs, capabilities and profile at Apple",
+          "run": "python3 -m venv \"$RUNNER_TEMP/asc\"\n\"$RUNNER_TEMP/asc/bin/pip\" install --quiet 'pyjwt[crypto]' requests\n\"$RUNNER_TEMP/asc/bin/python\" \"$IOS_COMMON/apple.py\" apple.json \"$RUNNER_TEMP/profiles\"\necho \"IOS_MOBILE_PROVISION=$(base64 < \"$RUNNER_TEMP/profiles/app.mobileprovision\" | tr -d '\\n')\" >> \"$GITHUB_ENV\"\nif [ -f \"$RUNNER_TEMP/profiles/island.mobileprovision\" ]; then\n  echo \"IOS_ISLAND_MOBILE_PROVISION=$(base64 < \"$RUNNER_TEMP/profiles/island.mobileprovision\" | tr -d '\\n')\" >> \"$GITHUB_ENV\"\nfi\n"
+        },
+        {
+          "if": "steps.signing.outputs.held == 'true'",
+          "name": "Fetch tauri-cli 2.13.0",
+          "run": "curl -sSL -o cargo-tauri.zip https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.0/cargo-tauri-aarch64-apple-darwin.zip\nmkdir -p \"$HOME/.cargo/bin\"\nunzip -o -q cargo-tauri.zip -d \"$HOME/.cargo/bin\"\nrm cargo-tauri.zip\ncargo tauri --version\n"
+        },
+        {
+          "if": "steps.signing.outputs.held == 'true'",
+          "name": "The Xcode project",
+          "run": "cargo tauri ios init"
+        },
+        {
+          "env": {
+            "APPLE_DEVELOPMENT_TEAM": "${{ secrets.APPLE_DEVELOPMENT_TEAM }}",
+            "ISLAND": "${{ runner.temp }}/ios-common/island",
+            "ISLAND_NODE": "https://laye.ground.institute",
+            "ISLAND_SENTRY_DSN": "${{ vars.ISLAND_SENTRY_DSN }}",
+            "ISLAND_SERVICE_PHONE": "",
+            "ISLAND_SERVICE_SECRET": "",
+            "ISLAND_SERVICE_URL": "",
+            "PROVISIONING_PROFILE": "laye App"
+          },
+          "if": "steps.signing.outputs.held == 'true'",
+          "name": "Sign against the profile, not an account",
+          "run": "python3 \"$IOS_COMMON/ios-project.py\" gen/apple/project.yml"
+        },
+        {
+          "if": "steps.signing.outputs.held == 'true'",
+          "name": "Generate the signed Xcode project",
+          "run": "cd gen/apple && xcodegen generate"
+        },
+        {
+          "env": {
+            "APPLE_DEVELOPMENT_TEAM": "${{ secrets.APPLE_DEVELOPMENT_TEAM }}",
+            "IOS_CERTIFICATE": "${{ secrets.IOS_CERTIFICATE }}",
+            "IOS_CERTIFICATE_PASSWORD": "${{ secrets.IOS_CERTIFICATE_PASSWORD }}"
+          },
+          "if": "steps.signing.outputs.held == 'true'",
+          "name": "Build the signed IPA",
+          "run": "cargo tauri ios build --archive-only --build-number ${{ github.run_number }}\npython3 \"$IOS_COMMON/export-island.py\"\n"
+        },
+        {
+          "id": "ipa",
+          "if": "steps.signing.outputs.held == 'true'",
+          "name": "Locate the IPA",
+          "run": "found=$(find gen -name '*.ipa' -type f | head -1)\ntest -n \"$found\" || { find gen/apple/build -type f 2>/dev/null; echo \"no ipa produced\"; exit 1; }\necho \"path=$PWD/$found\" >> \"$GITHUB_OUTPUT\"\n"
+        },
+        {
+          "if": "steps.signing.outputs.held == 'true'",
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "ipa-laye-app",
+            "path": "${{ steps.ipa.outputs.path }}"
+          }
+        },
+        {
+          "env": {
+            "APPLE_API_ISSUER": "${{ secrets.APPLE_API_ISSUER }}",
+            "APPLE_API_KEY": "${{ secrets.APPLE_API_KEY }}",
+            "APPLE_API_KEY_CONTENT": "${{ secrets.APPLE_API_KEY_CONTENT }}",
+            "APPLE_APP_ID": "${{ vars.APPLE_APP_ID }}",
+            "IPA": "${{ steps.ipa.outputs.path }}"
+          },
+          "if": "steps.signing.outputs.held == 'true' && vars.APPLE_APP_ID != '' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')",
+          "name": "Upload to TestFlight",
+          "run": "sh \"$IOS_COMMON/upload.sh\" \"$IPA\" >> \"$GITHUB_ENV\""
+        },
+        {
+          "env": {
+            "APPLE_API_ISSUER": "${{ secrets.APPLE_API_ISSUER }}",
+            "APPLE_API_KEY": "${{ secrets.APPLE_API_KEY }}",
+            "APPLE_API_KEY_CONTENT": "${{ secrets.APPLE_API_KEY_CONTENT }}"
+          },
+          "if": "steps.signing.outputs.held == 'true' && vars.APPLE_APP_ID != '' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')",
+          "name": "Delivered to testers",
+          "run": "\"$RUNNER_TEMP/asc/bin/python\" \"$IOS_COMMON/delivered.py\" wait \"$BUILD\""
+        }
+      ]
     }
   },
   "name": "app",

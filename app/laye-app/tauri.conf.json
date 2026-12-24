@@ -1,0 +1,19 @@
+{
+  "productName": "laye App",
+  "identifier": "app.laye.ground.institute",
+  "plugins": {
+    "deep-link": {
+      "mobile": [{ "scheme": ["laye-app"] }],
+      "desktop": { "schemes": ["laye-app"] }
+    }
+  },
+  "build": {
+    "beforeBuildCommand": "sh -c 'LAYE_SCENE=false exec \"$(git rev-parse --show-toplevel)/app/page.sh\"'",
+    "beforeDevCommand": "sh -c 'LAYE_SCENE=false exec \"$(git rev-parse --show-toplevel)/app/page.sh\"'"
+  },
+  "app": {
+    "windows": [
+      { "title": "laye App", "width": 430, "height": 860, "resizable": true }
+    ]
+  }
+}

@@ -22,6 +22,19 @@ cargo tauri ios build
 `scene.sh` builds the scene to wasm into `web/scene/` before each of them,
 with the wasm-bindgen CLI at the version `crates/laye-scene` pins, from nix.
 
+## laye App
+
+"i would have two Laye's on my phone in order to test this flow out."
+"and i want to shed bevy"
+
+「[Opus 5.6] The same app with no scene, under an identity of its own, so it stands beside laye on one phone. What differs is `laye-app/`.」
+
+```
+cargo tauri dev --config laye-app/tauri.conf.json
+```
+
+「[Opus 5.6] Its Apple ID is `APPLE_APP_ID` of this repo's environment `laye-app`.」
+
 ## What the node has to name
 
 The ceremony sends the app back to `laye://door`. A node returns a ceremony
