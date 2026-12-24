@@ -2150,7 +2150,7 @@ fn as_laye(
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
         "/laye/roots" if post => laye.roots(body),
-        "/laye/invitations" | "/laye/invitations/withdraw" => {
+        "/laye/invitations" | "/laye/invitations/withdraw" | "/laye/invitations/qr" => {
             // "and i own the invites"
             // A root's own key, or a root in its passkey session at laye's page.
             let signer = match signer_of(inner, parts) {
@@ -2162,6 +2162,10 @@ fn as_laye(
                 ("/laye/invitations", true, _) => laye.invitations(signer.as_deref()),
                 ("/laye/invitations", _, true) => laye.invite(signer.as_deref(), body),
                 ("/laye/invitations/withdraw", _, true) => laye.withdraw(signer.as_deref(), body),
+                // "i want both link and qr code and mail"
+                ("/laye/invitations/qr", true, _) => {
+                    laye.qr(signer.as_deref(), parts.uri.query().unwrap_or_default())
+                }
                 _ => return None,
             }
         }
@@ -3910,7 +3914,9 @@ async fn mailed(inner: &Inner, answered: Response<Body>) -> Response<Body> {
     let Ok(inv) = serde_json::from_slice::<invitations::Invitation>(&made) else {
         return json(StatusCode::OK, made);
     };
-    let mut told = serde_json::json!(inv);
+    // 「[Fable 5.2] The answer as laye made it, with its link when it is one.」
+    let mut told = serde_json::from_slice::<serde_json::Value>(&made)
+        .unwrap_or_else(|_| serde_json::json!(inv));
     if let Some(asked) = mail::invited(&inv, &inner.config.issuer)
         && let Some(fields) = told.as_object_mut()
     {

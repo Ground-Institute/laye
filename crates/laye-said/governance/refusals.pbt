@@ -530,12 +530,67 @@ control {
 
 control {
   name: "an-invitation-is-accounts-provider-account-email"
-  msg: `an invitation is {"accounts": [{"provider", "account"}], "email"}`
+  msg: `an invitation is {"accounts": [{"provider", "account"}], "email"}, or a link: {"seats", "email"}`
 }
 
 control {
   name: "a-withdrawal-is-id"
-  msg: `a withdrawal is {"id"}`
+  msg: `a withdrawal is {"id"}, or {"id", "account"} for one who claimed a link`
+}
+
+control {
+  name: "a-link-has-at-least-one-seat"
+  msg: "an invitation link lets at least one person claim it"
+}
+
+control {
+  name: "a-link-names-no-accounts"
+  msg: "an invitation names the accounts it lets in, or is a link with seats, not both"
+}
+
+control {
+  name: "laye-holds-no-such-link"
+  msg: "laye holds no invitation link with the code this browser carries"
+}
+
+control {
+  name: "the-link-was-withdrawn"
+  msg: "the invitation link this browser carries was withdrawn"
+}
+
+control {
+  name: "a-link-is-claimed-by-an-account"
+  msg: "an invitation link is claimed by signing in with an account, and none was proven"
+}
+
+control {
+  name: "was-kicked-from-this-link"
+  msg: "${account} was kicked from this invitation link"
+}
+
+control {
+  name: "every-seat-of-the-link-is-taken"
+  msg: "the invitation link let ${seats} in, and every one of them is taken"
+}
+
+control {
+  name: "claimed-no-seat-of-invitation"
+  msg: "${account} claimed no seat of invitation ${id}"
+}
+
+control {
+  name: "is-kicked-from-invitation-already"
+  msg: "${account} is kicked from invitation ${id} already"
+}
+
+control {
+  name: "invitation-is-no-link"
+  msg: "invitation ${id} is no link: it names the accounts it lets in"
+}
+
+control {
+  name: "the-link-was-not-drawn-as-a-qr-code"
+  msg: "the invitation link was not drawn as a QR code: ${error}"
 }
 
 control {

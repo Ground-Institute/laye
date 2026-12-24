@@ -267,6 +267,18 @@ fn friend_holding(w: &World, provider: &str, account: &str) -> (laye_me::Keypair
 /// The friend comes through the node to laye's screen and signs in. Some is
 /// the token the node is handed, None is laye refusing.
 async fn signs_in(w: &World, device: &laye_me::Keypair, binding: &SignedBinding) -> Option<String> {
+    signs_in_holding(w, device, binding, None).await.ok()
+}
+
+// "invitation link with max x who can claim"
+/// The friend signs in, their browser holding the code of an invitation link
+/// when it was opened by one. Err is what laye refused them with.
+async fn signs_in_holding(
+    w: &World,
+    device: &laye_me::Keypair,
+    binding: &SignedBinding,
+    invite: Option<&str>,
+) -> Result<String, String> {
     use sha2::Digest;
     let challenge = B64URL.encode(sha2::Sha256::digest(VERIFIER.as_bytes()));
     let authorize = form(&[
@@ -286,10 +298,12 @@ async fn signs_in(w: &World, device: &laye_me::Keypair, binding: &SignedBinding)
         "challenge": said,
         "bindings": [binding],
         "authorize": authorize,
+        "invite": invite,
     });
     let (status, went) = ask(w.at, "POST", "/laye/login", None, login.to_string()).await;
     if status != 200 {
-        return None;
+        let refused: serde_json::Value = serde_json::from_str(&went).unwrap();
+        return Err(refused["error_description"].as_str().unwrap().to_string());
     }
     let went: serde_json::Value = serde_json::from_str(&went).unwrap();
     let location = went["redirect"].as_str().unwrap();
@@ -318,7 +332,38 @@ async fn signs_in(w: &World, device: &laye_me::Keypair, binding: &SignedBinding)
     )
     .await;
     let token: serde_json::Value = serde_json::from_str(&token).unwrap();
-    Some(token["access_token"].as_str().unwrap().to_string())
+    Ok(token["access_token"].as_str().unwrap().to_string())
+}
+
+/// The root makes a link that this many may claim. What laye answers, and the
+/// code the link carries.
+async fn links(w: &World, seats: u32) -> (serde_json::Value, String) {
+    let (status, said) = ask(
+        w.at,
+        "POST",
+        "/laye/invitations",
+        Some(signed_by(&w.root)),
+        serde_json::json!({ "seats": seats }).to_string(),
+    )
+    .await;
+    assert_eq!(status, 200, "{said}");
+    let inv: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let code = inv["code"].as_str().unwrap().to_string();
+    (inv, code)
+}
+
+/// The root kicks one who claimed a link.
+async fn kicks(w: &World, id: &str, account: &str) -> u16 {
+    let asked = serde_json::json!({ "id": id, "account": account });
+    ask(
+        w.at,
+        "POST",
+        "/laye/invitations/withdraw",
+        Some(signed_by(&w.root)),
+        asked.to_string(),
+    )
+    .await
+    .0
 }
 
 /// What laye tells the node a token is.
@@ -481,4 +526,153 @@ async fn a_session_that_is_not_a_root_invites_nobody() {
     assert_eq!(status, 403);
     let (status, _) = in_session(&w, &friend, "/laye/invitations", None).await;
     assert_eq!(status, 403);
+}
+
+// "invitation link with max x who can claim"
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_lets_in_as_many_as_may_claim_it_and_nobody_after() {
+    let w = world("link").await;
+    let (inv, code) = links(&w, 2).await;
+    assert_eq!(inv["link"], format!("{ISSUER}/?invite={code}"));
+    assert_eq!(inv["seats_left"], 2);
+
+    let (first, hers) = friend_holding(&w, "github", "github:1");
+    let token = signs_in_holding(&w, &first, &hers, Some(&code))
+        .await
+        .expect("the first to open the link was not let in");
+    let said = who_is(&w, &token).await;
+    assert_eq!(said["sub"], "github:1");
+    assert_eq!(said["level"], "USER");
+
+    let (second, his) = friend_holding(&w, "google", "google:2");
+    signs_in_holding(&w, &second, &his, Some(&code))
+        .await
+        .expect("the second to open the link was not let in");
+
+    let (third, theirs) = friend_holding(&w, "github", "github:3");
+    assert_eq!(
+        signs_in_holding(&w, &third, &theirs, Some(&code)).await,
+        Err("the invitation link let 2 in, and every one of them is taken".into())
+    );
+
+    // Who claimed a seat comes in again by the account alone, on another browser.
+    let (again, hers) = friend_holding(&w, "github", "github:1");
+    signs_in_holding(&w, &again, &hers, None)
+        .await
+        .expect("one who claimed the link was not let in again");
+
+    let (_, listed) = ask(
+        w.at,
+        "GET",
+        "/laye/invitations",
+        Some(signed_by(&w.root)),
+        String::new(),
+    )
+    .await;
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    let held = &listed["invitations"][0];
+    assert_eq!(held["state"], "full");
+    assert_eq!(held["seats_left"], 0);
+    assert_eq!(held["claimed"][0]["account"], "github:1");
+    assert_eq!(held["claimed"][1]["account"], "google:2");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_lets_in_nobody_who_does_not_hold_its_code() {
+    let w = world("link-no-code").await;
+    links(&w, 5).await;
+    let (device, binding) = friend_holding(&w, "github", "github:1");
+    assert_eq!(
+        signs_in_holding(&w, &device, &binding, None).await,
+        Err("nothing presented is a root, or an account a root invited".into())
+    );
+    assert_eq!(
+        signs_in_holding(&w, &device, &binding, Some("not-the-code")).await,
+        Err("laye holds no invitation link with the code this browser carries".into())
+    );
+}
+
+// "and i can kick anyone off for whatever reason"
+#[tokio::test(flavor = "multi_thread")]
+async fn root_kicks_one_who_claimed_a_link_and_the_others_stay() {
+    let w = world("link-kick").await;
+    let (inv, code) = links(&w, 3).await;
+    let id = inv["id"].as_str().unwrap();
+    let (first, hers) = friend_holding(&w, "github", "github:1");
+    let out = signs_in_holding(&w, &first, &hers, Some(&code)).await.unwrap();
+    let (second, his) = friend_holding(&w, "github", "github:2");
+    let stays = signs_in_holding(&w, &second, &his, Some(&code)).await.unwrap();
+
+    assert_eq!(kicks(&w, id, "github:1").await, 200);
+    assert_eq!(who_is(&w, &out).await["active"], false);
+    assert_eq!(who_is(&w, &stays).await["active"], true);
+    assert_eq!(
+        signs_in_holding(&w, &first, &hers, Some(&code)).await,
+        Err("github:1 was kicked from this invitation link".into())
+    );
+    assert_eq!(kicks(&w, id, "github:1").await, 400, "kicked twice");
+    assert_eq!(kicks(&w, id, "github:9").await, 400, "never claimed it");
+
+    // The seat a kicked one took stays taken: one is left of three.
+    let (third, theirs) = friend_holding(&w, "github", "github:3");
+    signs_in_holding(&w, &third, &theirs, Some(&code)).await.unwrap();
+    let (fourth, last) = friend_holding(&w, "github", "github:4");
+    assert!(signs_in_holding(&w, &fourth, &last, Some(&code)).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn root_closes_a_link_and_everyone_it_let_in_is_out() {
+    let w = world("link-close").await;
+    let (inv, code) = links(&w, 3).await;
+    let (first, hers) = friend_holding(&w, "github", "github:1");
+    let token = signs_in_holding(&w, &first, &hers, Some(&code)).await.unwrap();
+
+    assert_eq!(withdraw(&w, inv["id"].as_str().unwrap()).await, 200);
+    assert_eq!(who_is(&w, &token).await["active"], false);
+    let (second, his) = friend_holding(&w, "github", "github:2");
+    assert_eq!(
+        signs_in_holding(&w, &second, &his, Some(&code)).await,
+        Err("the invitation link this browser carries was withdrawn".into())
+    );
+    assert!(signs_in_holding(&w, &first, &hers, None).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_has_seats_and_names_no_accounts() {
+    let w = world("link-shape").await;
+    for asked in [
+        serde_json::json!({ "seats": 0 }),
+        serde_json::json!({ "seats": 2, "accounts": [{ "provider": "github", "account": "github:42" }] }),
+        serde_json::json!({}),
+    ] {
+        let (status, said) = ask(
+            w.at,
+            "POST",
+            "/laye/invitations",
+            Some(signed_by(&w.root)),
+            asked.to_string(),
+        )
+        .await;
+        assert_eq!(status, 400, "{asked}: {said}");
+    }
+}
+
+// "i want both link and qr code and mail"
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_is_shown_the_link_as_a_qr_code() {
+    let w = world("link-qr").await;
+    let (inv, _) = links(&w, 1).await;
+    let at = format!("/laye/invitations/qr?id={}", inv["id"].as_str().unwrap());
+    let (status, svg) = ask(w.at, "GET", &at, Some(signed_by(&w.root)), String::new()).await;
+    assert_eq!(status, 200, "{svg}");
+    assert!(svg.contains("<svg"), "{svg}");
+
+    let stranger = laye_me::fresh();
+    let (status, _) = ask(w.at, "GET", &at, Some(signed_by(&stranger)), String::new()).await;
+    assert_eq!(status, 403, "only a root is shown it");
+
+    let (_, named) = invite(&w, &w.root, "github", "github:42").await;
+    let at = format!("/laye/invitations/qr?id={}", named["id"].as_str().unwrap());
+    let (status, said) = ask(w.at, "GET", &at, Some(signed_by(&w.root)), String::new()).await;
+    assert_eq!(status, 400, "{said}");
 }
