@@ -986,3 +986,102 @@ async fn what_waits_for_an_agent_is_released_into_its_fork() {
         "what waits for the fork itself waits on"
     );
 }
+
+// "regardless of policy, we are being terribly inefficient"
+//
+// 「[Fable 5.2] The reads etcd says it has begun, by its own count (/metrics).」
+async fn reads(etcd: &Etcd) -> u64 {
+    let at: SocketAddr = etcd.at.trim_start_matches("http://").parse().unwrap();
+    let said = ask(at, "127.0.0.1", "GET", "/metrics", "", "")
+        .await
+        .unwrap();
+    let counted: Vec<u64> = said
+        .text
+        .lines()
+        .filter(|l| l.starts_with("grpc_server_started_total{"))
+        .filter(|l| {
+            l.contains("grpc_method=\"Range\"") && l.contains("grpc_service=\"etcdserverpb.KV\"")
+        })
+        .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(
+        counted.len(),
+        1,
+        "etcd's metrics do not count its reads:\n{}",
+        said.text
+    );
+    counted[0]
+}
+
+// "It's like our net in and out for QNTX is quite high, and i dont know what it's for when not a lot is being done."
+//
+// 「[Fable 5.2] Who each thing waits on is asked of etcd at every showing, every 15 s with nobody at」
+// 「[Fable 5.2] work, and etcd's leader asks every member before it answers one read. What more」
+// 「[Fable 5.2] waits for the same agent, reached by the same routes, is nothing more to ask.」
+#[tokio::test]
+async fn what_more_waits_for_an_agent_asks_etcd_nothing_more_of_who_it_waits_on() {
+    let etcd = etcd("asked-once").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let put =
+        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec());
+    kv.txn(
+        &[],
+        vec![
+            put(&format!("/routes/{PERSON}"), "one"),
+            put("/routes/github:1", "one"),
+            put("/routes/github:2", "another"),
+        ],
+    )
+    .await
+    .unwrap();
+    let roots = ["github:1".to_string(), "github:2".to_string()];
+
+    says(&held, "did:key:z6MkAlder", "Alder", "the build is green", 1_795_000_000).await;
+    let all = held.all().await.unwrap();
+    let before = reads(&etcd).await;
+    let (_, failed) = laye_front::island::waits_on_whom(&held, &all, &roots).await;
+    let for_one = reads(&etcd).await - before;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert!(for_one > 0, "etcd counted no read of who one thing waits on");
+
+    for (did, from) in [
+        ("did:key:z6MkBirch", "Birch"),
+        ("did:key:z6MkCedar", "Cedar"),
+        ("did:key:z6MkDogwood", "Dogwood"),
+    ] {
+        says(&held, did, from, "the build is green", 1_795_000_000).await;
+    }
+    let all = held.all().await.unwrap();
+    assert_eq!(all.iter().filter(|c| !c.waiting.is_empty()).count(), 4);
+    let before = reads(&etcd).await;
+    let (on, failed) = laye_front::island::waits_on_whom(&held, &all, &roots).await;
+    let for_four = reads(&etcd).await - before;
+    assert!(failed.is_empty(), "{failed:?}");
+
+    let mut people: Vec<(&str, Vec<&str>, usize)> = on
+        .iter()
+        .map(|(person, routes, waiting)| {
+            (
+                person.as_str(),
+                routes.iter().map(String::as_str).collect(),
+                waiting.len(),
+            )
+        })
+        .collect();
+    people.sort();
+    assert_eq!(
+        people,
+        vec![
+            ("another", vec!["github:2"], 4),
+            ("one", vec!["github:1", PERSON], 4),
+        ]
+    );
+    assert_eq!(
+        for_four, for_one,
+        "four things wait for one agent where one did: etcd was read {for_four} times where it was {for_one}"
+    );
+}
