@@ -2,8 +2,7 @@
   "profile": "laye App",
   "ids": {
     "": [
-      "PUSH_NOTIFICATIONS",
-      "USERNOTIFICATIONS_TIMESENSITIVE"
+      "PUSH_NOTIFICATIONS"
     ],
     ".island": []
   },
