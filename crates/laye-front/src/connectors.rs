@@ -283,8 +283,8 @@ pub async fn login(
     )
 }
 
-/// A connector coming for its token: with its secret, or, one that arrives
-/// as itself, with none.
+/// 「[Fable 5.2] A connector coming for its token: with its secret, or, one that arrives」
+/// 「[Fable 5.2] as itself, with none.」
 pub async fn token(
     laye: &Laye<'_>,
     etcd: &Etcd,
