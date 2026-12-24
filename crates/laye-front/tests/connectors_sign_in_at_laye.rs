@@ -36,11 +36,11 @@ const CLIENT: &str = "did:key:z6MkConnectorClaudeStandsHere";
 const BACK: &str = "https://claude.example/api/mcp/auth_callback";
 const SECRET: &str = "qntx_the-connector-s-secret";
 const VERIFIER: &str = "a-verifier-only-the-connector-holds-0123456789";
-/// Laye's own connector, as the node minted it.
+/// 「[Fable 5.2] Laye's own connector, as the node minted it.」
 const LAYES: &str = "did:key:z6MkConnectorLayeStandsHere";
-/// The id Claude names itself with when it arrives: its document.
+/// 「[Fable 5.2] The id Claude names itself with when it arrives: its document.」
 const DOCUMENT: &str = "https://claude.example/oauth/its-document.json";
-/// The id of its second document, the one it signs an assertion as.
+/// 「[Fable 5.2] The id of its second document, the one it signs an assertion as.」
 const SIGNING: &str = "https://claude.example/oauth/its-document.json/confidential_client";
 
 struct Etcd {
@@ -130,7 +130,7 @@ struct Answer {
     status: u16,
     body: serde_json::Value,
     text: String,
-    /// Its WWW-Authenticate, when it carries one.
+    /// 「[Fable 5.2] Its WWW-Authenticate, when it carries one.」
     told: String,
 }
 
@@ -227,11 +227,11 @@ struct At {
 /// A laye on this etcd that issues for one connector, ROOT's, whose tokens
 /// are for the node.
 async fn laye(name: &str, store: &Etcd, roots: Vec<String>) -> At {
-    // The node behind this laye never answers.
+    // 「[Fable 5.2] The node behind this laye never answers.」
     laye_in_front_of(name, store, roots, free_addr().await).await
 }
 
-/// The same, in front of the node at `qntx`.
+/// 「[Fable 5.2] The same, in front of the node at `qntx`.」
 async fn laye_in_front_of(name: &str, store: &Etcd, roots: Vec<String>, qntx: SocketAddr) -> At {
     let node = laye_me::fresh();
     let dir = scratch(name);
@@ -314,7 +314,7 @@ fn journey_as(client: &str) -> String {
     journey_for(client, &format!("{NODE_AT}/mcp"))
 }
 
-/// The journey of a connector added by the address `resource`.
+/// 「[Fable 5.2] The journey of a connector added by the address `resource`.」
 fn journey_for(client: &str, resource: &str) -> String {
     let challenge = B64URL.encode(Sha256::digest(VERIFIER.as_bytes()));
     form(&[
@@ -570,7 +570,7 @@ async fn a_refresh_token_laye_did_not_issue_goes_on_to_the_node() {
     );
 }
 
-/// A connector kept in etcd, as laye keeps one.
+/// 「[Fable 5.2] A connector kept in etcd, as laye keeps one.」
 async fn kept(store: &Etcd, id: &str, client: &serde_json::Value) {
     let etcd_at: SocketAddr = store.at.trim_start_matches("http://").parse().unwrap();
     let put = serde_json::json!({
@@ -590,8 +590,8 @@ async fn kept(store: &Etcd, id: &str, client: &serde_json::Value) {
     assert_eq!(kept.status, 200, "{}", kept.text);
 }
 
-/// What a connector with no secret asks the token endpoint: its id in the
-/// form, and no Authorization.
+/// 「[Fable 5.2] What a connector with no secret asks the token endpoint: its id in the」
+/// 「[Fable 5.2] form, and no Authorization.」
 async fn with_no_secret(at: &At, asked: &[(&str, &str)]) -> Answer {
     ask(at.laye, RP, "POST", "/auth/token", "", &form(asked))
         .await
@@ -675,7 +675,7 @@ async fn claude_arrives_as_itself_and_is_asked_for_no_secret() {
     let access = given.body["access_token"].as_str().unwrap().to_string();
     let refresh = given.body["refresh_token"].as_str().unwrap().to_string();
 
-    // The node is told the client it minted, and what that client holds.
+    // 「[Fable 5.2] The node is told the client it minted, and what that client holds.」
     let who = introspected(&at, &access).await;
     assert_eq!(who.body["active"], true, "{}", who.text);
     assert_eq!(who.body["client_id"], LAYES);
@@ -694,7 +694,7 @@ async fn claude_arrives_as_itself_and_is_asked_for_no_secret() {
     .await;
     assert_eq!(next.status, 200, "{}", next.text);
 
-    // The verifier is what a code is held to.
+    // 「[Fable 5.2] The verifier is what a code is held to.」
     let code = signed_in_as(&at, &root, DOCUMENT)
         .await
         .unwrap_or_else(|a| panic!("{}", a.text));
@@ -715,7 +715,7 @@ async fn claude_arrives_as_itself_and_is_asked_for_no_secret() {
     assert_eq!(another.status, 400, "{}", another.text);
     assert_eq!(another.body["error"], "invalid_grant");
 
-    // By the id the node minted it under, it is still asked for its secret.
+    // 「[Fable 5.2] By the id the node minted it under, it is still asked for its secret.」
     let code = signed_in_as(&at, &root, LAYES)
         .await
         .unwrap_or_else(|a| panic!("{}", a.text));
@@ -736,14 +736,14 @@ async fn claude_arrives_as_itself_and_is_asked_for_no_secret() {
 
 // Claude "can instead present a second metadata document, whose URL ends in
 // `/confidential_client`, and authenticate with a signed client assertion"
-// (claude.com/docs/connectors/building/authentication).
+// 「[Fable 5.2] (claude.com/docs/connectors/building/authentication).」
 #[tokio::test]
 async fn claude_arriving_as_the_one_that_signs_is_held_to_the_verifier_too() {
     let store = etcd("signs").await;
     let root = laye_me::fresh();
     let at = laye("signs", &store, vec![did(&root)]).await;
-    // The client it is at the node is kept too: the node is told its label
-    // and its namespace from that one.
+    // 「[Fable 5.2] The client it is at the node is kept too: the node is told its label」
+    // 「[Fable 5.2] and its namespace from that one.」
     let layes = serde_json::json!({
         "did": LAYES,
         "label": "laye",
@@ -757,7 +757,7 @@ async fn claude_arriving_as_the_one_that_signs_is_held_to_the_verifier_too() {
     let mut arrives = layes.clone();
     arrives["arrives"] = true.into();
     kept(&store, SIGNING, &arrives).await;
-    // Its assertion names it and nothing else in the request does.
+    // 「[Fable 5.2] Its assertion names it and nothing else in the request does.」
     let assertion = format!(
         "{}.{}.{}",
         B64URL.encode(r#"{"alg":"ES256","typ":"JWT"}"#),
@@ -808,9 +808,9 @@ async fn claude_arriving_as_the_one_that_signs_is_held_to_the_verifier_too() {
     assert_eq!(another.body["error"], "invalid_grant");
 }
 
-// QNTX server/auth/auth.go: a token through a client the node holds no record
-// of is admitted as the person. So one that arrives stands for a client that
-// is kept by its did, and without it the node is told the token is nobody's.
+// 「[Fable 5.2] QNTX server/auth/auth.go: a token through a client the node holds no record」
+// 「[Fable 5.2] of is admitted as the person. So one that arrives stands for a client that」
+// 「[Fable 5.2] is kept by its did, and without it the node is told the token is nobody's.」
 #[tokio::test]
 async fn one_that_arrives_for_a_client_laye_does_not_keep_is_nobodys_to_the_node() {
     let store = etcd("unkept").await;
@@ -887,12 +887,12 @@ async fn roots_client_never_arrives_without_its_secret() {
     assert_eq!(page.body["error"], "invalid_client");
 }
 
-/// What the node says of where it is, to a connector it does not know yet.
+/// 「[Fable 5.2] What the node says of where it is, to a connector it does not know yet.」
 const THE_NODES_OWN: &str =
     "Bearer resource_metadata=\"https://api.q.example/.well-known/oauth-protected-resource\"";
 
-/// A node that asks every caller who it is, and says where the node is, as
-/// QNTX answers an unsigned connector.
+/// 「[Fable 5.2] A node that asks every caller who it is, and says where the node is, as」
+/// 「[Fable 5.2] QNTX answers an unsigned connector.」
 async fn a_node_asking_who() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -935,7 +935,7 @@ async fn a_connector_added_at_layes_own_name_is_told_of_that_address_and_signs_i
     .await;
     let added_by = format!("{AT_RP}/mcp/laye");
 
-    // The node's 401 comes back through laye, naming the address it was added by.
+    // 「[Fable 5.2] The node's 401 comes back through laye, naming the address it was added by.」
     let unsigned = ask(at.laye, RP, "POST", "/mcp/laye", "", "{}")
         .await
         .unwrap();
@@ -963,14 +963,14 @@ async fn a_connector_added_at_layes_own_name_is_told_of_that_address_and_signs_i
         serde_json::json!([AT_RP])
     );
 
-    // At the node's own name the node's answer stands as it came.
+    // 「[Fable 5.2] At the node's own name the node's answer stands as it came.」
     let at_the_node = ask(at.laye, "api.q.example", "POST", "/mcp/laye", "", "{}")
         .await
         .unwrap();
     assert_eq!(at_the_node.status, 401, "{}", at_the_node.text);
     assert_eq!(at_the_node.told, THE_NODES_OWN);
 
-    // laye signs it in for that address.
+    // 「[Fable 5.2] laye signs it in for that address.」
     let page = ask(
         at.laye,
         RP,
@@ -998,7 +998,7 @@ async fn a_connector_added_at_layes_own_name_is_told_of_that_address_and_signs_i
     .await;
     assert_eq!(given.status, 200, "{}", given.text);
 
-    // And for no address that is neither the node's nor laye's.
+    // 「[Fable 5.2] And for no address that is neither the node's nor laye's.」
     let elsewhere = ask(
         at.laye,
         RP,
