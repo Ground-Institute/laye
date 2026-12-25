@@ -880,7 +880,7 @@ fn touches(c: &Collected, act: &Act) -> bool {
         Act::Release { .. } | Act::Cancel { id: None } | Act::Hold { .. } | Act::Later => {
             !c.waiting.is_empty()
         }
-        Act::Dismiss => c.turning.iter().any(|t| !t.ended.is_empty()),
+        Act::Dismiss => !c.turning.is_empty(),
         Act::Choose { .. } | Act::Next => c.waiting.iter().any(|s| s.asked.is_some()),
     }
 }
@@ -1278,13 +1278,22 @@ impl<K: Store> Collections<'_, K> {
                     }
                 }
                 Act::Dismiss => {
-                    if !held.turning.iter().any(|t| !t.ended.is_empty()) {
+                    if held.turning.is_empty() {
                         return Err(not_done(
                             crate::governance::say("no-turn-of-has-ended-to-dismiss", &[("to", &held.to.to_string())]),
                             "",
                         ));
                     }
-                    held.turning.retain(|t| t.ended.is_empty());
+                    // "im seeing the room wake one"
+                    // "and i cant get rid of it"
+                    //
+                    // 「[Opus 5.6] A node that ends while the turn runs never says how it ended, so a turn」
+                    // 「[Opus 5.6] that runs is dismissed as well: after those that ended, which are seen first.」
+                    if held.turning.iter().any(|t| !t.ended.is_empty()) {
+                        held.turning.retain(|t| t.ended.is_empty());
+                    } else {
+                        held.turning.clear();
+                    }
                 }
                 Act::Edit { id, says } => {
                     let one = held

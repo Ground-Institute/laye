@@ -485,14 +485,11 @@ fn turn_title(c: &Collected, t: &Turning) -> String {
 fn turn(id: &str, c: &Collected, t: &Turning, more: usize) -> serde_json::Value {
     let to = goes_to(c);
     let at = |stamped: &str| stamped.get(11..16).unwrap_or_default().to_string();
-    let (mut lines, options) = if t.ended.is_empty() {
-        (
-            vec![format!(
-                "released to {to} · its turn runs since {} UTC",
-                at(&t.since)
-            )],
-            serde_json::json!([]),
-        )
+    let mut lines = if t.ended.is_empty() {
+        vec![format!(
+            "released to {to} · its turn runs since {} UTC",
+            at(&t.since)
+        )]
     } else {
         let goes = crate::collected::stamp(crate::collected::secs(&t.ended) + STANDS_ANSWERED);
         let mut lines = vec![format!(
@@ -503,13 +500,13 @@ fn turn(id: &str, c: &Collected, t: &Turning, more: usize) -> serde_json::Value 
         if t.state != "TASK_STATE_COMPLETED" && !t.answered.is_empty() {
             lines.push(line(&first_sentence(&t.answered), 90));
         }
-        (
-            lines,
-            serde_json::json!([
-                { "label": DISMISS, "means": "yes", "steps": [{ "says": "dismissed" }] },
-            ]),
-        )
+        lines
     };
+    // "im seeing the room wake one"
+    // "and i cant get rid of it"
+    let options = serde_json::json!([
+        { "label": DISMISS, "means": "yes", "steps": [{ "says": "dismissed" }] },
+    ]);
     if more > 0 {
         lines.push(format!("and {more} more waiting"));
     }
@@ -1640,7 +1637,9 @@ mod cases {
             one["says"],
             "released to Node Agent on t.localhost · its turn runs since 09:56 UTC"
         );
-        assert_eq!(one["options"], serde_json::json!([]));
+        // "im seeing the room wake one"
+        // "and i cant get rid of it"
+        assert_eq!(one["options"][0]["label"], DISMISS);
     }
 
     // "and i see the first sentence of the last message of an agent in the live activity as the last thing"
