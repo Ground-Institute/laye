@@ -536,7 +536,7 @@ async fn a_session_that_is_not_a_root_invites_nobody() {
 async fn a_link_lets_in_as_many_as_may_claim_it_and_nobody_after() {
     let w = world("link").await;
     let (inv, code) = links(&w, 2).await;
-    assert_eq!(inv["link"], format!("{ISSUER}/?invite={code}"));
+    assert_eq!(inv["link"], format!("{ISSUER}/invite?invite={code}"));
     assert_eq!(inv["seats_left"], 2);
 
     let (first, hers) = friend_holding(&w, "github", "github:1");
@@ -701,4 +701,55 @@ async fn a_root_makes_a_link_from_the_app() {
     assert_eq!(status, 403);
     let (status, _) = in_session(&w, "Bearer nothing", "/laye/invitations", None).await;
     assert_eq!(status, 401);
+}
+
+/// 「[Opus 5.6] What laye tells whoever opened a link, before they sign in.」
+async fn opened(w: &World, code: &str) -> (u16, serde_json::Value) {
+    let at = format!("/laye/invitations/opened?invite={}", encode(code));
+    let (status, said) = ask(w.at, "GET", &at, None, String::new()).await;
+    (status, serde_json::from_str(&said).unwrap())
+}
+
+// "one button, one invite, one person, used once"
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_for_one_person_is_claimed_once() {
+    let w = world("one").await;
+    let (inv, code) = links(&w, 1).await;
+    assert_eq!(inv["state"], "open");
+    assert_eq!(opened(&w, &code).await, (200, serde_json::json!({ "state": "open" })));
+    assert_eq!(
+        opened(&w, &code).await.1["state"],
+        "open",
+        "opening the link spent it"
+    );
+
+    let (first, hers) = friend_holding(&w, "github", "github:1");
+    signs_in_holding(&w, &first, &hers, Some(&code)).await.unwrap();
+    assert_eq!(opened(&w, &code).await, (200, serde_json::json!({ "state": "claimed" })));
+
+    let (second, his) = friend_holding(&w, "github", "github:2");
+    assert_eq!(
+        signs_in_holding(&w, &second, &his, Some(&code)).await,
+        Err("this invitation has already been claimed".into())
+    );
+    signs_in_holding(&w, &first, &hers, Some(&code))
+        .await
+        .expect("the one who claimed it is not let in again");
+    assert_eq!(opened(&w, "not-the-code").await.0, 404);
+    assert_eq!(opened(&w, "").await.0, 404);
+}
+
+// "just number them sequentially"
+#[tokio::test(flavor = "multi_thread")]
+async fn links_are_numbered() {
+    let w = world("numbered").await;
+    let (one, _) = links(&w, 1).await;
+    let (_, named) = invite(&w, &w.root, "github", "github:42").await;
+    let (two, _) = links(&w, 5).await;
+    assert_eq!(withdraw(&w, two["id"].as_str().unwrap()).await, 200);
+    let (three, _) = links(&w, 1).await;
+    assert_eq!(one["number"], 1);
+    assert_eq!(two["number"], 2);
+    assert_eq!(three["number"], 3, "the number of a withdrawn one was given again");
+    assert!(named["number"].is_null(), "{named}");
 }

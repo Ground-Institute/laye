@@ -259,7 +259,7 @@ async fn a_link_is_mailed_as_the_link_it_is() {
     let link = inv["link"].as_str().unwrap();
     assert_eq!(
         link,
-        format!("{ISSUER}/?invite={}", inv["code"].as_str().unwrap())
+        format!("{ISSUER}/invite?invite={}", inv["code"].as_str().unwrap())
     );
 
     let got = asked.lock().unwrap().clone();

@@ -2152,6 +2152,9 @@ fn as_laye(
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
         "/laye/roots" if post => laye.roots(body),
+        "/laye/invitations/opened" if get => {
+            laye.opened(parts.uri.query().unwrap_or_default())
+        }
         "/laye/invitations" | "/laye/invitations/withdraw" | "/laye/invitations/qr" => {
             // "and i own the invites"
             // A root's own key, or a root in its passkey session at laye's page.

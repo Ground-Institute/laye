@@ -569,6 +569,16 @@ control {
 }
 
 control {
+  name: "the-invitation-was-claimed-already"
+  msg: "this invitation has already been claimed"
+}
+
+control {
+  name: "the-invitation-expired"
+  msg: "this invitation has expired"
+}
+
+control {
   name: "every-seat-of-the-link-is-taken"
   msg: "the invitation link let ${seats} in, and every one of them is taken"
 }
