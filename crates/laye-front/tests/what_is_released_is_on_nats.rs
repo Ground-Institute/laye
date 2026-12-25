@@ -957,6 +957,112 @@ async fn on_the_row(held: &Collections<'_, Store>, now: u64) -> String {
     why.map(|w| w.as_str().unwrap().to_string()).unwrap_or_default()
 }
 
+/// 「[Opus 5.6] etcd that is read, and takes nothing while `full`.」
+struct Full<'a> {
+    kept: &'a Store,
+    full: std::sync::atomic::AtomicBool,
+}
+
+impl laye_said::Store for Full<'_> {
+    async fn get(&self, key: &str) -> Result<Option<laye_said::Kv>, String> {
+        laye_said::Store::get(self.kept, key).await
+    }
+
+    async fn under(&self, prefix: &str) -> Result<Vec<(String, laye_said::Kv)>, String> {
+        laye_said::Store::under(self.kept, prefix).await
+    }
+
+    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<laye_said::Op>) -> Result<bool, String> {
+        if self.full.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("etcd: database space exceeded".into());
+        }
+        laye_said::Store::txn(self.kept, unchanged, ops).await
+    }
+}
+
+// "make it so the system cannot lie"
+// 「[Opus 5.6] It landed, laye knows, and etcd does not take that. The row does not go on saying that no」
+// 「[Opus 5.6] machine listens: it says what laye knows, and why it is still there.」
+#[tokio::test]
+async fn what_landed_and_is_not_kept_is_said_on_the_row() {
+    let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
+    let kept = Full {
+        kept: &this.kept,
+        full: std::sync::atomic::AtomicBool::new(false),
+    };
+    let held = Collections {
+        kept: &kept,
+        laye: LAYE,
+    };
+    let laye = this.laye().await;
+    let why = async |now: u64| {
+        let row = laye.row(&held, "google:1", now).await.unwrap();
+        let why = row.first().and_then(|i| i.get("not_yet")).and_then(|w| w.as_str());
+        why.unwrap_or_default().to_string()
+    };
+    for at in [NOW, NOW + 60] {
+        assert_eq!(laye.pass(&held, || at, |_| {}).await.failed, Vec::<String>::new());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    laye.pass(&held, || NOW + 65, |_| {}).await;
+    assert!(why(NOW + 65).await.contains(&Not::Refused.says("Maria")), "{}", why(NOW + 65).await);
+
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+    laye.pass(&held, || NOW + 70, |_| {}).await;
+    let (id, reply) = maria.next().await;
+    kept.full.store(true, std::sync::atomic::Ordering::Relaxed);
+    maria.answers(&reply, landed(&id)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let passed = laye.pass(&held, || NOW + 75, |_| {}).await;
+    assert!(passed.failed.iter().any(|f| f.contains("database space exceeded")), "{:?}", passed.failed);
+    let says = why(NOW + 75).await;
+    assert!(says.contains("database space exceeded"), "{says}");
+    assert!(!says.contains(&Not::Refused.says("Maria")), "{says}");
+
+    kept.full.store(false, std::sync::atomic::Ordering::Relaxed);
+    laye.pass(&held, || NOW + 80, |_| {}).await;
+    assert_eq!(this.news().await.len(), 0, "etcd takes it again, and it is still on the row");
+}
+
+// 「[Opus 5.6] What laye could not do is reported when it begins, and again when it comes back after it was」
+// 「[Opus 5.6] over. Not every five seconds while it lasts.」
+#[tokio::test]
+async fn what_laye_could_not_do_is_reported_once_while_it_lasts() {
+    let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+    let mut one = Listens::under(&this.at, &this.key, MARIA).await;
+    let mut other = Listens::under(&this.at, &this.key, MARIA).await;
+    let writes = async |what: &[u8]| {
+        let op = laye_said::Op::Put(format!("{NEWS}broken"), what.to_vec());
+        assert!(laye_said::Store::txn(&this.kept, &[], vec![op]).await.unwrap());
+    };
+    let reported = async |now: u64| laye.pass(&held, || now, |_| {}).await.anew;
+    writes(b"{\"id\":").await;
+    let first = reported(NOW).await;
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(first.iter().all(|why| why.contains("broken does not read")), "{first:?}");
+    assert_eq!(reported(NOW + 5).await, Vec::<String>::new(), "it lasts, and was reported");
+    assert_eq!(reported(NOW + 1200).await, Vec::<String>::new(), "it lasts, and was reported");
+
+    // 「[Opus 5.6] A key that is on two machines is nobody's to see in a log.」
+    let ((id, reply), (_, to_other)) = (one.next().await, other.next().await);
+    let by = |machine: &str| serde_json::json!({ "id": id, "landed": true, "by": machine }).to_string();
+    one.answers(&reply, by("did:key:z6MkOne")).await;
+    other.answers(&to_other, by("did:key:z6MkOther")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let two = reported(NOW + 1205).await;
+    assert_eq!(two.len(), 1, "{two:?}");
+    assert!(two.iter().all(|why| why.contains("z6MkOne") && why.contains("z6MkOther")), "{two:?}");
+
+    let gone = laye_said::Op::Delete(format!("{NEWS}broken"));
+    assert!(laye_said::Store::txn(&this.kept, &[], vec![gone]).await.unwrap());
+    assert_eq!(reported(NOW + 1210).await, Vec::<String>::new());
+    assert_eq!(reported(NOW + 1900).await, Vec::<String>::new());
+    writes(b"{\"id\":").await;
+    assert_eq!(reported(NOW + 1905).await.len(), 1, "it was over, and began again");
+}
+
 // "make it so the system cannot lie"
 // 「[Opus 5.6] That laye could not ask is not said any more from the moment it asked.」
 #[tokio::test]

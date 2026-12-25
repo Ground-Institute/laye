@@ -16,6 +16,7 @@ use laye_me::Keypair;
 use laye_said::Store;
 use laye_said::collected::{Collections, NEWS, News, ON_THE_ROW};
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::handed::{Away, Handing, Not, Refusals};
 
@@ -441,7 +442,13 @@ impl Carrier {
                 }
             }
         }
+        passed.anew.clone_from(&passed.failed);
         passed
+    }
+
+    /// 「[Opus 5.6] The person's row, with what this laye alone knows of an item on it.」
+    pub async fn row<S: Store>(&self, held: &Collections<'_, S>, person: &str, now: u64) -> Result<Vec<Value>, String> {
+        held.row(person, now, true).await
     }
 
     /// 「[Opus 5.6] What is due is delivered, and what its agent did not take in its day waits for its person」
@@ -505,6 +512,8 @@ impl Carrier {
 pub struct Passed {
     pub wrote: usize,
     pub failed: Vec<String>,
+    /// 「[Opus 5.6] What of it is reported: each once, and not at each pass while it lasts.」
+    pub anew: Vec<String>,
 }
 
 /// 「[Opus 5.6] Each of `ids` is with its session: off the row, and said to who sent it. Why any is not」
