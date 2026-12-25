@@ -9,6 +9,8 @@
 //! The app hands laye the tokens Apple gives it: the phone's, to start one by,
 //! and each activity's own, to move and end it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -23,6 +25,11 @@ pub const PHONES: &str = "/island/phones/";
 pub const STANDS: &str = "/island/stands/";
 /// The time a collection was last started for on a phone: `/island/started/<phone>/<did>`.
 pub const STARTED: &str = "/island/started/";
+/// 「[Opus 5.6] Each activity a press took off its phone, by its own token: `/island/over/<token>`, and when.」
+/// 「[Opus 5.6] It outlives what stands: the app may hand the token once more as it is pressed.」
+pub const OVER: &str = "/island/over/";
+/// 「[Opus 5.6] How long a token that is over is kept: Apple lets no activity stand longer.」
+const OVER_FOR: u64 = 8 * 3600;
 
 /// The one Live Activity type of laye's app.
 pub const TYPE: &str = "WaitsAttributes";
@@ -77,6 +84,51 @@ pub const ANSWERED: u64 = 3600;
 /// 「[Opus 5.5] Whether a start made at `at` went unanswered for so long that it is made again.」
 pub fn unanswered(at: u64, now: u64) -> bool {
     now.saturating_sub(at) >= ANSWERED
+}
+
+/// 「[Opus 5.6] An activity a press took off its phone, as laye keeps it.」
+#[derive(Serialize, Deserialize, Default)]
+pub struct Over {
+    pub phone: String,
+    pub at: u64,
+}
+
+/// 「[Opus 5.6] Whether what laye started at `at` on `phone` may still come to stand, so none is started」
+/// 「[Opus 5.6] beside it: not where the person has pressed one off that phone since.」
+pub fn awaited(at: u64, phone: &str, over: &BTreeMap<String, Over>, now: u64) -> bool {
+    !unanswered(at, now) && !over.values().any(|o| o.phone == phone && o.at > at)
+}
+
+/// 「[Opus 5.6] Keeps that `person` pressed their activity off the phone. laye said the option that takes」
+/// 「[Opus 5.6] it off, and did the press: it waits for nobody to say so. On q, 2026-12-25, a cancel at」
+/// 「[Opus 5.6] 12:45:40 took it off, and laye moved it at 12:45:55 and 13:26:10 where nothing stood.」
+pub async fn pressed_off(
+    held: &Collections<'_, Etcd>,
+    person: &str,
+    now: u64,
+) -> Result<(), String> {
+    let waits = waits_on(person);
+    let mut ops = Vec::new();
+    for (key, kv) in held.kept.under(STANDS).await? {
+        let stands: Stands = serde_json::from_slice(&kv.value)
+            .map_err(|e| format!("{STANDS} holds what does not read: {e}"))?;
+        if stands.waits != waits {
+            continue;
+        }
+        let token = key.strip_prefix(STANDS).unwrap_or_default();
+        let over = Over {
+            phone: stands.phone,
+            at: now,
+        };
+        ops.push(Op::Put(
+            format!("{OVER}{token}"),
+            serde_json::to_vec(&over).map_err(|e| e.to_string())?,
+        ));
+    }
+    if ops.is_empty() {
+        return Ok(());
+    }
+    held.kept.txn(&[], ops).await.map(|_| ())
 }
 
 /// What the app hands laye: a phone's token, or an activity's own with what it is of.
@@ -726,6 +778,12 @@ pub fn act_of(option: &str) -> Option<&'static str> {
     }
 }
 
+/// 「[Opus 5.6] Whether a press that is `act` takes the activity off the phone: every option that does not」
+/// 「[Opus 5.6] settle as "stands" does (ios-common, Shown.swift).」
+pub fn leaves(act: &str) -> bool {
+    matches!(act, "later" | "cancel" | "dismiss")
+}
+
 /// 「[Opus 5.5] What a press sent, read: the surface it was on, the act its option is, and what」
 /// 「[Opus 5.5] act_on is asked, {"to", "collection"}. Why it is none, with the surface where it names one.」
 pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
@@ -902,6 +960,72 @@ pub fn people_shown(roots: &[String], person: Option<String>) -> Vec<String> {
     people
 }
 
+/// 「[Fable 5.2] A person by their one id, the routes that reached them, and what waits on them.」
+pub type WaitsOn<'c> = (String, Vec<String>, Vec<&'c Collected>);
+
+// "laye decides who a person is, by one id"
+// 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
+// 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
+//
+/// 「[Fable 5.2] Beside it, each thing etcd did not answer.」
+pub async fn waits_on_whom<'c>(
+    held: &Collections<'_, Etcd>,
+    all: &'c [Collected],
+    roots: &[String],
+) -> (Vec<WaitsOn<'c>>, Vec<String>) {
+    let mut failed = Vec::new();
+    let mut on: Vec<WaitsOn<'c>> = Vec::new();
+    // "regardless of policy, we are being terribly inefficient"
+    // 「[Fable 5.2] Within one showing an agent's person and a route's human are each asked of etcd」
+    // 「[Fable 5.2] once: asked for every thing that waits, the same few routes were 77 of the 179」
+    // 「[Fable 5.2] reads laye-front made of q's etcd in 40 s with nobody at work (2026-12-24). What」
+    // 「[Fable 5.2] etcd did not answer is not remembered, and is asked again.」
+    let mut persons: BTreeMap<&str, String> = BTreeMap::new();
+    let mut humans: BTreeMap<String, String> = BTreeMap::new();
+    for c in all
+        .iter()
+        .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
+    {
+        let person = match persons.get(c.did.as_str()) {
+            Some(person) => Some(person.clone()),
+            None => {
+                let person = held.person_of_agent(&c.did).await.ok();
+                if let Some(person) = &person {
+                    persons.insert(c.did.as_str(), person.clone());
+                }
+                person
+            }
+        };
+        for route in people_shown(roots, person) {
+            let person = match humans.get(&route) {
+                Some(id) => id.clone(),
+                None => match people::human(held.kept, &route).await {
+                    Ok(id) => {
+                        humans.insert(route.clone(), id.clone());
+                        id
+                    }
+                    Err(why) => {
+                        failed.push(why);
+                        route.clone()
+                    }
+                },
+            };
+            match on.iter_mut().find(|(p, _, _)| *p == person) {
+                Some((_, routes, waiting)) => {
+                    if !routes.contains(&route) {
+                        routes.push(route);
+                    }
+                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
+                        waiting.push(c);
+                    }
+                }
+                None => on.push((person, vec![route], vec![c])),
+            }
+        }
+    }
+    (on, failed)
+}
+
 /// `roots` are laye's root identities: a ROOT sees whatever waits, in ag as
 /// here (lib.rs, theirs), so what waits stands on every root's phone too.
 ///
@@ -936,35 +1060,29 @@ pub async fn show(
         Err(why) => return (vec![why], done),
     };
 
-    // "laye decides who a person is, by one id"
-    // 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
-    // 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
-    let mut on: Vec<(String, Vec<String>, Vec<&Collected>)> = Vec::new();
-    for c in all
-        .iter()
-        .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
-    {
-        for route in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
-            let person = match people::human(held.kept, &route).await {
-                Ok(id) => id,
-                Err(why) => {
-                    failed.push(why);
-                    route.clone()
-                }
-            };
-            match on.iter_mut().find(|(p, _, _)| *p == person) {
-                Some((_, routes, waiting)) => {
-                    if !routes.contains(&route) {
-                        routes.push(route);
+    let mut over: BTreeMap<String, Over> = BTreeMap::new();
+    match held.kept.under(OVER).await {
+        Ok(kvs) => {
+            for (key, kv) in kvs {
+                let token = key.strip_prefix(OVER).unwrap_or_default().to_string();
+                match serde_json::from_slice::<Over>(&kv.value) {
+                    Ok(o) if now.saturating_sub(o.at) < OVER_FOR => {
+                        over.insert(token, o);
                     }
-                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
-                        waiting.push(c);
+                    Ok(_) => {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
+                            failed.push(why);
+                        }
                     }
+                    Err(e) => failed.push(format!("{key} does not read: {e}")),
                 }
-                None => on.push((person, vec![route], vec![c])),
             }
         }
+        Err(why) => return (vec![why], done),
     }
+
+    let (on, mut not_asked) = waits_on_whom(held, &all, roots).await;
+    failed.append(&mut not_asked);
 
     // 「[Opus 5.5] Started on each of a person's phones where something waits on them and」
     // 「[Opus 5.5] their one activity does not stand.」
@@ -994,10 +1112,12 @@ pub async fn show(
             let Some(phone) = key.rsplit('/').next().map(str::to_string) else {
                 continue;
             };
-            if stands
-                .iter()
-                .any(|(_, s)| s.waits == waits && s.phone == phone && !renewed(s.since, now))
-            {
+            if stands.iter().any(|(token, s)| {
+                s.waits == waits
+                    && s.phone == phone
+                    && !over.contains_key(token)
+                    && !renewed(s.since, now)
+            }) {
                 continue;
             }
             // 「[Opus 5.5] Started once, until the app hands back the activity's own token,」
@@ -1005,7 +1125,7 @@ pub async fn show(
             let started = format!("{STARTED}{phone}/{person}");
             if let Ok(Some(kv)) = held.kept.get(&started).await
                 && let Ok(at) = String::from_utf8_lossy(&kv.value).parse::<u64>()
-                && !unanswered(at, now)
+                && awaited(at, &phone, &over, now)
             {
                 continue;
             }
@@ -1071,7 +1191,9 @@ pub async fn show(
             && all_stands.iter().any(|(waits, since, phone)| {
                 *waits == stands.waits && *phone == stands.phone && *since > stands.since
             });
-        let now_shown = (!followed)
+        // 「[Opus 5.6] Pressed off: it ends wherever it still stands, and is moved no more.」
+        let off = over.contains_key(&token);
+        let now_shown = (!followed && !off)
             .then_some(())
             .and_then(|()| stands.waits.strip_prefix(ON))
             .and_then(|person| {
@@ -1090,7 +1212,7 @@ pub async fn show(
                 "end",
                 ended("nothing waits"),
                 0,
-                if followed { now } else { now + 60 },
+                if followed || off { now } else { now + 60 },
             ),
         };
         let said = Said {
@@ -1250,6 +1372,48 @@ mod tests {
     }
 
     // 「[Opus 5.5] A press is A2UI's action as the island makes it: the option it stands at is the act.」
+    // 「[Opus 5.6] The phone takes the activity off for every option that does not settle as "stands", and laye」
+    // 「[Opus 5.6] keeps it as off for the same ones: the two are one list.」
+    #[test]
+    fn laye_keeps_as_off_the_phone_what_the_phone_takes_off() {
+        let said = waiting("a", "", &["next"]);
+        let state = shown(&[&said]).unwrap();
+        let mut options = component(&state, "c0")["options"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let ended = Turning {
+            ended: "2026-12-13T10:00:00Z".into(),
+            ..Default::default()
+        };
+        let answered = turn("a", &said, &ended, 0);
+        options.extend(answered["options"].as_array().unwrap().clone());
+        assert_eq!(options.len(), 4);
+        for option in &options {
+            let label = option["label"].as_str().unwrap();
+            let stands = option["steps"][0]["settles"] == "stands";
+            assert_eq!(leaves(act_of(label).unwrap()), !stands, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_press_on_a_phone_lets_the_next_activity_start_there() {
+        let none = BTreeMap::new();
+        assert!(awaited(100, "aa", &none, 200), "a start is awaited");
+        let off = |phone: &str, at: u64| {
+            BTreeMap::from([(
+                "token".to_string(),
+                Over {
+                    phone: phone.into(),
+                    at,
+                },
+            )])
+        };
+        assert!(!awaited(100, "aa", &off("aa", 150), 200), "pressed off since");
+        assert!(awaited(160, "aa", &off("aa", 150), 200), "started after the press");
+        assert!(awaited(100, "aa", &off("bb", 150), 200), "another phone's press");
+    }
+
     #[test]
     fn a_press_is_read_as_the_act_its_option_is() {
         let pressed = |option: &str| {
