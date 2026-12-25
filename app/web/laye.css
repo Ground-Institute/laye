@@ -1,5 +1,4 @@
-/* laye's look, as it was in teranos/laye's bevy-starter and is on
-   laye.ground.institute's login screen. */
+/* laye's look, as it is on laye.ground.institute's login screen. */
 :root {
   color-scheme: dark;
   --ground: #050608;
@@ -19,13 +18,6 @@ body {
   font: 14px ui-monospace, Menlo, monospace;
   -webkit-user-select: none;
   user-select: none;
-}
-#scene {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  outline: none;
 }
 main {
   position: fixed;

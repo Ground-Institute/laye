@@ -37,16 +37,12 @@
           "run": "git clone -q --depth 1 --branch v0.4.29 https://github.com/teranos/ios-common \"$RUNNER_TEMP/ios-common\"\necho \"IOS_COMMON=$RUNNER_TEMP/ios-common/apple\" >> \"$GITHUB_ENV\"\n"
         },
         {
-          "name": "wasm-bindgen 0.2.121",
-          "run": "curl -sSL \"https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.121/wasm-bindgen-0.2.121-aarch64-apple-darwin.tar.gz\" | tar -xz\necho \"$PWD/wasm-bindgen-0.2.121-aarch64-apple-darwin\" >> \"$GITHUB_PATH\"\n"
-        },
-        {
           "name": "bun 1.3.9",
           "run": "curl -sSL -o bun.zip \"https://github.com/oven-sh/bun/releases/download/bun-v1.3.9/bun-darwin-aarch64.zip\"\nunzip -q bun.zip\necho \"$PWD/bun-darwin-aarch64\" >> \"$GITHUB_PATH\"\n"
         },
         {
-          "name": "The scene, into the page",
-          "run": "./scene.sh"
+          "name": "The page",
+          "run": "./page.sh"
         },
         {
           "name": "The lib answers for every error",
@@ -197,10 +193,7 @@
           "run": "python3 laye-app/become.py"
         },
         {
-          "env": {
-            "LAYE_SCENE": "false"
-          },
-          "name": "The page, with no scene",
+          "name": "The page",
           "run": "./page.sh"
         },
         {
@@ -312,7 +305,6 @@
     "pull_request": {
       "paths": [
         "app/**",
-        "crates/laye-scene/**",
         "Cargo.toml",
         "Cargo.lock",
         "ci/app.nix",
@@ -323,7 +315,6 @@
     "push": {
       "paths": [
         "app/**",
-        "crates/laye-scene/**",
         "Cargo.toml",
         "Cargo.lock",
         "ci/app.nix",

@@ -19,7 +19,6 @@ import { drawAsked, type Json } from './asked';
 // 「[Opus 5.6] Said when the page is built (app/page.sh).」
 declare const LAYE_AT: string;
 declare const LAYE_CEREMONY: string;
-declare const LAYE_SCENE: boolean;
 const LAYE = LAYE_AT;
 const CEREMONY = LAYE_CEREMONY;
 // Where the ceremony returns to: a door the node names in am.toml.
@@ -100,19 +99,6 @@ const said = (words: string, bad?: boolean) => {
   p.textContent = words;
   p.className = bad ? 'bad' : '';
 };
-
-// The scene: drawn behind everything, told when laye knows you.
-// 「[Opus 5.5] wasm-bindgen's loader stands beside the page (scene.sh), and is not bundled.」
-type Scene = { default(): Promise<unknown>; known(is: boolean): void };
-let scene: Scene | null = null;
-const sceneAt = './scene/laye_scene.js';
-// "and i want to shed bevy"
-// 「[Opus 5.6] laye App is built with none.」
-if (LAYE_SCENE) {
-  (import(sceneAt) as Promise<Scene>)
-    .then(async (built) => { await built.default(); scene = built; drawn(); })
-    .catch(() => { /* No scene built: the page stands on its own ground. */ });
-}
 
 function store(): Promise<IDBDatabase> {
   return new Promise((ok, no) => {
@@ -435,7 +421,7 @@ function press(words: string, quiet: boolean, then: () => Promise<void>) {
   return button;
 }
 
-// One drawing at a time: the scene arriving and the page starting both ask.
+// 「[Fable 5.2] One drawing at a time.」
 let drawing: Promise<void> = Promise.resolve();
 const drawn = () => (drawing = drawing.then(draw, draw));
 
@@ -443,7 +429,6 @@ type Provider = { id: string; kind: string; label: string; host_prompt?: string;
 
 async function draw(): Promise<void> {
   const held = await proven();
-  scene?.known(Boolean(held));
   const presses = document.getElementById('presses')!;
   const pressed: HTMLButtonElement[] = [];
   const you = document.getElementById('you')!;

@@ -8,8 +8,8 @@
     }
   },
   "build": {
-    "beforeBuildCommand": "sh -c 'LAYE_SCENE=false exec \"$(git rev-parse --show-toplevel)/app/page.sh\"'",
-    "beforeDevCommand": "sh -c 'LAYE_SCENE=false exec \"$(git rev-parse --show-toplevel)/app/page.sh\"'"
+    "beforeBuildCommand": "sh -c 'exec \"$(git rev-parse --show-toplevel)/app/page.sh\"'",
+    "beforeDevCommand": "sh -c 'exec \"$(git rev-parse --show-toplevel)/app/page.sh\"'"
   },
   "app": {
     "windows": [
