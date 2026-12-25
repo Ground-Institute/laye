@@ -460,7 +460,7 @@ function invitesNodes(got) {
   // "i want both link and qr code and mail"
   // A link: how many may still claim it, the link itself, its QR code to point
   // a phone at, and each one who claimed it.
-  for (const inv of got.invitations.filter((i) => i.link && (i.state === 'open' || i.state === 'full'))) {
+  for (const inv of got.invitations.filter((i) => i.link && ['open', 'full', 'claimed', 'expired'].includes(i.state))) {
     const claimed = inv.claimed || [];
     const row = el('div', undefined, 'door-row door-invited');
     row.append(el('p', `link · ${inv.seats_left} of ${inv.seats} left${inv.email ? ` · mailed ${inv.email}` : ''}`, 'door-said'));

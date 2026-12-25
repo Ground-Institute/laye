@@ -598,13 +598,32 @@ impl Laye<'_> {
     fn told(&self, inv: &Invitation) -> serde_json::Value {
         let mut v = serde_json::json!(inv);
         if let Some(fields) = v.as_object_mut() {
-            fields.insert("state".into(), serde_json::json!(inv.state()));
+            fields.insert("state".into(), serde_json::json!(inv.state(self.now)));
             if let Some(link) = self.link_of(inv) {
                 fields.insert("link".into(), serde_json::json!(link));
                 fields.insert("seats_left".into(), serde_json::json!(inv.seats_left()));
             }
         }
         v
+    }
+
+    /// 「[Opus 5.6] What became of the invitation a link carries, to whoever opened it: what laye's page shows」
+    /// 「[Opus 5.6] itself by, before anybody signs in. Its state alone: not who claimed it, nor who made it.」
+    pub(crate) fn opened(&self, query: &str) -> Said {
+        let asked = form(query);
+        let code = asked.get("invite").map(String::as_str).unwrap_or_default();
+        let held = self.invitations.list();
+        match held
+            .iter()
+            .find(|i| !code.is_empty() && i.code.as_deref() == Some(code))
+        {
+            Some(inv) => json(200, serde_json::json!({ "state": inv.state(self.now) })),
+            None => refused(
+                404,
+                "invalid_request",
+                laye_said::governance::say("laye-holds-no-such-link", &[]),
+            ),
+        }
     }
 
     /// 「[Fable 5.2] The link of an invitation as a QR code, to a root: an SVG, for a」
