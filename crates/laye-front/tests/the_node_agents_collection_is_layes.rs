@@ -1271,3 +1271,41 @@ fn a_turn_nobody_ends_runs_for_a_day() {
     held.waiting.push(laye_front::collected::Said::default());
     assert_eq!(held.stays(T0), Stays::UntilTakenOut);
 }
+
+// "but why does etcd think we need to keep it there for so long?"
+/// 「[Opus 5.6] The rows from before are given an end once, and one that waits on a person none.」
+#[tokio::test]
+async fn an_old_row_is_given_its_end_and_what_waits_none() {
+    use laye_front::etcd::{Op, Stays};
+    let etcd = etcd("old").await;
+    let kv = store(&etcd.at);
+    let old = |key: String, value: serde_json::Value| Op::Put(key, value.to_string().into_bytes(), Stays::UntilTakenOut);
+    let empty = laye_front::collected::Collected::default();
+    let waits = laye_front::collected::Collected {
+        waiting: vec![laye_front::collected::Said::default()],
+        ..Default::default()
+    };
+    // 「[Opus 5.6] More of them than one page holds, each with nothing in it.」
+    for some in (0..150).collect::<Vec<_>>().chunks(50) {
+        let rows = some.iter().map(|n| old(format!("/collected/{LAYE}/{LAMPLIGHTER}/{n:03}"), serde_json::json!(empty)));
+        assert!(kv.txn(&[], rows.collect()).await.unwrap());
+    }
+    let waiting = format!("/collected/{LAYE}/{LAMPLIGHTER}/waits");
+    let nodes = "/collected/did:key:z6MkANode/did:key:z6MkAnAgent".to_string();
+    let rows = vec![
+        old(waiting.clone(), serde_json::json!(waits)),
+        old(nodes.clone(), serde_json::json!({ "a node's own": "row" })),
+        old("/asked/one".into(), serde_json::json!({})),
+    ];
+    assert!(kv.txn(&[], rows).await.unwrap());
+    let before = kv.get(&waiting).await.unwrap().unwrap().mod_revision;
+
+    let (given, failed) = laye_front::old_rows::end(&kv, LAYE, T0).await;
+    assert_eq!((given, failed), (151, vec![]));
+    let left: Vec<String> = kv.without_end("/").await.unwrap().into_iter().map(|(key, _)| key).collect();
+    assert_eq!(left, [waiting.clone(), nodes], "what waits stays, and a node's row is the node's");
+    assert_eq!(kv.get(&waiting).await.unwrap().unwrap().mod_revision, before, "what waits was not touched");
+    let one = kv.get(&format!("/collected/{LAYE}/{LAMPLIGHTER}/000")).await.unwrap().unwrap();
+    assert_eq!(serde_json::from_slice::<laye_front::collected::Collected>(&one.value).unwrap(), empty);
+    assert_eq!(laye_front::old_rows::end(&kv, LAYE, T0).await, (0, vec![]), "and it is done once");
+}

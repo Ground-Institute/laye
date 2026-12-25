@@ -27,6 +27,7 @@ pub mod etcd;
 pub mod handed;
 pub mod invitations;
 pub mod island;
+pub mod old_rows;
 mod issuer;
 pub mod itself;
 mod mail;
@@ -348,6 +349,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         let inner = ticking;
         let mut tick = tokio::time::interval(RETRY);
         let mut ticks: u64 = 0;
+        let mut old_rows_end = false;
         loop {
             tick.tick().await;
             hand_over(&inner).await;
@@ -412,6 +414,15 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 };
                 for why in undelivered {
                     eprintln!("laye-front: what was collected and due was not delivered: {why}");
+                }
+                // 「[Opus 5.6] Until it was done whole, once: every row written since has its end.」
+                if !old_rows_end {
+                    let (given, failed) = old_rows::end(&keys.etcd, &inner.did, now()).await;
+                    eprintln!("laye-front: {given} rows from before rows had an end were given one");
+                    old_rows_end = failed.is_empty();
+                    for why in failed {
+                        eprintln!("laye-front: a row from before rows had an end: {why}");
+                    }
                 }
                 for why in connectors::sweep(&keys.etcd, now()).await {
                     eprintln!("laye-front: a connector's ended code or token was not swept: {why}");
