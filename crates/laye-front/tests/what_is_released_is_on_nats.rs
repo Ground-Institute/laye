@@ -491,6 +491,32 @@ async fn a_session_that_answers_has_received_it() {
     assert_eq!(task.says, "Maria received it");
 }
 
+// "is the issue we were using NATS as a database in a sense?"
+// 「[Opus 5.6] A release stands in etcd until its session has it, and NATS keeps nothing of it at any time.」
+#[tokio::test]
+async fn nothing_that_is_said_is_kept_in_nats() {
+    let (this, _) = Released::to(&[(MARIA, "Maria"), ("did:key:z6MkNobody", "Nobody")]).await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+    let nats = maria.client.clone();
+    passes(&laye, &held, NOW).await;
+    assert_eq!(kept_in(&nats).await, Vec::<String>::new());
+    let (id, reply) = maria.next().await;
+    maria.answers(&reply, landed(&id)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    passes(&laye, &held, NOW + 5).await;
+    let left = this.news().await;
+    assert_eq!(left.len(), 1, "Maria has hers, and what nobody took stands in etcd");
+    assert_eq!(kept_in(&nats).await, Vec::<String>::new());
+}
+
+/// 「[Opus 5.6] The name of each stream there is.」
+async fn kept_in(nats: &async_nats::Client) -> Vec<String> {
+    let streams = async_nats::jetstream::new(nats.clone()).stream_names();
+    streams.map(|name| name.unwrap()).collect().await
+}
+
 // 「[Opus 5.6] The change-over: a new laye and an old mycelia, which listens nowhere and pulls.」
 #[tokio::test]
 async fn a_mycelia_that_only_pulls_is_received_from() {
