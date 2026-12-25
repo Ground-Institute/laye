@@ -1303,7 +1303,7 @@ async fn an_old_row_is_given_its_end_and_what_waits_none() {
     let (given, failed) = laye_front::old_rows::end(&kv, LAYE, T0).await;
     assert_eq!((given, failed), (151, vec![]));
     let left: Vec<String> = kv.without_end("/").await.unwrap().into_iter().map(|(key, _)| key).collect();
-    assert_eq!(left, [waiting.clone(), nodes], "what waits stays, and a node's row is the node's");
+    assert_eq!(left, [nodes, waiting.clone()], "what waits stays, and a node's row is the node's");
     assert_eq!(kv.get(&waiting).await.unwrap().unwrap().mod_revision, before, "what waits was not touched");
     let one = kv.get(&format!("/collected/{LAYE}/{LAMPLIGHTER}/000")).await.unwrap().unwrap();
     assert_eq!(serde_json::from_slice::<laye_front::collected::Collected>(&one.value).unwrap(), empty);
