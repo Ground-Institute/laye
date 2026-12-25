@@ -148,7 +148,10 @@ async fn in_session(
         .uri(path)
         .header("host", "laye.example")
         .header("content-type", "application/json")
-        .header("cookie", cookie)
+        .header(
+            if cookie.starts_with("Bearer ") { "authorization" } else { "cookie" },
+            cookie,
+        )
         .body(Full::new(Bytes::from(
             body.map(|b| b.to_string()).unwrap_or_default(),
         )))
@@ -675,4 +678,27 @@ async fn a_root_is_shown_the_link_as_a_qr_code() {
     let at = format!("/laye/invitations/qr?id={}", named["id"].as_str().unwrap());
     let (status, said) = ask(w.at, "GET", &at, Some(signed_by(&w.root)), String::new()).await;
     assert_eq!(status, 400, "{said}");
+}
+
+// "it's just a shame i cant do it on my phone."
+/// The session laye's app holds is presented as a bearer: a root's makes a
+/// link, and one who is no root is told so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_makes_a_link_from_the_app() {
+    let w = world("link-app").await;
+    let bearer = |cookie: String| format!("Bearer {}", cookie.split_once('=').unwrap().1);
+
+    let root = bearer(session_of(&w, ROOT_ACCOUNT, "ROOT"));
+    let asked = serde_json::json!({ "seats": 1 });
+    let (status, inv) = in_session(&w, &root, "/laye/invitations", Some(asked.clone())).await;
+    assert_eq!(status, 200, "{inv}");
+    let (status, listed) = in_session(&w, &root, "/laye/invitations", None).await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["invitations"][0]["link"], inv["link"]);
+
+    let friend = bearer(session_of(&w, "github:42", "USER"));
+    let (status, _) = in_session(&w, &friend, "/laye/invitations", Some(asked)).await;
+    assert_eq!(status, 403);
+    let (status, _) = in_session(&w, "Bearer nothing", "/laye/invitations", None).await;
+    assert_eq!(status, 401);
 }

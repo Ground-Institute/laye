@@ -537,6 +537,19 @@ fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
     laye_said::sessions::who(token, &inner.did, now())
 }
 
+// "it's just a shame i cant do it on my phone."
+/// 「[Opus 5.6] Who the session laye's app holds is (APP_SESSION), presented as a bearer: the app's」
+/// 「[Opus 5.6] page is at another site than laye, so its session is no cookie.」
+fn app_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who, String> {
+    let token = parts
+        .headers
+        .get(hyper::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
+    laye_said::sessions::who(token.trim(), &inner.did, now())
+}
+
 /// A cookie the request carries, by name.
 fn cookie_of<'a>(parts: &'a hyper::http::request::Parts, name: &str) -> Option<&'a str> {
     parts
@@ -1123,7 +1136,14 @@ async fn as_person(
                 kept: &keys.etcd,
                 laye: &inner.did,
             };
-            return Some(match island::keep(&held, &person, &handed, now()).await {
+            let app = apns::app_of(
+                parts
+                    .headers
+                    .get(hyper::header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default(),
+            );
+            return Some(match island::keep(&held, &person, &handed, app, now()).await {
                 Ok(()) => json(StatusCode::OK, String::from("{}")),
                 Err(why) => said(StatusCode::BAD_REQUEST, why),
             });
@@ -2155,7 +2175,10 @@ fn as_laye(
             // A root's own key, or a root in its passkey session at laye's page.
             let signer = match signer_of(inner, parts) {
                 Ok(Some(signer)) => Some(signer),
-                Ok(None) => session_asking(inner, parts).ok().map(|who| who.route),
+                Ok(None) => session_asking(inner, parts)
+                    .or_else(|_| app_asking(inner, parts))
+                    .ok()
+                    .map(|who| who.route),
                 Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
             };
             match (parts.uri.path(), get, post) {
