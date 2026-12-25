@@ -15,8 +15,9 @@ use sha2::{Digest, Sha256};
 
 use laye_me::SignedBinding;
 
-use crate::invitations::{Account, Invitations};
+use crate::invitations::{Account, Admitted, Invitation, Invitations};
 use crate::roots::Roots;
+use crate::signa;
 use crate::{door, jwt};
 
 /// A node that logs its people in at laye: its did:key, and where they are
@@ -67,6 +68,11 @@ pub(crate) struct Issued {
 
 /// An answer: status, content type, body.
 pub(crate) type Said = (u16, &'static str, String);
+
+/// 「[Fable 5.2] A `Said` of this kind sends the browser on: its text is the address.」
+pub(crate) const SENT_ON: &str = "sent on";
+/// 「[Fable 5.2] The sign-in screen's path at laye's own name.」
+pub(crate) const SCREEN: &str = "/signin";
 
 pub(crate) fn json(status: u16, value: serde_json::Value) -> Said {
     (status, "application/json", value.to_string())
@@ -227,26 +233,33 @@ impl Laye<'_> {
         if !s256 || !has_challenge {
             return refused(400, "invalid_request", laye_said::governance::say("laye-takes-a-code-challenge-s256", &[]));
         }
-        self.page(Some(query))
+        self.screen(query)
     }
 
     /// Where the provider ceremony sends somebody back to: the same screen,
     /// with the journey the browser kept.
-    pub(crate) fn back(&self) -> Said {
-        self.page(None)
+    pub(crate) fn back(&self, query: &str) -> Said {
+        self.screen(query)
     }
 
-    pub(crate) fn page(&self, journey: Option<&str>) -> Said {
-        let page = include_str!("login.html")
-            .replace(
-                "{{authorize}}",
-                &serde_json::to_string(&journey).unwrap_or_default(),
-            )
-            .replace(
-                "{{ceremony}}",
-                &serde_json::to_string(self.ceremony).unwrap_or_default(),
-            );
-        (200, "text/html; charset=utf-8", page)
+    // "the frontend needs to be separated from the api, or server"
+    // "i should be able to edit the login screen easily"
+    /// 「[Fable 5.2] The sign-in screen is laye's page's (Ground-Institute/laye.ground.institute,」
+    /// 「[Fable 5.2] invitation/signin.html), at laye's own name. laye sends the browser there with」
+    /// 「[Fable 5.2] what it was asked, and holds no screen.」
+    pub(crate) fn screen(&self, query: &str) -> Said {
+        let at = self.issuer.trim_end_matches('/');
+        let to = if query.is_empty() {
+            format!("{at}{SCREEN}")
+        } else {
+            format!("{at}{SCREEN}?{query}")
+        };
+        (302, SENT_ON, to)
+    }
+
+    /// 「[Fable 5.2] Where an account proves itself, as the screen asks it.」
+    pub(crate) fn proven_at(&self) -> Said {
+        json(200, serde_json::json!({ "ceremony": self.ceremony }))
     }
 
     pub(crate) fn challenge(&self) -> Said {
@@ -473,18 +486,22 @@ impl Laye<'_> {
         {
             return Ok((b.claim.canonical_id.clone(), ROOT, Some((*b).clone())));
         }
-        match self.invitations.admit(&vouched) {
-            Ok(Some(account)) => {
+        match self
+            .invitations
+            .admit(&vouched, presented.invite.as_deref(), self.now)
+        {
+            Ok(Admitted::In(account)) => {
                 let binding = vouched
                     .iter()
                     .find(|b| b.claim.canonical_id == account)
                     .map(|b| (*b).clone());
                 Ok((account, USER, binding))
             }
-            Ok(None) => Err((
+            Ok(Admitted::Nobody) => Err((
                 403,
                 laye_said::governance::say("nothing-presented-is-a-root-or-an", &[]),
             )),
+            Ok(Admitted::Refused(why)) => Err((403, why)),
             Err(why) => Err((500, why)),
         }
     }
@@ -509,14 +526,11 @@ impl Laye<'_> {
                 return Err(laye_said::governance::say("the-binding-kept-is-s-not-s", &[("canonical-id", &b.claim.canonical_id.to_string()), ("person", person)]));
             }
         }
-        let held =
-            match level {
-                ROOT => self.roots.holds(person),
-                USER => self.invitations.list().iter().any(|inv| {
-                    inv.state() == "accepted" && inv.accepted_by.as_deref() == Some(person)
-                }),
-                _ => false,
-            };
+        let held = match level {
+            ROOT => self.roots.holds(person),
+            USER => self.invitations.holds(person),
+            _ => false,
+        };
         if held {
             Ok(())
         } else {
@@ -565,9 +579,13 @@ impl Laye<'_> {
             return Ok((root, ROOT));
         }
         let vouched = door::vouched(presented, self.signers)?;
-        match self.invitations.admit(&vouched)? {
-            Some(account) => Ok((account, USER)),
-            None => Err(laye_said::governance::say("nothing-presented-is-a-root-or-an", &[])),
+        match self
+            .invitations
+            .admit(&vouched, presented.invite.as_deref(), self.now)?
+        {
+            Admitted::In(account) => Ok((account, USER)),
+            Admitted::Nobody => Err(laye_said::governance::say("nothing-presented-is-a-root-or-an", &[])),
+            Admitted::Refused(why) => Err(why),
         }
     }
 
@@ -577,10 +595,60 @@ impl Laye<'_> {
         if level == ROOT {
             return self.roots.holds(identity);
         }
-        self.invitations
-            .list()
-            .iter()
-            .any(|inv| inv.state() == "accepted" && inv.accepted_by.as_deref() == Some(identity))
+        self.invitations.holds(identity)
+    }
+
+    // "i want both link and qr code and mail"
+    //
+    /// 「[Fable 5.2] The link of an invitation that is one: laye's page, carrying its code.」
+    pub(crate) fn link_of(&self, inv: &Invitation) -> Option<String> {
+        inv.code
+            .as_deref()
+            .map(|code| format!("{}/invite?invite={}", self.issuer, encode(code)))
+    }
+
+    /// 「[Fable 5.2] An invitation as a root is told it: its state, and its link when it is one.」
+    fn told(&self, inv: &Invitation) -> serde_json::Value {
+        let mut v = serde_json::json!(inv);
+        if let Some(fields) = v.as_object_mut() {
+            fields.insert("state".into(), serde_json::json!(inv.state()));
+            if let Some(link) = self.link_of(inv) {
+                fields.insert("link".into(), serde_json::json!(link));
+                fields.insert("seats_left".into(), serde_json::json!(inv.seats_left()));
+            }
+        }
+        v
+    }
+
+    /// 「[Fable 5.2] The link of an invitation as a QR code, to a root: an SVG, for a」
+    /// 「[Fable 5.2] person to point their phone at.」
+    pub(crate) fn qr(&self, signer: Option<&str>, query: &str) -> Said {
+        if let Err(said) = self.root_asking(signer) {
+            return said;
+        }
+        let asked = form(query);
+        let id = asked.get("id").map(String::as_str).unwrap_or_default();
+        let say = laye_said::governance::say;
+        let Some(inv) = self.invitations.list().into_iter().find(|i| i.id == id) else {
+            return refused(404, "invalid_request", format!("laye holds no invitation {id}"));
+        };
+        let Some(link) = self.link_of(&inv) else {
+            return refused(400, "invalid_request", say("invitation-is-no-link", &[("id", id)]));
+        };
+        match qrcode::QrCode::new(link.as_bytes()) {
+            Ok(code) => (
+                200,
+                "image/svg+xml",
+                code.render::<qrcode::render::svg::Color<'_>>()
+                    .min_dimensions(240, 240)
+                    .build(),
+            ),
+            Err(e) => refused(
+                500,
+                "server_error",
+                say("the-link-was-not-drawn-as-a-qr-code", &[("error", &e.to_string())]),
+            ),
+        }
     }
 
     /// A root's request about invitations: the signer is a root's own key.
@@ -608,7 +676,11 @@ impl Laye<'_> {
         };
         #[derive(Deserialize)]
         struct Asked {
+            #[serde(default)]
             accounts: Vec<Account>,
+            // "invitation link with max x who can claim"
+            #[serde(default)]
+            seats: Option<u32>,
             #[serde(default)]
             email: Option<String>,
         }
@@ -621,9 +693,9 @@ impl Laye<'_> {
         };
         match self
             .invitations
-            .invite(&root, asked.accounts, asked.email, self.now)
+            .invite(&root, asked.accounts, asked.seats, asked.email, self.now)
         {
-            Ok(inv) => json(200, serde_json::json!(inv)),
+            Ok(inv) => json(200, self.told(&inv)),
             Err(why) => refused(400, "invalid_request", why),
         }
     }
@@ -636,12 +708,18 @@ impl Laye<'_> {
         #[derive(Deserialize)]
         struct Asked {
             id: String,
+            /// 「[Fable 5.2] One who claimed the link, to kick that one alone.」
+            #[serde(default)]
+            account: Option<String>,
         }
         let Ok(asked) = serde_json::from_slice::<Asked>(body) else {
             return refused(400, "invalid_request", laye_said::governance::say("a-withdrawal-is-id", &[]));
         };
-        match self.invitations.withdraw(&asked.id, self.now) {
-            Ok(inv) => json(200, serde_json::json!(inv)),
+        match self
+            .invitations
+            .withdraw(&asked.id, asked.account.as_deref(), self.now)
+        {
+            Ok(inv) => json(200, self.told(&inv)),
             Err(why) => refused(400, "invalid_request", why),
         }
     }
@@ -655,15 +733,84 @@ impl Laye<'_> {
             .invitations
             .list()
             .iter()
-            .map(|inv| {
-                let mut v = serde_json::json!(inv);
-                if let Some(fields) = v.as_object_mut() {
-                    fields.insert("state".into(), serde_json::json!(inv.state()));
-                }
-                v
-            })
+            .map(|inv| self.told(inv))
             .collect();
         json(200, serde_json::json!({ "invitations": all }))
+    }
+
+    // "invitations_ / joined / list / make"
+    //
+    /// 「[Fable 5.2] A sigil of laye's, answered. Which sigil a request asks is the signa's to say」
+    /// 「[Fable 5.2] (signa::at), and who reaches it the Tablet of Reach's, before this: neither is」
+    /// 「[Fable 5.2] decided here a second time. `by` is who asks, as the tablet's floor found them.」
+    pub(crate) fn sigil(&self, signum: &str, sigil: &str, by: Option<&str>) -> Said {
+        let say = laye_said::governance::say;
+        match (signum, sigil) {
+            (signa::INVITATIONS, signa::JOINED) => {
+                let joined = self.invitations.joined(self.now);
+                let today = i64::try_from(self.now)
+                    .ok()
+                    .and_then(|now| chrono::DateTime::<chrono::Utc>::from_timestamp(now, 0))
+                    .map(|now| now.format("%Y-%m-%d").to_string());
+                json(
+                    200,
+                    serde_json::json!({
+                        "days": joined.days,
+                        "today": today,
+                        "undated": joined.undated,
+                    }),
+                )
+            }
+            (signa::INVITATIONS, signa::LIST) => {
+                let all: Vec<serde_json::Value> = self
+                    .invitations
+                    .list()
+                    .iter()
+                    .enumerate()
+                    .map(|(place, inv)| {
+                        let state = inv.said_as(self.now);
+                        let mut one = serde_json::json!({ "number": place + 1, "state": state });
+                        if let (true, Some(link), Some(fields)) =
+                            (state == "not claimed", self.link_of(inv), one.as_object_mut())
+                        {
+                            fields.insert("link".into(), serde_json::json!(link));
+                        }
+                        one
+                    })
+                    .collect();
+                json(200, serde_json::json!({ "invitations": all }))
+            }
+            (signa::INVITATIONS, signa::MAKE) => {
+                let Some(by) = by else {
+                    return refused(401, "invalid_request", say("an-invitation-is-made-by-somebody", &[]));
+                };
+                // "invitation link with max x who can claim"
+                // 「[Fable 5.2] One seat: one person can claim it.」
+                let made = self
+                    .invitations
+                    .invite(by, Vec::new(), Some(1), None, self.now)
+                    .and_then(|inv| {
+                        let number = self.invitations.number_of(&inv.id).ok_or_else(|| {
+                            say("laye-made-an-invitation-and-does-not-hold-it", &[("id", &inv.id)])
+                        })?;
+                        let link = self
+                            .link_of(&inv)
+                            .ok_or_else(|| say("invitation-is-no-link", &[("id", &inv.id)]))?;
+                        Ok((number, link))
+                    });
+                match made {
+                    Ok((number, link)) => {
+                        json(200, serde_json::json!({ "number": number, "link": link }))
+                    }
+                    Err(why) => refused(500, "server_error", why),
+                }
+            }
+            _ => refused(
+                404,
+                "invalid_request",
+                say("laye-holds-no-such-sigil", &[("sigil", &signa::named(signum, sigil))]),
+            ),
+        }
     }
 
     /// Who administers the network, to a node laye logs people in for: the

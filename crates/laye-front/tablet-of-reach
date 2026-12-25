@@ -1,0 +1,107 @@
+# TABLET OF REACH — laye's own, for its tests and development. NOT FOR A REAL DEPLOYMENT.
+#
+# "but the tablet would be per deployer, not something we decide for everyone here"
+# "It should be private, owned by the node's deployment repository"
+#
+# 「[Fable 5.2] A laye's Tablet of Reach is its deployment repository's: that repository builds laye」
+# 「[Fable 5.2] with its own tablet at this path, compiled in (flake.nix, withTablet), as a QNTX」
+# 「[Fable 5.2] node's deployment builds QNTX with its own.」
+#
+# "just give laye it's own tablet"
+# "like what QNTX does"
+# "and just follow that model"
+#
+# Each line is an `as`, in the notation QNTX's tablet is written in: REACH is
+# what the line is about, the quoted paths are what is said of it, and the
+# levels are who reaches them. ANYONE is no level anybody holds: the path is
+# answered without asking who is calling. ROOT reaches everything. A path no
+# line names is ROOT's and nobody else's.
+#
+# 「[Fable 5.2] The lines hold at laye's own names: its issuer, and the origins its passkeys answer at.」
+# 「[Fable 5.2] A level is held by a session laye issued: a person's, the app's, or mycelia's door's.」
+# 「[Fable 5.2] A request that carries a signature is handed to what answers, which reads it: a」
+# 「[Fable 5.2] signature is spent once.」
+
+# 「[Fable 5.2] laye stands in front of a node. What laye does not answer itself it carries to that」
+# 「[Fable 5.2] node, and the node's own tablet says who is in.」
+REACH is '/'                                                              of ANYONE
+
+# 「[Fable 5.2] Under /laye/ everything is laye's own, and what no line below names is not carried for anyone but ROOT.」
+REACH is '/laye/'                                                         of ROOT
+
+# 「[Fable 5.2] What laye says of itself, to anyone who asks.」
+REACH is '/.well-known/did.json' '/.well-known/agent-card.json'           of ANYONE
+REACH is '/.well-known/webauthn'                                          of ANYONE
+REACH is '/.well-known/oauth-authorization-server'                        of ANYONE
+REACH is '/.well-known/oauth-protected-resource/'                         of ANYONE
+REACH is '/laye/administrator/'                                           of ANYONE
+REACH is '/laye/web/'                                                     of ANYONE
+
+# "this was never the real thing"
+# 「[Fable 5.2] The page that is gone says so to whoever is still sent there.」
+REACH is '/laye/me'                                                       of ANYONE
+
+# 「[Fable 5.2] Logging in cannot ask you to be logged in. What proves who somebody is, is in what」
+# 「[Fable 5.2] they send: laye's challenge signed by their key, an account a signer laye trusts」
+# 「[Fable 5.2] vouched for, a passkey.」
+REACH is '/auth/authorize' '/laye/challenge' '/laye/ceremony'             of ANYONE
+REACH is '/laye/back' '/laye/login' '/laye/session'                       of ANYONE
+REACH is '/laye/passkey/enrol/begin' '/laye/passkey/enrol/finish'         of ANYONE
+REACH is '/laye/passkey/signin/begin' '/laye/passkey/signin/finish'       of ANYONE
+REACH is '/laye/passkey/out'                                              of ANYONE
+
+# 「[Fable 5.2] Who the person signed in is, the name they go by, and how they are shown.」
+REACH is '/laye/passkey/me' '/laye/passkey/name' '/laye/person'           of ROOT USER
+REACH is '/laye/passkey/roots'                                            of ROOT
+
+# 「[Fable 5.2] A key asks to be a person's and comes back for its token, holding no session: the」
+# 「[Fable 5.2] code it holds is the credential. The yes is the person's, in their session.」
+REACH is '/laye/device' '/laye/device/token'                              of ANYONE
+REACH is '/laye/device/shown' '/laye/device/approve'                      of ROOT USER
+
+# 「[Fable 5.2] mycelia's door: the journey home opens and is collected by ticket; sending it back」
+# 「[Fable 5.2] is the person's, in their session.」
+REACH is '/laye/door/home' '/laye/door/home/result'                       of ANYONE
+REACH is '/laye/door/send'                                                of ROOT USER
+
+# 「[Fable 5.2] A node or a connector comes for its token, asks whether one is live, and asks who」
+# 「[Fable 5.2] the roots are, holding no session: its assertion or its secret is the credential,」
+# 「[Fable 5.2] checked where it is answered.」
+REACH is '/auth/token' '/auth/introspect' '/laye/roots'                   of ANYONE
+REACH is '/laye/connector/came/'                                          of ANYONE
+
+# "and i own the invites"
+REACH is '/laye/invitations' '/laye/invitations/withdraw'                 of ROOT
+REACH is '/laye/invitations/qr'                                           of ROOT
+
+# "invitations_ / joined / list / make"
+# 「[Fable 5.2] The invitations signum: each path is where one of its sigils answers.」
+REACH is '/laye/invitations/joined' '/laye/invitations/list'              of ROOT
+REACH is '/laye/invitations/make'                                         of ROOT
+
+# "with like openapi json"
+REACH is '/laye/openapi.json'                                             of ROOT
+
+# 「[Fable 5.2] What waits for a person's agents, shown to them and acted on by them. Whose agent it」
+# 「[Fable 5.2] is, is asked where it is answered.」
+REACH is '/laye/collected' '/laye/collected/act' '/laye/collected/watch'  of ROOT USER
+REACH is '/laye/collected/{act}' '/api/laye/collected/{act}'              of ROOT USER
+REACH is '/api/laye/asked/'                                               of ROOT USER
+REACH is '/api/phones'                                                    of ROOT USER
+# 「[Fable 5.2] A press on the island. Gated where it is answered and not by this line: the island」
+# 「[Fable 5.2] is told no in the shape it reads.」
+REACH is '/api/phones/action'                                             of ANYONE
+
+# 「[Fable 5.2] The node hands laye what a connector said, how a turn ended, a Task asked after, a」
+# 「[Fable 5.2] press made for a person, the reach a session lacked and a key it does not know,」
+# 「[Fable 5.2] signed as itself: the signature is the credential, checked where it is answered.」
+REACH is '/laye/collected/said' '/laye/collected/turned'                  of ANYONE
+REACH is '/laye/collected/task' '/laye/collected/for' '/laye/collected/for/' of ANYONE
+REACH is '/laye/pack/reach' '/laye/pack/admit'                            of ANYONE
+
+# 「[Fable 5.2] A session asks its person and asks after the answer, admits a key, names itself,」
+# 「[Fable 5.2] says something to an agent and reads its row, signed by its own key, the same way.」
+REACH is '/laye/asked' '/laye/asked/'                                     of ANYONE
+REACH is '/auth/admit' '/i/name'                                          of ANYONE
+REACH is '/a2a/'                                                          of ANYONE
+REACH is '/am/statusline' '/am/statusline/{id}'                           of ANYONE

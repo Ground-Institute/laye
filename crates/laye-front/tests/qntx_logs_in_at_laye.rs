@@ -176,17 +176,17 @@ async fn logs_in(
         String::new(),
     )
     .await;
-    assert_eq!(status, 200, "{page}");
-    assert!(page.contains("laye"), "the login screen is laye's: {page}");
-    assert!(page.contains("#050608"), "laye's screen has laye's look");
-    assert!(
-        page.contains(r#"const CEREMONY = "https://node.example";"#),
-        "{page}"
-    );
-    assert!(
-        !page.contains("{{"),
-        "everything on the screen is filled in"
-    );
+    // "the frontend needs to be separated from the api, or server"
+    // 「[Fable 5.2] laye holds no screen: it sends the browser to its page's, with what it was asked.」
+    assert_eq!(status, 302, "{page}");
+    assert_eq!(page, format!("{ISSUER}/signin?{authorize}"));
+    let (status, proven_at) = ask(at, "GET", "/laye/ceremony", String::new()).await;
+    assert_eq!(status, 200, "{proven_at}");
+    let proven_at: serde_json::Value = serde_json::from_str(&proven_at).unwrap();
+    assert_eq!(proven_at["ceremony"], "https://node.example");
+    let (status, back) = ask(at, "GET", "/laye/back?ceremony=t.1", String::new()).await;
+    assert_eq!(status, 302, "{back}");
+    assert_eq!(back, format!("{ISSUER}/signin?ceremony=t.1"));
 
     let (_, issued) = ask(at, "GET", "/laye/challenge", String::new()).await;
     let issued: serde_json::Value = serde_json::from_str(&issued).unwrap();

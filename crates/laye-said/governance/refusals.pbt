@@ -530,12 +530,87 @@ control {
 
 control {
   name: "an-invitation-is-accounts-provider-account-email"
-  msg: `an invitation is {"accounts": [{"provider", "account"}], "email"}`
+  msg: `an invitation is {"accounts": [{"provider", "account"}], "email"}, or a link: {"seats", "email"}`
 }
 
 control {
   name: "a-withdrawal-is-id"
-  msg: `a withdrawal is {"id"}`
+  msg: `a withdrawal is {"id"}, or {"id", "account"} for one who claimed a link`
+}
+
+control {
+  name: "a-link-has-at-least-one-seat"
+  msg: "an invitation link lets at least one person claim it"
+}
+
+control {
+  name: "a-link-names-no-accounts"
+  msg: "an invitation names the accounts it lets in, or is a link with seats, not both"
+}
+
+control {
+  name: "laye-holds-no-such-link"
+  msg: "laye holds no invitation link with the code this browser carries"
+}
+
+control {
+  name: "the-link-was-withdrawn"
+  msg: "the invitation link this browser carries was withdrawn"
+}
+
+control {
+  name: "an-invitation-is-made-by-somebody"
+  msg: "An invitation is made by somebody, and this request says nobody: it carries no signature and no session."
+}
+
+control {
+  name: "laye-made-an-invitation-and-does-not-hold-it"
+  msg: "laye made invitation ${id} and does not find it among the ones it holds"
+}
+
+control {
+  name: "laye-holds-no-such-sigil"
+  msg: "laye holds no sigil ${sigil}"
+}
+
+control {
+  name: "the-link-expired"
+  msg: "the invitation link this browser carries expired: nobody claimed it within a week of its making"
+}
+
+control {
+  name: "a-link-is-claimed-by-an-account"
+  msg: "an invitation link is claimed by signing in with an account, and none was proven"
+}
+
+control {
+  name: "was-kicked-from-this-link"
+  msg: "${account} was kicked from this invitation link"
+}
+
+control {
+  name: "every-seat-of-the-link-is-taken"
+  msg: "the invitation link let ${seats} in, and every one of them is taken"
+}
+
+control {
+  name: "claimed-no-seat-of-invitation"
+  msg: "${account} claimed no seat of invitation ${id}"
+}
+
+control {
+  name: "is-kicked-from-invitation-already"
+  msg: "${account} is kicked from invitation ${id} already"
+}
+
+control {
+  name: "invitation-is-no-link"
+  msg: "invitation ${id} is no link: it names the accounts it lets in"
+}
+
+control {
+  name: "the-link-was-not-drawn-as-a-qr-code"
+  msg: "the invitation link was not drawn as a QR code: ${error}"
 }
 
 control {
@@ -897,4 +972,46 @@ control {
 control {
   name: "the-doors-session-is-over"
   msg: "the door's session is over"
+}
+
+# "just give laye it's own tablet"
+# The Tablet of Reach, where a line of it does not read.
+control {
+  name: "a-line-of-the-tablet-is-about-reach"
+  msg: "The Tablet of Reach holds lines about REACH, and this one is not: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-an-actor"
+  msg: "This line of the Tablet of Reach names an actor after by, and nothing reads one yet: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-no-path"
+  msg: "This line of the Tablet of Reach names no path: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-no-level"
+  msg: "This line of the Tablet of Reach names no level: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-what-is-no-level"
+  msg: "This line of the Tablet of Reach names ${level}, which is not a level: ${line}"
+}
+
+control {
+  name: "a-path-of-the-tablet-is-quoted"
+  msg: "A path of the Tablet of Reach stands in single quotes, and ${path} does not: ${line}"
+}
+
+control {
+  name: "a-path-is-in-the-tablet-twice"
+  msg: "${path} is in the Tablet of Reach twice"
+}
+
+control {
+  name: "the-tablet-of-reach-does-not-hold-it-for-you"
+  msg: "laye's Tablet of Reach does not hold ${path} for you."
 }
