@@ -68,6 +68,11 @@ pub(crate) struct Issued {
 /// An answer: status, content type, body.
 pub(crate) type Said = (u16, &'static str, String);
 
+/// 「[Fable 5.2] A `Said` of this kind sends the browser on: its text is the address.」
+pub(crate) const SENT_ON: &str = "sent on";
+/// 「[Fable 5.2] The sign-in screen's path at laye's own name.」
+pub(crate) const SCREEN: &str = "/signin";
+
 pub(crate) fn json(status: u16, value: serde_json::Value) -> Said {
     (status, "application/json", value.to_string())
 }
@@ -227,26 +232,33 @@ impl Laye<'_> {
         if !s256 || !has_challenge {
             return refused(400, "invalid_request", laye_said::governance::say("laye-takes-a-code-challenge-s256", &[]));
         }
-        self.page(Some(query))
+        self.screen(query)
     }
 
     /// Where the provider ceremony sends somebody back to: the same screen,
     /// with the journey the browser kept.
-    pub(crate) fn back(&self) -> Said {
-        self.page(None)
+    pub(crate) fn back(&self, query: &str) -> Said {
+        self.screen(query)
     }
 
-    pub(crate) fn page(&self, journey: Option<&str>) -> Said {
-        let page = include_str!("login.html")
-            .replace(
-                "{{authorize}}",
-                &serde_json::to_string(&journey).unwrap_or_default(),
-            )
-            .replace(
-                "{{ceremony}}",
-                &serde_json::to_string(self.ceremony).unwrap_or_default(),
-            );
-        (200, "text/html; charset=utf-8", page)
+    // "the frontend needs to be separated from the api, or server"
+    // "i should be able to edit the login screen easily"
+    /// 「[Fable 5.2] The sign-in screen is laye's page's (Ground-Institute/laye.ground.institute,」
+    /// 「[Fable 5.2] invitation/signin.html), at laye's own name. laye sends the browser there with」
+    /// 「[Fable 5.2] what it was asked, and holds no screen.」
+    pub(crate) fn screen(&self, query: &str) -> Said {
+        let at = self.issuer.trim_end_matches('/');
+        let to = if query.is_empty() {
+            format!("{at}{SCREEN}")
+        } else {
+            format!("{at}{SCREEN}?{query}")
+        };
+        (302, SENT_ON, to)
+    }
+
+    /// 「[Fable 5.2] Where an account proves itself, as the screen asks it.」
+    pub(crate) fn proven_at(&self) -> Said {
+        json(200, serde_json::json!({ "ceremony": self.ceremony }))
     }
 
     pub(crate) fn challenge(&self) -> Said {
