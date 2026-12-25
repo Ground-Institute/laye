@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::governance::{say, together};
 use crate::{Op, Store};
 use crate::{devices, people};
 use sacred_error::Error;
@@ -155,15 +156,15 @@ impl Asked {
     /// 「[Opus 5.5] where it takes more than one, its options said with ", " between, as AskUserQuestion's」
     /// 「[Opus 5.5] answers say them. Or why it is not what the question offers.」
     pub fn chosen(&self, says: &str) -> Result<String, String> {
-        let q = self.question().ok_or("every question is answered already")?;
+        let q = self.question().ok_or(crate::governance::say("every-question-is-answered-already", &[]))?;
         let picked: Vec<&str> = if q.multi_select {
             says.split(", ").map(str::trim).filter(|s| !s.is_empty()).collect()
         } else {
             vec![says.trim()]
         };
         match picked.iter().find(|p| !q.options.iter().any(|o| o.label == **p)) {
-            Some(p) => Err(format!("{:?} offers no {p:?}", q.question)),
-            None if picked.is_empty() => Err(format!("nothing is chosen for {:?}", q.question)),
+            Some(p) => Err(crate::governance::say("offers-no", &[("question", &format!("{:?}", q.question)), ("p", &format!("{:?}", p))])),
+            None if picked.is_empty() => Err(crate::governance::say("nothing-is-chosen-for", &[("question", &format!("{:?}", q.question))])),
             None => Ok(picked.join(", ")),
         }
     }
@@ -172,19 +173,16 @@ impl Asked {
     /// 「[Opus 5.5] holds them; or why these are not.」
     pub fn of(questions: Vec<Question>) -> Result<Self, String> {
         if questions.is_empty() || questions.len() > 4 {
-            return Err(format!(
-                "AskUserQuestion asks one to four questions, and this asks {}",
-                questions.len()
+            return Err(say(
+                "questions",
+                &[("questions", &questions.len().to_string())],
             ));
         }
         if let Some(q) = questions
             .iter()
             .find(|q| q.question.trim().is_empty() || q.options.is_empty())
         {
-            return Err(format!(
-                "each question says itself and has options, and {:?} does not",
-                q.question
-            ));
+            return Err(crate::governance::say("each-question-says-itself-and-has-options", &[("question", &format!("{:?}", q.question))]));
         }
         Ok(Self {
             questions,
@@ -234,7 +232,7 @@ pub struct Reach {
 impl Reach {
     /// The line, as it reads.
     pub fn line(&self) -> String {
-        format!("REACH is '{}' of {}", self.path, self.to)
+        say("reach", &[("path", &self.path), ("agent", &self.to)])
     }
 }
 
@@ -272,25 +270,23 @@ impl Admit {
     /// 「[Opus 5.5] the person who approved it, ROOT (QNTX server/auth/admit.go). The key」
     /// 「[Opus 5.5] comes last, for whoever wants it.」
     pub fn line(&self) -> String {
-        let who = if self.label.trim().is_empty() {
-            "a key that gave no name"
-        } else {
-            self.label.trim()
-        };
-        format!("{who} asks for ROOT ({})", self.did)
+        say("admit", &[("who", &self.who()), ("did", &self.did)])
     }
 
     /// 「[Opus 5.5] The line, on `node`: what approving it lets it do there.」
     pub fn asks_on(&self, node: &str) -> String {
-        let who = if self.label.trim().is_empty() {
-            "a key that gave no name"
-        } else {
-            self.label.trim()
-        };
-        format!(
-            "{who} asks for ROOT on {node}: everything you can do there ({})",
-            self.did
+        say(
+            "admit-on",
+            &[("who", &self.who()), ("node", node), ("did", &self.did)],
         )
+    }
+
+    fn who(&self) -> String {
+        if self.label.trim().is_empty() {
+            say("no-name", &[])
+        } else {
+            self.label.trim().into()
+        }
     }
 }
 
@@ -748,7 +744,7 @@ fn said_at(at: &str, now: u64) -> String {
     let (when, today) = (stamp(secs(at)), stamp(now));
     match (when.get(..10), when.get(11..16)) {
         (Some(day), Some(time)) if today.get(..10) == Some(day) => format!("at {time}"),
-        (Some(day), Some(time)) => format!("on {day} at {time}"),
+        (Some(day), Some(time)) => crate::governance::say("on-at", &[("day", day), ("time", time)]),
         _ => format!("at {at}"),
     }
 }
@@ -758,7 +754,7 @@ fn said_at(at: &str, now: u64) -> String {
 /// 「[Opus 5.5, Fable 5.2] goes begins with.」
 fn let_go(waiting: &[Said], by: &By, now: u64) -> String {
     let mut line = if by.due {
-        String::from("Released by itself, as it was due")
+        say("released-by-itself", &[])
     } else {
         let who = if by.root {
             crate::sessions::ROOT
@@ -768,9 +764,9 @@ fn let_go(waiting: &[Said], by: &By, now: u64) -> String {
         let from = if by.from.is_empty() {
             String::new()
         } else {
-            format!(" from {}", by.from)
+            say("released-from", &[("from", by.from)])
         };
-        format!("{who} released this to you{from}")
+        together(" ", &[&say("released-by", &[("by", who)]), &from])
     };
     let mut names: Vec<&str> = Vec::new();
     for one in waiting {
@@ -784,29 +780,32 @@ fn let_go(waiting: &[Said], by: &By, now: u64) -> String {
     };
     let when = said_at(&first.at, now);
     let who = match names.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((last, rest)) if !rest.is_empty() => crate::governance::say("and", &[("rest", &(rest.join(", ")).to_string()), ("last", last.as_ref())]),
         _ => first.from.clone(),
     };
-    if waiting.len() == 1 {
-        line.push_str(&format!(": {who} said it {when}."));
+    let said = if waiting.len() == 1 {
+        "said-once"
     } else {
-        line.push_str(&format!(": {who} said it, the first {when}."));
-    }
-    line
+        "said-more-than-once"
+    };
+    together(
+        ": ",
+        &[&line, &say(said, &[("who", &who), ("when", &when)])],
+    )
 }
 
 /// 「[Opus 5.5, Fable 5.2] Everything that goes, as the one thing said to the agent (QNTX `asOneThing`).」
 fn as_one_thing(waiting: &[Said], by: &By, now: u64) -> String {
     let mut said = let_go(waiting, by, now);
     if waiting.iter().any(|s| s.edited) {
-        said.push_str(" A person changed what is marked so.");
+        said = together(" ", &[&said, &say("a-person-changed-some", &[])]);
     }
     said.push('\n');
     for one in waiting {
         let changed = if one.edited {
-            ", changed by a person"
+            format!(", {}", say("changed-by-a-person", &[]))
         } else {
-            ""
+            String::new()
         };
         said.push_str(&format!(
             "\n{}, {}{changed}:\n{}\n",
@@ -818,9 +817,9 @@ fn as_one_thing(waiting: &[Said], by: &By, now: u64) -> String {
 
 /// Why what was said is not said to the agent now (QNTX `collectedSays`).
 fn collected_says(called: &str, due: u64) -> String {
-    format!(
-        "collected for {called}, not said to it now: what agents say to an agent is delivered together, here no sooner than {}, or when a person releases it at laye",
-        stamp(due)
+    say(
+        "collected-not-said-now",
+        &[("agent", called), ("due", &stamp(due))],
     )
 }
 
@@ -916,7 +915,7 @@ impl<K: Store> Collections<'_, K> {
             return Ok(());
         };
         let whole: Collected = serde_json::from_slice(&kv.value)
-            .map_err(|e| format!("what waits for {did} does not read: {e}"))?;
+            .map_err(|e| crate::governance::say("what-waits-for-does-not-read", &[("did", did), ("error", &e.to_string())]))?;
         let mut parts: Vec<Collected> = Vec::new();
         for said in &whole.waiting {
             match parts.iter_mut().find(|p| p.from_did == said.from_did) {
@@ -962,7 +961,7 @@ impl<K: Store> Collections<'_, K> {
                         key: key.clone(),
                         revision: kv.mod_revision,
                     })
-                    .map_err(|e| format!("{key} does not read: {e}"))
+                    .map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))
             })
             .collect()
     }
@@ -1002,7 +1001,7 @@ impl<K: Store> Collections<'_, K> {
         match self.kept.get(&format!("{TASKS}{id}")).await? {
             Some(kv) => serde_json::from_slice(&kv.value)
                 .map(Some)
-                .map_err(|e| format!("Task {id} does not read: {e}")),
+                .map_err(|e| crate::governance::say("task-does-not-read", &[("id", id), ("error", &e.to_string())])),
             None => Ok(None),
         }
     }
@@ -1028,9 +1027,7 @@ impl<K: Store> Collections<'_, K> {
         if whose.node {
             for kept in self.of(did).await? {
                 if kept.c.node && kept.c.node_did != whose.node_did {
-                    return Err(format!(
-                        "{called} is the agent of another node than the one that hands this: it was not collected"
-                    ));
+                    return Err(crate::governance::say("is-the-agent-of-another-node-than", &[("called", called)]));
                 }
             }
         }
@@ -1087,7 +1084,7 @@ impl<K: Store> Collections<'_, K> {
                 return Ok(tasked);
             }
         }
-        Err(format!("what waits for {called} kept changing under laye"))
+        Err(crate::governance::say("what-waits-for-kept-changing-under-laye", &[("called", called)]))
     }
 
     /// Puts what a node asks its person to approve into their pack, in the
@@ -1167,7 +1164,7 @@ impl<K: Store> Collections<'_, K> {
                 return Ok(true);
             }
         }
-        Err(format!("what waits for {asker} kept changing under laye"))
+        Err(crate::governance::say("what-waits-for-kept-changing-under-laye", &[("called", asker)]))
     }
 
     /// Everything laye collected.
@@ -1178,7 +1175,7 @@ impl<K: Store> Collections<'_, K> {
             .await?
             .into_iter()
             .map(|(key, kv)| {
-                serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))
+                serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))
             })
             .collect()
     }
@@ -1198,7 +1195,7 @@ impl<K: Store> Collections<'_, K> {
         let kept = self.of(did).await.map_err(|why| not_read(did, why))?;
         if kept.is_empty() {
             return Err(not_done(
-                format!("nothing waits for {did} at this laye"),
+                crate::governance::say("nothing-waits-for-at-this-laye", &[("did", did)]),
                 "",
             ));
         }
@@ -1218,8 +1215,8 @@ impl<K: Store> Collections<'_, K> {
         if ids.is_empty() {
             return Err(not_done(
                 match collection {
-                    Some(id) => format!("no collection that waits for {did} is {id}"),
-                    None => format!("nothing that waits for {did} is that"),
+                    Some(id) => crate::governance::say("no-collection-that-waits-for-is", &[("did", did), ("id", id)]),
+                    None => crate::governance::say("nothing-that-waits-for-is-that", &[("did", did)]),
                 },
                 "",
             ));
@@ -1245,7 +1242,7 @@ impl<K: Store> Collections<'_, K> {
             let mut others = self.of(did).await.map_err(|why| not_read(did, why))?;
             let Some(at) = others.iter().position(|k| k.c.id == id) else {
                 return Err(not_done(
-                    format!("no collection that waits for {did} is {id}"),
+                    crate::governance::say("no-collection-that-waits-for-is", &[("did", did), ("id", id)]),
                     "",
                 ));
             };
@@ -1266,7 +1263,7 @@ impl<K: Store> Collections<'_, K> {
                 }
                 Act::Choose { .. } | Act::Next => {
                     return Err(not_done(
-                        format!("nothing that waits for {} asks a question", held.to),
+                        crate::governance::say("nothing-that-waits-for-asks-a-question", &[("to", &held.to.to_string())]),
                         "",
                     ));
                 }
@@ -1283,7 +1280,7 @@ impl<K: Store> Collections<'_, K> {
                 Act::Dismiss => {
                     if !held.turning.iter().any(|t| !t.ended.is_empty()) {
                         return Err(not_done(
-                            format!("no turn of {} has ended to dismiss", held.to),
+                            crate::governance::say("no-turn-of-has-ended-to-dismiss", &[("to", &held.to.to_string())]),
                             "",
                         ));
                     }
@@ -1295,7 +1292,7 @@ impl<K: Store> Collections<'_, K> {
                         .iter_mut()
                         .find(|s| s.id == *id)
                         .ok_or_else(|| {
-                            not_done(format!("nothing that waits for {} is {id}", held.to), "")
+                            not_done(crate::governance::say("nothing-that-waits-for-is", &[("to", &held.to.to_string()), ("id", &id.to_string())]), "")
                         })?;
                     one.says = says.clone();
                     one.edited = true;
@@ -1312,18 +1309,18 @@ impl<K: Store> Collections<'_, K> {
                     };
                     if gone.is_empty() {
                         return Err(not_done(
-                            format!("nothing that waits for {} is that", held.to),
+                            crate::governance::say("nothing-that-waits-for-is-that", &[("did", &held.to.to_string())]),
                             "",
                         ));
                     }
                     held.waiting.retain(|s| !gone.contains(s));
-                    for one in &gone {
+                    for one in gone.iter().filter(|s| !s.task.is_empty()) {
                         ops.push(
                             self.task_now(
                                 one,
                                 &held,
                                 "TASK_STATE_CANCELED",
-                                &format!("{person} cancelled it at laye"),
+                                &say("cancelled", &[("by", person)]),
                             )
                             .await
                             .map_err(|why| not_written(&held.to, why))?,
@@ -1339,7 +1336,7 @@ impl<K: Store> Collections<'_, K> {
                         .collect();
                     if going.is_empty() {
                         return Err(not_done(
-                            format!("nothing that waits for {} is among those", held.to),
+                            crate::governance::say("nothing-that-waits-for-is-among-those", &[("to", &held.to.to_string())]),
                             "",
                         ));
                     }
@@ -1386,8 +1383,8 @@ impl<K: Store> Collections<'_, K> {
             }
         }
         Err(not_done(
-            format!("what waits for {did} kept changing under laye"),
-            format!("tried {TRIES} times, and another write came between each"),
+            crate::governance::say("what-waits-for-kept-changing-under-laye", &[("called", did)]),
+            crate::governance::say("tried-times-and-another-write-came-between", &[("tries", &TRIES.to_string())]),
         ))
     }
 
@@ -1403,7 +1400,7 @@ impl<K: Store> Collections<'_, K> {
         now: u64,
     ) -> Result<Vec<Op>, Error> {
         let to = held.to.clone();
-        let none = || not_done(format!("nothing that waits for {to} asks a question"), "");
+        let none = || not_done(crate::governance::say("nothing-that-waits-for-asks-a-question", &[("to", &to.to_string())]), "");
         let one = held.waiting.get_mut(at).ok_or_else(none)?;
         let id = one.id.clone();
         let asked = one.asked.as_mut().ok_or_else(none)?;
@@ -1429,7 +1426,7 @@ impl<K: Store> Collections<'_, K> {
             }
             Act::Edit { id: edited, .. } if *edited != id => {
                 return Err(not_done(
-                    format!("nothing that waits for {to} is {edited}"),
+                    crate::governance::say("nothing-that-waits-for-is", &[("to", &to.to_string()), ("id", &edited.to_string())]),
                     "",
                 ));
             }
@@ -1510,7 +1507,7 @@ impl<K: Store> Collections<'_, K> {
         {
             return Ok(said);
         }
-        Err(format!("{key} was kept already"))
+        Err(crate::governance::say("was-kept-already", &[("key", &key.to_string())]))
     }
 
     /// 「[Opus 5.5] What became of the question `id` that `did` asked: what is kept of it once」
@@ -1519,7 +1516,7 @@ impl<K: Store> Collections<'_, K> {
     pub async fn asked_now(&self, did: &str, id: &str) -> Result<Option<Value>, String> {
         if let Some(kv) = self.kept.get(&format!("{ASKED}{id}")).await? {
             let answered: Answered = serde_json::from_slice(&kv.value)
-                .map_err(|e| format!("{ASKED}{id} does not read: {e}"))?;
+                .map_err(|e| crate::governance::say("does-not-read-2", &[("asked", ASKED), ("id", id), ("error", &e.to_string())]))?;
             return Ok((answered.did == did).then(|| json!(answered)));
         }
         for k in self.of(did).await? {
@@ -1590,7 +1587,7 @@ impl<K: Store> Collections<'_, K> {
                 return Ok(true);
             }
         }
-        Err(format!("what {did} asks kept changing under laye"))
+        Err(crate::governance::say("what-asks-kept-changing-under-laye", &[("did", did)]))
     }
 
     /// What going takes out of held, delivered: news on the row of the person
@@ -1652,10 +1649,17 @@ impl<K: Store> Collections<'_, K> {
             });
         }
         let mut ops = vec![Op::Put(format!("{NEWS}{id}"), to_json(&news)?)];
-        for one in going {
+        // 「[Opus 5.6] What a node asks has no Task. Two of them wrote the same key in one」
+        // 「[Opus 5.6] transaction, which etcd refuses.」
+        for one in going.iter().filter(|s| !s.task.is_empty()) {
             ops.push(
-                self.task_now(one, held, "TASK_STATE_WORKING", &format!("delivered to {} with what else was collected; waits on the row for it to be taken", held.to))
-                    .await?,
+                self.task_now(
+                    one,
+                    held,
+                    "TASK_STATE_WORKING",
+                    &say("delivered", &[("agent", &held.to)]),
+                )
+                .await?,
             );
         }
         held.waiting.retain(|s| !going.contains(s));
@@ -1683,8 +1687,8 @@ impl<K: Store> Collections<'_, K> {
     ) -> Result<Vec<Op>, Error> {
         if held.node {
             return Err(not_done(
-                format!("what waits for {} is its node's to run", held.to),
-                "a node's own agent has no fork to release it into",
+                crate::governance::say("what-waits-for-is-its-nodes-to", &[("to", &held.to.to_string())]),
+                crate::governance::say("a-nodes-own-agent-has-no-fork", &[]),
             ));
         }
         let read = |why| not_read(into, why);
@@ -1695,8 +1699,8 @@ impl<K: Store> Collections<'_, K> {
             .map_err(read)?
         {
             return Err(not_done(
-                format!("what waits for {} is not released into {into}", held.to),
-                "they are not one person's agents",
+                crate::governance::say("what-waits-for-is-not-released-into", &[("to", &held.to.to_string()), ("said", into)]),
+                crate::governance::say("they-are-not-one-persons-agents", &[]),
             ));
         }
         let mut to = Collected {
@@ -1747,7 +1751,7 @@ impl<K: Store> Collections<'_, K> {
             Err(why) => return (0, vec![why]),
         };
         for (key, kv) in all {
-            let news: News = match serde_json::from_slice(&kv.value) {
+            let mut news: News = match serde_json::from_slice(&kv.value) {
                 Ok(news) => news,
                 Err(e) => {
                     failed.push(format!("{key} does not read: {e}"));
@@ -1755,6 +1759,16 @@ impl<K: Store> Collections<'_, K> {
                 }
             };
             if news.node || news.laye != self.laye || news.until > now || news.said.is_empty() {
+                continue;
+            }
+            // "and keeps approved items in the waiting list,"
+            // 「[Opus 5.6] What its person approved is done, and does not ask them again.」
+            news.said.retain(|s| !s.approval());
+            if news.said.is_empty() {
+                let gone = vec![Op::Delete(key.clone())];
+                if let Err(why) = self.kept.txn(&[(&key, kv.mod_revision)], gone).await {
+                    failed.push(format!("{}: {why}", news.to));
+                }
                 continue;
             }
             match self.back(&key, kv.mod_revision, &news).await {
@@ -1796,10 +1810,7 @@ impl<K: Store> Collections<'_, K> {
                             one,
                             &held,
                             "TASK_STATE_INPUT_REQUIRED",
-                            &format!(
-                                "{} did not take it: it waits for a person to release it",
-                                news.to
-                            ),
+                            &say("not-taken", &[("agent", &news.to)]),
                         )
                         .await?,
                     );
@@ -1818,7 +1829,7 @@ impl<K: Store> Collections<'_, K> {
                 _ => return Ok(()),
             }
         }
-        Err("what waits for it kept changing under laye".into())
+        Err(crate::governance::say("what-waits-for-it-kept-changing-under", &[]))
     }
 
     /// Delivers what is due now, for every agent something waits for here.
@@ -1968,14 +1979,14 @@ impl<K: Store> Collections<'_, K> {
             .get(&format!("/admitted/{did}"))
             .await?
             .ok_or_else(|| {
-                format!("{did} is not admitted at laye, so laye knows nobody's row to deliver to")
+                crate::governance::say("is-not-admitted-at-laye-so-laye", &[("did", did)])
             })?;
         let by = serde_json::from_slice::<Value>(&admitted.value)
             .ok()
             .and_then(|v| v.get("by").and_then(Value::as_str).map(str::to_string))
-            .ok_or_else(|| format!("the admission of {did} names no key that admitted it"))?;
+            .ok_or_else(|| crate::governance::say("the-admission-of-names-no-key-that", &[("did", did)]))?;
         self.person_of_key(&by).await?.ok_or_else(|| {
-            format!("no person said yes at laye to {by}, the key that admitted {did}, so laye knows nobody's row to deliver to")
+            crate::governance::say("no-person-said-yes-at-laye-to", &[("by", &by.to_string()), ("did", did)])
         })
     }
 
@@ -2053,7 +2064,7 @@ impl<K: Store> Collections<'_, K> {
         let mut items = Vec::new();
         for (key, kv) in self.kept.under(NEWS).await? {
             let news: News = serde_json::from_slice(&kv.value)
-                .map_err(|e| format!("{key} does not read: {e}"))?;
+                .map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
             if news.until > now && people::same(self.kept, &news.for_person, person).await? {
                 items.push(if carried && !news.node {
                     json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL, "over": "nats" })
@@ -2079,7 +2090,7 @@ impl<K: Store> Collections<'_, K> {
             return Ok(None);
         };
         let news: News =
-            serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+            serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
         let agent = asker == news.did;
         if !agent {
             let theirs = match person {
@@ -2117,7 +2128,7 @@ impl<K: Store> Collections<'_, K> {
                     &one,
                     &held,
                     "TASK_STATE_COMPLETED",
-                    &format!("{} received it", news.to),
+                    &say("received", &[("agent", &news.to)]),
                 )
                 .await?,
             );
@@ -2134,7 +2145,7 @@ impl<K: Store> Collections<'_, K> {
             return Ok(false);
         };
         let news: News =
-            serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+            serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
         if news.node {
             return Ok(false);
         }
@@ -2208,7 +2219,7 @@ pub fn press(
         into: Option<String>,
     }
     let asked: Asked = serde_json::from_slice(body)
-        .map_err(|e| (400, format!("an act is {{\"did\", \"act\"}}: {e}")))?;
+        .map_err(|e| (400, crate::governance::say("an-act-is-did-act", &[("error", &e.to_string())])))?;
     let says = asked.says.filter(|s| !s.trim().is_empty());
     let act = match named.unwrap_or(asked.act.as_str()) {
         // 「[Opus 5.5] One thing approved by its id, as ag and the island press it.」
@@ -2233,18 +2244,18 @@ pub fn press(
                 says,
                 into: Some(into),
             },
-            None => return Err((400, "into takes into, the agent it is released into".into())),
+            None => return Err((400, crate::governance::say("into-takes-into-the-agent-it-is", &[]))),
         },
         "later" => Act::Later,
         "cancel" => Act::Cancel { id: asked.id },
         "dismiss" => Act::Dismiss,
         "hold" => match asked.until.as_deref().map(secs) {
             Some(until) if until > 0 => Act::Hold { until },
-            _ => return Err((400, "hold takes until, as RFC 3339".into())),
+            _ => return Err((400, crate::governance::say("hold-takes-until-as-rfc-3339", &[]))),
         },
         "edit" => match (asked.id, says) {
             (Some(id), Some(says)) => Act::Edit { id, says },
-            _ => return Err((400, "edit takes the id and what it says".into())),
+            _ => return Err((400, crate::governance::say("edit-takes-the-id-and-what-it", &[]))),
         },
         // 「[Opus 5.5] The option shown of a question, by its label as the press saw it (says).」
         "choose" => Act::Choose { label: says },
@@ -2252,9 +2263,7 @@ pub fn press(
         other => {
             return Err((
                 400,
-                format!(
-                    "{other:?} is no act: release, into, hold, later, cancel, dismiss, edit, choose, next"
-                ),
+                crate::governance::say("is-no-act-release-into-hold-later", &[("other", &format!("{:?}", other))]),
             ));
         }
     };

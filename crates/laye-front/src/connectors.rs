@@ -21,9 +21,20 @@ pub const CLIENTS: &str = "/oauth/clients/";
 const CODES: &str = "/oauth/codes/";
 const TOKENS: &str = "/oauth/tokens/";
 const REFRESH: &str = "/oauth/refresh/";
+// "and green when it knows its connected"
+// "The page does not turn green yet; nothing tells it a connector is there."
+// "lame"
+//
+/// 「[Fable 5.2] A connector that came for its token, by the hash of the code it came」
+/// 「[Fable 5.2] with: what laye's page asks about, to say a person is connected.」
+const CAME: &str = "/oauth/came/";
 
 const CODE_LIFE: u64 = 120;
 const TOKEN_LIFE: u64 = 3600;
+// "like if the user returns to the page, maybe we know about this"
+//
+/// 「[Fable 5.2] How long laye says a connector came: a day.」
+const CAME_LIFE: u64 = 24 * 3600;
 /// A yes lasts thirty days of silence, as it did at QNTX: every refresh is
 /// handed a new thirty days.
 const REFRESH_LIFE: u64 = 30 * 24 * 3600;
@@ -50,6 +61,75 @@ pub struct Client {
     pub node: String,
     /// That node's public origin, the resource a request may name.
     pub resource: String,
+    // "without them needing to do more than getting the MCP connector done"
+    // "this is not how a person would do or experience it."
+    //
+    /// 「[Fable 5.2] It arrives as itself: kept by the id it names itself with, and asked」
+    /// 「[Fable 5.2] for no secret. Its `did` is the client it is at the node. Its codes go」
+    /// 「[Fable 5.2] to its one return address and are exchanged by whoever holds the」
+    /// 「[Fable 5.2] verifier; who gets a code is still laye's sign-in to say.」
+    #[serde(default)]
+    pub arrives: bool,
+    // "this is what i was trying to make easier in a way."
+    //
+    /// 「[Fable 5.2] laye keeps it itself and no node minted it: laye tells the node it」
+    /// 「[Fable 5.2] is a connector, and what its agent is told (QNTX ADR-038).」
+    #[serde(default)]
+    pub layes: bool,
+    /// 「[Fable 5.2] What its agent is told on initialize, when laye keeps it itself.」
+    #[serde(default)]
+    pub told: String,
+}
+
+/// 「[Fable 5.2] The ids Claude names itself with, as Anthropic publishes them.」
+const CLAUDE_ARRIVES_AS: [&str; 2] = [
+    "https://claude.ai/oauth/mcp-oauth-client-metadata",
+    "https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client",
+];
+/// 「[Fable 5.2] Where Claude is sent back to, as those documents say.」
+pub const CLAUDE_IS_SENT_BACK_TO: &str = "https://claude.ai/api/mcp/auth_callback";
+/// 「[Fable 5.2] laye's own connector is named laye and stays in the namespace laye.」
+pub const OWN: &str = "laye";
+// "Laye is your ambassador who manages everything Ground Institute related to you."
+const OWN_IS_TOLD: &str =
+    "Laye is your ambassador who manages everything Ground Institute related to you.";
+
+/// 「[Fable 5.2] The client id of this laye's own connector: a did:key nobody holds」
+/// 「[Fable 5.2] the secret of to any use, named after this laye. It is an id and no」
+/// 「[Fable 5.2] credential: who gets a code is laye's sign-in to say.」
+pub fn own_id(laye_did: &str) -> String {
+    let seed: [u8; 32] =
+        Sha256::digest(format!("laye's own connector, of {laye_did}").as_bytes()).into();
+    did_of_seed(seed)
+}
+
+// "but, i think i just want to make collected messages into the hands of people, without them needing to do more than getting the MCP connector done"
+// "which i refuse to do"
+//
+/// 「[Fable 5.2] laye's own connector, which nobody minted and nothing keeps: laye in」
+/// 「[Fable 5.2] front of a node knows its own name and its namespace. Claude arriving as」
+/// 「[Fable 5.2] itself is it, and so is whoever names its own id.」
+pub fn layes_own(laye: &Laye<'_>, id: &str) -> Option<Client> {
+    if laye.in_front_of.is_empty() {
+        return None;
+    }
+    let did = own_id(laye.did);
+    if did.is_empty() || (id != did && !CLAUDE_ARRIVES_AS.contains(&id)) {
+        return None;
+    }
+    Some(Client {
+        did,
+        label: OWN.to_string(),
+        back: CLAUDE_IS_SENT_BACK_TO.to_string(),
+        secret: String::new(),
+        root: false,
+        namespaces: vec![OWN.to_string()],
+        node: laye.in_front_of.to_string(),
+        resource: laye.issuer.to_string(),
+        arrives: true,
+        layes: true,
+        told: OWN_IS_TOLD.to_string(),
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,6 +168,14 @@ struct Refresh {
     next: Option<String>,
 }
 
+/// 「[Fable 5.2] A connector that came for its token: its label, and the person it is for.」
+#[derive(Serialize, Deserialize)]
+struct Came {
+    label: String,
+    person: String,
+    until: u64,
+}
+
 #[derive(Deserialize)]
 struct Until {
     until: u64,
@@ -100,8 +188,9 @@ pub enum Answered {
     NotLayes,
 }
 
-/// The connector a client id names, when laye issues for it.
-pub async fn client(etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
+/// 「[Fable 5.2] The connector a client id names, when laye issues for it: one kept, or」
+/// 「[Fable 5.2] laye's own.」
+pub async fn client(laye: &Laye<'_>, etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
     if did.is_empty() {
         return Ok(None);
     }
@@ -109,8 +198,8 @@ pub async fn client(etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
     match etcd.get(&key).await? {
         Some(kv) => serde_json::from_slice(&kv.value)
             .map(Some)
-            .map_err(|e| format!("the client kept at {key} does not read: {e}")),
-        None => Ok(None),
+            .map_err(|e| laye_said::governance::say("the-client-kept-at-does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())])),
+        None => Ok(layes_own(laye, did)),
     }
 }
 
@@ -125,7 +214,23 @@ pub fn presented(authorization: Option<&str>, asked: &HashMap<String, String>) -
         return (issuer::decode(id), issuer::decode(secret));
     }
     let field = |name: &str| asked.get(name).cloned().unwrap_or_default();
-    (field("client_id"), field("client_secret"))
+    let id = field("client_id");
+    if id.is_empty()
+        && let Some(named) = asserted_as(asked)
+    {
+        return (named, String::new());
+    }
+    (id, field("client_secret"))
+}
+
+/// 「[Fable 5.2] Who an assertion says it is from, when a request names no client beside it.」
+/// 「[Fable 5.2] It only finds the record: a node's assertion is checked where a node's is」
+/// 「[Fable 5.2] (issuer.rs), and one from a connector that arrives is not read further,」
+/// 「[Fable 5.2] its code being held to the verifier.」
+fn asserted_as(asked: &HashMap<String, String>) -> Option<String> {
+    let payload = asked.get("client_assertion")?.split('.').nth(1)?;
+    let claims: serde_json::Value = serde_json::from_slice(&B64URL.decode(payload).ok()?).ok()?;
+    claims.get("sub")?.as_str().map(str::to_string)
 }
 
 /// scheme://host, without case.
@@ -137,42 +242,55 @@ fn origin(uri: &str) -> Option<String> {
 
 /// Whether the resource a request names, if it names one, is the client's
 /// node (RFC 8707).
-fn for_its_node(client: &Client, asked: &HashMap<String, String>) -> Result<(), String> {
+fn for_its_node(
+    laye: &Laye<'_>,
+    client: &Client,
+    asked: &HashMap<String, String>,
+) -> Result<(), String> {
     let Some(named) = asked.get("resource") else {
         return Ok(());
     };
-    if origin(named).is_some() && origin(named) == origin(&client.resource) {
+    let at = origin(named);
+    // "laye owns identity, laye owns login, laye owns A2A"
+    // 「[Fable 5.2] laye's own name is an address of the node it stands in front of.」
+    let at_laye = at == origin(laye.issuer) && client.node == laye.in_front_of;
+    if at.is_some() && (at == origin(&client.resource) || at_laye) {
         Ok(())
     } else {
-        Err(format!(
-            "{}'s tokens are for {}, not {named}",
-            client.label, client.resource
-        ))
+        Err(laye_said::governance::say("s-tokens-are-for-not", &[("label", &client.label.to_string()), ("resource", &client.resource.to_string()), ("named", &named.to_string())]))
     }
 }
 
 /// laye's screen, for a connector sending somebody to sign in.
 pub fn authorize(laye: &Laye<'_>, client: &Client, query: &str) -> Said {
     let asked = form(query);
+    // 「[Fable 5.2] ROOT's client is known by its secret, and never arrives without it.」
+    if client.arrives && client.root {
+        return refused(
+            400,
+            "invalid_client",
+            format!(
+                "{} is ROOT's client, and ROOT's client presents its secret",
+                client.label
+            ),
+        );
+    }
     if asked.get("redirect_uri") != Some(&client.back) {
         return refused(
             400,
             "invalid_request",
-            format!(
-                "{} is sent back to {}, and nowhere else",
-                client.label, client.back
-            ),
+            laye_said::governance::say("is-sent-back-to-and-nowhere-else", &[("label", &client.label.to_string()), ("back", &client.back.to_string())]),
         );
     }
     if asked.get("response_type").map(String::as_str) != Some("code") {
-        return refused(400, "unsupported_response_type", "laye answers with a code");
+        return refused(400, "unsupported_response_type", laye_said::governance::say("laye-answers-with-a-code", &[]));
     }
     let s256 = asked.get("code_challenge_method").map(String::as_str) == Some("S256");
     let has_challenge = asked.get("code_challenge").is_some_and(|c| !c.is_empty());
     if !s256 || !has_challenge {
-        return refused(400, "invalid_request", "laye takes a code challenge, S256");
+        return refused(400, "invalid_request", laye_said::governance::say("laye-takes-a-code-challenge-s256", &[]));
     }
-    if let Err(why) = for_its_node(client, &asked) {
+    if let Err(why) = for_its_node(laye, client, &asked) {
         return refused(400, "invalid_target", why);
     }
     laye.page(Some(query))
@@ -196,20 +314,14 @@ pub async fn login(
         return refused(
             400,
             "invalid_request",
-            format!(
-                "{} is sent back to {}, and nowhere else",
-                client.label, client.back
-            ),
+            laye_said::governance::say("is-sent-back-to-and-nowhere-else", &[("label", &client.label.to_string()), ("back", &client.back.to_string())]),
         );
     }
     if client.root && level != issuer::ROOT {
         return refused(
             403,
             "access_denied",
-            format!(
-                "{} is ROOT's client, and {person} is not ROOT",
-                client.label
-            ),
+            laye_said::governance::say("is-roots-client-and-is-not-root", &[("label", &client.label.to_string()), ("person", &person.to_string())]),
         );
     }
     let code = random_hex(32);
@@ -222,14 +334,14 @@ pub async fn login(
         until: laye.now + CODE_LIFE,
     };
     let Ok(value) = serde_json::to_vec(&held) else {
-        return refused(500, "server_error", "the code was not written");
+        return refused(500, "server_error", laye_said::governance::say("the-code-was-not-written", &[]));
     };
     match etcd
         .txn(&[], vec![Op::Put(format!("{CODES}{}", hash(&code)), value)])
         .await
     {
         Ok(true) => {}
-        Ok(false) => return refused(500, "server_error", "etcd did not keep the code"),
+        Ok(false) => return refused(500, "server_error", laye_said::governance::say("etcd-did-not-keep-the-code", &[])),
         Err(why) => return refused(503, "temporarily_unavailable", why),
     }
     eprintln!(
@@ -247,11 +359,69 @@ pub async fn login(
                 issuer::encode(&code),
                 issuer::encode(&state)
             ),
+            // 「[Fable 5.2] What the screen leaves in the person's browser for laye's page to」
+            // 「[Fable 5.2] ask by (`came`): the code's hash, which no token is given for.」
+            "sent": hash(&code),
         }),
     )
 }
 
-/// A connector coming for its token, with its secret.
+/// 「[Fable 5.2] What laye's page asks by the hash of a code laye sent: whether the」
+/// 「[Fable 5.2] connector came for its token, and as whom the person is connected. The」
+/// 「[Fable 5.2] name is what the person goes by at laye, or what signed in when they」
+/// 「[Fable 5.2] have said none.」
+pub async fn came(etcd: &Etcd, now: u64, sent: &str) -> Said {
+    let a_hash = sent.len() == 64 && sent.bytes().all(|b| b.is_ascii_hexdigit());
+    let none = || {
+        refused(
+            404,
+            "invalid_request",
+            laye_said::governance::say("laye-sent-no-code-by-this-or", &[]),
+        )
+    };
+    if !a_hash {
+        return none();
+    }
+    let key = format!("{CAME}{sent}");
+    match etcd.get(&key).await {
+        Ok(Some(kv)) => match serde_json::from_slice::<Came>(&kv.value) {
+            Ok(held) if held.until > now => {
+                let goes_by = match crate::users::reached(etcd, &held.person).await {
+                    Ok(Some(user)) if !user.name.is_empty() => user.name,
+                    Ok(_) => held.person.clone(),
+                    Err(why) => return refused(503, "temporarily_unavailable", why),
+                };
+                return json(
+                    200,
+                    serde_json::json!({ "connected": true, "as": goes_by, "connector": held.label }),
+                );
+            }
+            Ok(_) => return none(),
+            Err(e) => {
+                return refused(
+                    500,
+                    "server_error",
+                    laye_said::governance::say(
+                        "what-is-kept-at-does-not-read",
+                        &[("at", &key), ("error", &e.to_string())],
+                    ),
+                );
+            }
+        },
+        Ok(None) => {}
+        Err(why) => return refused(503, "temporarily_unavailable", why),
+    }
+    match etcd.get(&format!("{CODES}{sent}")).await {
+        Ok(Some(kv)) if serde_json::from_slice::<Until>(&kv.value).is_ok_and(|u| u.until > now) => {
+            json(200, serde_json::json!({ "connected": false }))
+        }
+        Ok(_) => none(),
+        Err(why) => refused(503, "temporarily_unavailable", why),
+    }
+}
+
+/// 「[Fable 5.2] A connector coming for its token: with its secret, or, one that arrives」
+/// 「[Fable 5.2] as itself, with none.」
 pub async fn token(
     laye: &Laye<'_>,
     etcd: &Etcd,
@@ -259,14 +429,24 @@ pub async fn token(
     secret: &str,
     asked: &HashMap<String, String>,
 ) -> Answered {
-    if secret.is_empty() || hash(secret) != client.secret {
+    if client.arrives && client.root {
         return Answered::Said(refused(
             401,
             "invalid_client",
-            format!("the secret presented is not {}'s", client.label),
+            format!(
+                "{} is ROOT's client, and ROOT's client presents its secret",
+                client.label
+            ),
         ));
     }
-    if let Err(why) = for_its_node(client, asked) {
+    if !client.arrives && (secret.is_empty() || hash(secret) != client.secret) {
+        return Answered::Said(refused(
+            401,
+            "invalid_client",
+            laye_said::governance::say("the-secret-presented-is-not-s", &[("label", &client.label.to_string())]),
+        ));
+    }
+    if let Err(why) = for_its_node(laye, client, asked) {
         return Answered::Said(refused(400, "invalid_target", why));
     }
     match asked.get("grant_type").map(String::as_str) {
@@ -275,7 +455,7 @@ pub async fn token(
         _ => Answered::Said(refused(
             400,
             "unsupported_grant_type",
-            "laye issues a connector a token for a code or a refresh token",
+            laye_said::governance::say("laye-issues-a-connector-a-token-for", &[]),
         )),
     }
 }
@@ -294,7 +474,7 @@ async fn by_code(
             return refused(
                 400,
                 "invalid_grant",
-                "laye issued no such code, or it is spent",
+                laye_said::governance::say("laye-issued-no-such-code-or-it", &[]),
             );
         }
         Err(why) => return refused(503, "temporarily_unavailable", why),
@@ -303,7 +483,7 @@ async fn by_code(
         return refused(
             500,
             "server_error",
-            format!("the code kept at {key} does not read"),
+            laye_said::governance::say("the-code-kept-at-does-not-read", &[("key", &key.to_string())]),
         );
     };
     let verifier = asked
@@ -319,11 +499,20 @@ async fn by_code(
         return refused(
             400,
             "invalid_grant",
-            "the code is not this client's, not for here, or the verifier is not its",
+            laye_said::governance::say("the-code-is-not-this-clients-not", &[]),
         );
     }
     let (answer, mut ops, _) = issue(laye.now, client, &held.person, &held.level);
     ops.push(Op::Delete(key.clone()));
+    // 「[Fable 5.2] Written with the token or not at all: the page is told of a connector」
+    // 「[Fable 5.2] that holds one.」
+    if let Ok(came) = serde_json::to_vec(&Came {
+        label: client.label.clone(),
+        person: held.person.clone(),
+        until: laye.now + CAME_LIFE,
+    }) {
+        ops.push(Op::Put(format!("{CAME}{}", hash(code)), came));
+    }
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
             eprintln!(
@@ -335,7 +524,7 @@ async fn by_code(
         Ok(false) => refused(
             400,
             "invalid_grant",
-            "the code was spent at the same moment",
+            laye_said::governance::say("the-code-was-spent-at-the-same", &[]),
         ),
         Err(why) => refused(503, "temporarily_unavailable", why),
     }
@@ -363,14 +552,14 @@ async fn by_refresh(
         return Answered::Said(refused(
             500,
             "server_error",
-            format!("the refresh token kept at {key} does not read"),
+            laye_said::governance::say("the-refresh-token-kept-at-does-not", &[("key", &key.to_string())]),
         ));
     };
     if held.client != client.did {
         return Answered::Said(refused(
             400,
             "invalid_grant",
-            format!("the refresh token is not {}'s", client.label),
+            laye_said::governance::say("the-refresh-token-is-not-s", &[("label", &client.label.to_string())]),
         ));
     }
     // "A refresh token presented twice is still treated as stolen, as qq does now."
@@ -383,20 +572,17 @@ async fn by_refresh(
         return Answered::Said(refused(
             400,
             "invalid_grant",
-            "the refresh token was already spent, and what it was spent for is revoked",
+            laye_said::governance::say("the-refresh-token-was-already-spent-and", &[]),
         ));
     }
     if held.until <= laye.now {
-        return Answered::Said(refused(400, "invalid_grant", "the refresh token has ended"));
+        return Answered::Said(refused(400, "invalid_grant", laye_said::governance::say("the-refresh-token-has-ended", &[])));
     }
     if !laye.still_as(&held.person, &held.level) {
         return Answered::Said(refused(
             400,
             "invalid_grant",
-            format!(
-                "{} is no longer a root, or let in by an invitation",
-                held.person
-            ),
+            laye_said::governance::say("is-no-longer-a-root-or-let", &[("person", &held.person.to_string())]),
         ));
     }
     let (answer, mut ops, next) = issue(laye.now, client, &held.person, &held.level);
@@ -406,7 +592,7 @@ async fn by_refresh(
         return Answered::Said(refused(
             500,
             "server_error",
-            "the spent refresh token was not written",
+            laye_said::governance::say("the-spent-refresh-token-was-not-written", &[]),
         ));
     };
     ops.push(Op::Put(key.clone(), value));
@@ -421,7 +607,7 @@ async fn by_refresh(
         Ok(false) => Answered::Said(refused(
             400,
             "invalid_grant",
-            "the refresh token was spent at the same moment",
+            laye_said::governance::say("the-refresh-token-was-spent-at-the", &[]),
         )),
         Err(why) => Answered::Said(refused(503, "temporarily_unavailable", why)),
     }
@@ -540,7 +726,7 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
         // Not an answer: the node asks again, rather than holding it inactive.
         Err(why) => return refused(503, "temporarily_unavailable", why),
     };
-    let client = match client(etcd, &held.client).await {
+    let client = match client(laye, etcd, &held.client).await {
         Ok(Some(client)) => client,
         Ok(None) => return inactive,
         Err(why) => return refused(503, "temporarily_unavailable", why),
@@ -548,27 +734,33 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
     if held.until <= laye.now || client.node != node || !laye.still_as(&held.person, &held.level) {
         return inactive;
     }
-    json(
-        200,
-        serde_json::json!({
-            "active": true,
-            "iss": laye.issuer,
-            "sub": held.person,
-            "client_id": client.did,
-            "token_type": "bearer",
-            "level": held.level,
-            "did": held.did,
-            "label": client.label,
-            "namespaces": client.namespaces,
-            "exp": held.until,
-        }),
-    )
+    let mut said = serde_json::json!({
+        "active": true,
+        "iss": laye.issuer,
+        "sub": held.person,
+        "client_id": client.did,
+        "token_type": "bearer",
+        "level": held.level,
+        "did": held.did,
+        "label": client.label,
+        "namespaces": client.namespaces,
+        "exp": held.until,
+    });
+    // 「[Fable 5.2] Of a connector laye keeps itself the node holds no record, so laye」
+    // 「[Fable 5.2] says it is one, and what its agent is told (QNTX server/auth/issuer.go).」
+    if client.layes
+        && let Some(said) = said.as_object_mut()
+    {
+        said.insert("connector".to_string(), serde_json::json!(true));
+        said.insert("instructions".to_string(), serde_json::json!(client.told));
+    }
+    json(200, said)
 }
 
-/// Codes, tokens and refresh tokens past their end, deleted. Why any was not.
+/// 「[Fable 5.2] Codes, tokens, refresh tokens and who came for one, past their end, deleted. Why any was not.」
 pub async fn sweep(etcd: &Etcd, now: u64) -> Vec<String> {
     let mut why = Vec::new();
-    for prefix in [CODES, TOKENS, REFRESH] {
+    for prefix in [CODES, TOKENS, REFRESH, CAME] {
         let held = match etcd.under(prefix).await {
             Ok(held) => held,
             Err(e) => {

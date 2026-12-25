@@ -150,6 +150,8 @@ pub(crate) struct Laye<'a> {
     pub invitations: &'a Invitations,
     /// Where an account proves itself: the provider ceremony's origin.
     pub ceremony: &'a str,
+    /// 「[Fable 5.2] The node this laye stands in front of, by its did:key.」
+    pub in_front_of: &'a str,
     pub now: u64,
 }
 
@@ -167,8 +169,27 @@ impl Laye<'_> {
                 // A connector, claude.ai or ChatGPT, is handed a refresh
                 // token, and presents its secret (connectors.rs).
                 "grant_types_supported": ["authorization_code", "refresh_token"],
-                "token_endpoint_auth_methods_supported": ["private_key_jwt", "client_secret_basic", "client_secret_post"],
+                // 「[Fable 5.2] "none" and the document: a connector laye keeps by the id it」
+                // 「[Fable 5.2] names itself with is asked for no secret (connectors.rs, arrives).」
+                // 「[Fable 5.2] laye reads no document: it takes the ids it keeps and no other.」
+                "token_endpoint_auth_methods_supported": ["private_key_jwt", "client_secret_basic", "client_secret_post", "none"],
+                "client_id_metadata_document_supported": true,
                 "code_challenge_methods_supported": ["S256"],
+            }),
+        )
+    }
+
+    // "laye owns identity, laye owns login, laye owns A2A"
+    //
+    /// 「[Fable 5.2] What a connector added at laye's own name is told of the address it was」
+    /// 「[Fable 5.2] added by, `/mcp` or `/mcp/<namespace>`: that address, and that it signs in here.」
+    pub(crate) fn its_address(&self, at: &str) -> Said {
+        json(
+            200,
+            serde_json::json!({
+                "resource": format!("{}{at}", self.issuer),
+                "authorization_servers": [self.issuer],
+                "bearer_methods_supported": ["header"],
             }),
         )
     }
@@ -188,12 +209,9 @@ impl Laye<'_> {
             .nodes
             .iter()
             .find(|n| n.did == client)
-            .ok_or_else(|| format!("laye logs nobody in for {client:?}"))?;
+            .ok_or_else(|| laye_said::governance::say("laye-logs-nobody-in-for", &[("client", &format!("{:?}", client))]))?;
         if node.back != back {
-            return Err(format!(
-                "{client} is sent back to {}, not {back}",
-                node.back
-            ));
+            return Err(laye_said::governance::say("is-sent-back-to-not", &[("client", client), ("back", &node.back.to_string()), ("back2", back)]));
         }
         Ok(node)
     }
@@ -207,7 +225,7 @@ impl Laye<'_> {
         let s256 = asked.get("code_challenge_method").map(String::as_str) == Some("S256");
         let has_challenge = asked.get("code_challenge").is_some_and(|c| !c.is_empty());
         if !s256 || !has_challenge {
-            return refused(400, "invalid_request", "laye takes a code challenge, S256");
+            return refused(400, "invalid_request", laye_said::governance::say("laye-takes-a-code-challenge-s256", &[]));
         }
         self.page(Some(query))
     }
@@ -248,7 +266,7 @@ impl Laye<'_> {
     /// challenge is spent.
     pub(crate) fn proven(&self, body: &[u8]) -> Result<(door::Login, String, &'static str), Said> {
         let Ok(presented) = serde_json::from_slice::<door::Login>(body) else {
-            return Err(refused(400, "invalid_request", "the login does not read"));
+            return Err(refused(400, "invalid_request", laye_said::governance::say("the-login-does-not-read-2", &[])));
         };
         let fresh = self
             .issued
@@ -261,7 +279,7 @@ impl Laye<'_> {
             return Err(refused(
                 401,
                 "invalid_request",
-                "laye issued no such challenge, or it is spent",
+                laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[]),
             ));
         }
         match self.who_logs_in(&presented) {
@@ -278,7 +296,7 @@ impl Laye<'_> {
             authorize: String,
         }
         let Ok(journey) = serde_json::from_slice::<Journey>(body) else {
-            return refused(400, "invalid_request", "the login does not read");
+            return refused(400, "invalid_request", laye_said::governance::say("the-login-does-not-read-2", &[]));
         };
         let (presented, identity, level) = match self.proven(body) {
             Ok(proven) => proven,
@@ -319,7 +337,7 @@ impl Laye<'_> {
     /// token address, once.
     pub(crate) fn node_asking(&self, asked: &HashMap<String, String>) -> Result<String, String> {
         if asked.get("client_assertion_type").map(String::as_str) != Some(ASSERTION) {
-            return Err("a node asks by signing as its did:key".into());
+            return Err(laye_said::governance::say("a-node-asks-by-signing-as-its", &[]));
         }
         let assertion = asked
             .get("client_assertion")
@@ -331,23 +349,17 @@ impl Laye<'_> {
             .map(String::as_str)
             .unwrap_or_default();
         if claims.iss != client || claims.sub != client {
-            return Err(format!(
-                "the assertion is {}'s about {}, and the request names {client}",
-                claims.iss, claims.sub
-            ));
+            return Err(laye_said::governance::say("the-assertion-is-s-about-and-the", &[("iss", &claims.iss.to_string()), ("sub", &claims.sub.to_string()), ("client", client)]));
         }
         if !self.nodes.iter().any(|n| n.did == client) {
-            return Err(format!("laye knows no node {client}"));
+            return Err(laye_said::governance::say("laye-knows-no-node", &[("client", client)]));
         }
         let token_address = format!("{}/auth/token", self.issuer);
         if !claims.aud.contains(&token_address) {
-            return Err(format!(
-                "the assertion is for {:?}, not {token_address}",
-                claims.aud
-            ));
+            return Err(laye_said::governance::say("the-assertion-is-for-not", &[("aud", &format!("{:?}", claims.aud)), ("token-address", &token_address.to_string())]));
         }
         if claims.exp <= self.now || claims.exp > self.now + MAX_ASSERTION_LIFE {
-            return Err("the assertion is out of its time".into());
+            return Err(laye_said::governance::say("the-assertion-is-out-of-its-time", &[]));
         }
         let mut spent = self
             .issued
@@ -356,10 +368,7 @@ impl Laye<'_> {
             .unwrap_or_else(|p| p.into_inner());
         spent.retain(|_, until| *until > self.now);
         if spent.insert(claims.jti.clone(), claims.exp).is_some() {
-            return Err(format!(
-                "the assertion {} was already presented",
-                claims.jti
-            ));
+            return Err(laye_said::governance::say("the-assertion-was-already-presented", &[("jti", &claims.jti.to_string())]));
         }
         Ok(client.to_string())
     }
@@ -375,7 +384,7 @@ impl Laye<'_> {
             return refused(
                 400,
                 "unsupported_grant_type",
-                "laye issues for a code alone",
+                laye_said::governance::say("laye-issues-for-a-code-alone", &[]),
             );
         }
         let code = asked.get("code").map(String::as_str).unwrap_or_default();
@@ -389,7 +398,7 @@ impl Laye<'_> {
             return refused(
                 400,
                 "invalid_grant",
-                "laye issued no such code, or it is spent",
+                laye_said::governance::say("laye-issued-no-such-code-or-it", &[]),
             );
         };
         let verifier = asked
@@ -405,7 +414,7 @@ impl Laye<'_> {
             return refused(
                 400,
                 "invalid_grant",
-                "the code is not this node's, not for here, or the verifier is not its",
+                laye_said::governance::say("the-code-is-not-this-nodes-not", &[]),
             );
         }
         let token = format!("{TOKEN_PREFIX}{}", random_hex(32));
@@ -452,7 +461,7 @@ impl Laye<'_> {
         presented: &door::Login,
     ) -> Result<(String, &'static str, Option<SignedBinding>), (u16, String)> {
         if !self.spend(&presented.challenge) {
-            return Err((401, "laye issued no such challenge, or it is spent".into()));
+            return Err((401, laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[])));
         }
         let vouched = door::vouched(presented, self.signers).map_err(|why| (403, why))?;
         if self.roots.holds(&presented.did) {
@@ -474,7 +483,7 @@ impl Laye<'_> {
             }
             Ok(None) => Err((
                 403,
-                "nothing presented is a root, or an account a root invited".into(),
+                laye_said::governance::say("nothing-presented-is-a-root-or-an", &[]),
             )),
             Err(why) => Err((500, why)),
         }
@@ -491,18 +500,13 @@ impl Laye<'_> {
     ) -> Result<(), String> {
         if let Some(b) = binding {
             b.verify().map_err(|e| {
-                format!("the binding {person} was reached by no longer verifies: {e:?}")
+                laye_said::governance::say("the-binding-was-reached-by-no-longer", &[("person", person), ("error", &format!("{:?}", e))])
             })?;
             if !self.signers.contains(&door::hex(&b.signer_pubkey)) {
-                return Err(format!(
-                    "the binding {person} was reached by is signed by a key laye no longer trusts"
-                ));
+                return Err(laye_said::governance::say("the-binding-was-reached-by-is-signed", &[("person", person)]));
             }
             if b.claim.canonical_id != person {
-                return Err(format!(
-                    "the binding kept is {}'s, not {person}'s",
-                    b.claim.canonical_id
-                ));
+                return Err(laye_said::governance::say("the-binding-kept-is-s-not-s", &[("canonical-id", &b.claim.canonical_id.to_string()), ("person", person)]));
             }
         }
         let held =
@@ -516,9 +520,7 @@ impl Laye<'_> {
         if held {
             Ok(())
         } else {
-            Err(format!(
-                "{person} is no longer a root, or let in by an invitation"
-            ))
+            Err(laye_said::governance::say("is-no-longer-a-root-or-let", &[("person", person)]))
         }
     }
 
@@ -565,7 +567,7 @@ impl Laye<'_> {
         let vouched = door::vouched(presented, self.signers)?;
         match self.invitations.admit(&vouched)? {
             Some(account) => Ok((account, USER)),
-            None => Err("nothing presented is a root, or an account a root invited".into()),
+            None => Err(laye_said::governance::say("nothing-presented-is-a-root-or-an", &[])),
         }
     }
 
@@ -588,12 +590,12 @@ impl Laye<'_> {
             Some(did) => Err(refused(
                 403,
                 "access_denied",
-                format!("{did} is not a root, and only a root invites"),
+                laye_said::governance::say("is-not-a-root-and-only-a", &[("did", did)]),
             )),
             None => Err(refused(
                 401,
                 "invalid_request",
-                "a root signs what it asks of invitations",
+                laye_said::governance::say("a-root-signs-what-it-asks-of", &[]),
             )),
         }
     }
@@ -614,7 +616,7 @@ impl Laye<'_> {
             return refused(
                 400,
                 "invalid_request",
-                "an invitation is {\"accounts\": [{\"provider\", \"account\"}], \"email\"}",
+                laye_said::governance::say("an-invitation-is-accounts-provider-account-email", &[]),
             );
         };
         match self
@@ -636,7 +638,7 @@ impl Laye<'_> {
             id: String,
         }
         let Ok(asked) = serde_json::from_slice::<Asked>(body) else {
-            return refused(400, "invalid_request", "a withdrawal is {\"id\"}");
+            return refused(400, "invalid_request", laye_said::governance::say("a-withdrawal-is-id", &[]));
         };
         match self.invitations.withdraw(&asked.id, self.now) {
             Ok(inv) => json(200, serde_json::json!(inv)),

@@ -131,33 +131,25 @@ pub const MAX_LIFE: u64 = 300;
 /// 「[Opus 5.5] presented before is the reader's to keep and ask: laye-front keeps it in」
 /// 「[Opus 5.5] memory, C in its Durable Object.」
 pub fn signer(token: &str, origins: &[String], now: u64) -> Result<Claims, String> {
-    let claims = read(token).map_err(|e| format!("the signature does not verify: {e}"))?;
+    let claims = read(token).map_err(|e| crate::governance::say("the-signature-does-not-verify", &[("error", &e.to_string())]))?;
     if claims.sub != claims.iss {
-        return Err(format!(
-            "{} signed for {}, and laye takes a key signing as itself",
-            claims.iss, claims.sub
+        return Err(crate::governance::say(
+            "not-as-itself",
+            &[("signer", &claims.iss), ("other", &claims.sub)],
         ));
     }
     if !claims.aud.iter().any(|aud| origins.contains(aud)) {
-        return Err(format!(
-            "the signature is for {:?}, and this is {:?}",
-            claims.aud, origins
-        ));
+        return Err(crate::governance::say("the-signature-is-for-and-this-is", &[("aud", &format!("{:?}", claims.aud)), ("origins", &format!("{:?}", origins))]));
     }
     if claims.exp <= now {
-        return Err(format!("the signature ended at {}", claims.exp));
+        return Err(crate::governance::say("the-signature-ended-at", &[("exp", &claims.exp.to_string())]));
     }
     if claims.exp > now + MAX_LIFE {
-        return Err(format!(
-            "the signature lasts past the {MAX_LIFE} seconds one may"
-        ));
+        return Err(crate::governance::say("the-signature-lasts-past-the-seconds-one", &[("max-life", &MAX_LIFE.to_string())]));
     }
     let id_ok = claims.jti.len() == 32 && claims.jti.bytes().all(|b| b.is_ascii_hexdigit());
     if !id_ok {
-        return Err(format!(
-            "the signature's jti {:?} is not 16 bytes in hex",
-            claims.jti
-        ));
+        return Err(crate::governance::say("the-signatures-jti-is-not-16-bytes", &[("jti", &format!("{:?}", claims.jti))]));
     }
     Ok(claims)
 }

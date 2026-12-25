@@ -73,7 +73,25 @@ service PhoneService {
   // "it would be way more interesting if it kept streaming for like 5 minutes, so you actually see what happened."
   // 「[Fable 5.2] From the answer the activity stays that long, a setting, and is fed; then」
   // 「[Fable 5.2] the service ends it. The answer to a follow-up starts that time anew.」
+  // 「[Fable 5.2] On an activity of A2A2HService every press is kept, not only the first, and a press ends nothing.」
   rpc Press(PressRequest) returns (PressResponse);
+}
+
+// "Agent to agent messages get their own contract in remote notification service."
+// "i dont think ios-common should hold opinions on things outside of it,"
+//
+// 「[Fable 5.2] The caller says what the phone shows. An activity stays until End.」
+service A2A2HService {
+  // 「[Fable 5.2] Alerts. One of the same name that is going is ended first.」
+  rpc Start(A2A2HServiceStartRequest) returns (A2A2HServiceStartResponse);
+
+  // 「[Fable 5.2] Alerts only with a title.」
+  rpc Feed(A2A2HServiceFeedRequest) returns (A2A2HServiceFeedResponse);
+
+  // 「[Fable 5.2] Every press after the one named.」
+  rpc Answer(A2A2HServiceAnswerRequest) returns (A2A2HServiceAnswerResponse);
+
+  rpc End(A2A2HServiceEndRequest) returns (A2A2HServiceEndResponse);
 }
 
 message StartRequest {
@@ -201,6 +219,59 @@ message PressResponse {
   google.protobuf.Timestamp closes = 1;
 }
 
+message A2A2HServiceStartRequest {
+  // 「[Fable 5.2] The agent that wants to speak.」
+  string activity = 1;
+  // 「[Fable 5.2] The agent it wants to speak to.」
+  string to = 2;
+  string phone = 3;
+  string word = 4;
+  string title = 5;
+  string body = 6;
+  repeated google.protobuf.Struct a2ui = 7;
+}
+
+message A2A2HServiceStartResponse {
+  string start = 1;
+  google.protobuf.Timestamp at = 2;
+}
+
+message A2A2HServiceFeedRequest {
+  string activity = 1;
+  repeated google.protobuf.Struct a2ui = 2;
+  string title = 3;
+  string body = 4;
+}
+
+message A2A2HServiceFeedResponse {
+  google.protobuf.Timestamp at = 1;
+}
+
+message A2A2HServiceAnswerRequest {
+  string activity = 1;
+  int64 after = 2;
+}
+
+message A2A2HServiceAnswerResponse {
+  string start = 1;
+  repeated Pressed presses = 2;
+}
+
+message Pressed {
+  int64 number = 1;
+  string option = 2;
+  google.protobuf.Struct action = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+message A2A2HServiceEndRequest {
+  string activity = 1;
+}
+
+message A2A2HServiceEndResponse {
+  google.protobuf.Timestamp at = 1;
+}
+
 // 「[Fable 5.2] Reason is why a call was refused. Each is refused with the Connect code」
 // 「[Fable 5.2] named first on its line.」
 enum Reason {
@@ -245,4 +316,8 @@ enum Reason {
   REASON_APPLE_REFUSED = 19;
   // 「[Fable 5.2] internal: the service broke.」
   REASON_FAILED = 20;
+  // "one single word, less than 8 characters"
+  // "why not with MAX8CHAR"
+  // 「[Opus 5.5] invalid_argument: the start's word is 8 characters or more.」
+  REASON_MAX8CHAR = 21;
 }

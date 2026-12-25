@@ -1,0 +1,41 @@
+# 「[Fable 5.2] Its own workspace: a node builds it alone, and laye's crates build without it.」
+[workspace]
+
+[package]
+name = "qntx-laye-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "laye's Signum on a QNTX node"
+license = "AGPL-3.0-or-later"
+
+[[bin]]
+name = "qntx-laye-plugin"
+path = "src/main.rs"
+
+[dependencies]
+# 「[Fable 5.2] Both from one checkout of QNTX: qntx-grpc takes qntx-proto by its path there.」
+qntx-grpc = { git = "https://github.com/teranos/QNTX.git", rev = "03e508ed58170d7f4d0af84c6ef36767705e77d3", features = ["plugin"] }
+qntx-proto = { git = "https://github.com/teranos/QNTX.git", rev = "03e508ed58170d7f4d0af84c6ef36767705e77d3" }
+# 「[Fable 5.2] The versions qntx-grpc is built against.」
+tonic = "0.12"
+prost = "0.13"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+let_underscore_must_use = "deny"
+map_err_ignore = "deny"
+unwrap_in_result = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"

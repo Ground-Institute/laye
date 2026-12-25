@@ -7,7 +7,7 @@
 # 「[Opus 5.5] package.json pins, as bun.lock has them.」
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-# 「[Opus 5.5] The bun on PATH, else nix's, as scene.sh takes wasm-bindgen.」
+# 「[Fable 5.2] The bun on PATH, else nix's.」
 bun=(bun)
 if ! command -v bun >/dev/null 2>&1; then
   bun=(nix shell "github:NixOS/nixpkgs/nixos-unstable#bun" --command bun)
@@ -22,7 +22,6 @@ cd "$here"
 built="laye $(git rev-parse --short=12 HEAD 2>/dev/null || echo 'no commit'), built $(date -u +%Y-%m-%dT%H:%MZ)"
 quoted() { printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
 "${bun[@]}" build web/laye.ts web/asked.ts --format esm --target browser --outdir web \
-  --external './scene/laye_scene.js' \
   --define "LAYE_BUILT=$(quoted "$built")" \
   --define "LAYE_APP_SENTRY_DSN=$(quoted "${LAYE_APP_SENTRY_DSN:-}")"
 echo "page.sh: web/laye.js and web/asked.js, $built"

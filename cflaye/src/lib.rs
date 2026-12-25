@@ -1,0 +1,571 @@
+// "I want a new node, on cloudflare, called C"
+
+// "relaye is dead. Make laye-net able to accept connections"
+
+// 「[Opus 5.5] C is one laye peer in one Durable Object, Peer. Every WebSocket C
+// takes is handed to that peer's laye-net, which takes it as a connection.」
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashSet, VecDeque};
+use std::rc::Rc;
+use std::time::Duration;
+
+use base64::Engine;
+use laye_net::{Accepting, Net, NetEvent, Topic};
+use worker::{
+    DurableObject, Env, Request, Response, Result, State, WebSocketPair, console_error,
+    durable_object,
+};
+
+mod kept;
+mod said;
+
+/// 「[Opus 5.5] The header C answers with when a request at laye's name is not C's to」
+/// 「[Opus 5.5] answer: src/sentry.js hands it on, as it came, to the laye behind C.」
+const HANDS_ON: &str = "x-c-hands-on";
+
+/// 「[Fable 5.2] Set by src/sentry.js on what the laye behind C did not take: C keeps it.」
+const ALONE: &str = "x-c-alone";
+
+/// 「[Fable 5.2] On C's answer to a send it kept: why it was C's to keep (src/said.rs between).」
+const KEPT_WHY: &str = "x-c-kept-why";
+
+const IDENTIFY: &str = "/laye/1.0.0";
+
+// "but these are' layes' what  if laye adds another one"
+/// 「[Opus 5.5] What at laye's name is C's, as laye names it once (laye-said at_c), for the」
+/// 「[Opus 5.5] Worker's door (src/sentry.js). worker-build hands JavaScript classes, so a class.」
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub struct AtC;
+
+#[wasm_bindgen::prelude::wasm_bindgen]
+impl AtC {
+    pub fn at_c(method: &str, path: &str) -> bool {
+        laye_said::at_c::at_c(method, path)
+    }
+
+    // "c should not care about a bad sender"
+    /// 「[Opus 5.5] Who signed an ask, if its signature verifies as C's Durable Object verifies it,」
+    /// 「[Opus 5.5] so the Worker keeps C's answer by who asked (src/front.js whoAsks).」
+    pub fn signer(authorization: &str, laye: &str, too: &str) -> Option<String> {
+        let token = authorization.strip_prefix("Signed ")?.trim();
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        laye_said::jwt::signer(token, &signed_at(laye, too), now)
+            .ok()
+            .map(|claims| claims.iss)
+    }
+}
+
+/// 「[Opus 5.5] Where a signature is taken for: laye's name, and each a laye in front of a node」
+/// 「[Opus 5.5] asks C first by (SIGNED_AT_TOO), signed for it.」
+fn signed_at(laye: &str, too: &str) -> Vec<String> {
+    std::iter::once(laye)
+        .chain(too.split(','))
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+        .map(|o| format!("https://{o}"))
+        .collect()
+}
+
+// 「[Opus 5.5] The Worker in front of Peer is src/sentry.js, so Sentry wraps a
+// plain handler.」
+
+#[durable_object]
+pub struct Peer {
+    state: State,
+    env: Env,
+    held: Rc<RefCell<Option<Held>>>,
+}
+
+/// 「[Opus 5.6] The peer, held only while somebody is connected to it: its timers and its connections keep」
+/// 「[Opus 5.6] the Durable Object awake. What is asked of names and of what waits needs none of it.」
+struct Held {
+    accepting: Accepting,
+    recent: Recent,
+    /// 「[Opus 5.6] When a WebSocket was last handed in, in ms.」
+    handed: Rc<Cell<f64>>,
+}
+
+/// 「[Opus 5.6] Who this laye is, by C_KEY: known without the peer.」
+struct Own {
+    keypair: laye_me::Keypair,
+    peer: String,
+    /// 「[Opus 5.5] C's did:key: what C collects is kept under it.」
+    did: String,
+}
+
+/// 「[Opus 5.6] How long the peer stays with nobody connected: a dialer has this long to be let in.」
+const NOBODY_FOR: f64 = 60_000.0;
+
+fn is_let_go(connected: usize, last: f64, now: f64) -> bool {
+    connected == 0 && now - last >= NOBODY_FOR
+}
+
+/// 「[Opus 5.6] The last laye events C said, newest last: what /health shows of the peer.」
+type Recent = Rc<RefCell<VecDeque<String>>>;
+const RECENT: usize = 50;
+
+fn keep(recent: &Recent, line: String) {
+    let mut held = recent.borrow_mut();
+    if held.len() == RECENT {
+        held.pop_front();
+    }
+    held.push_back(line);
+}
+
+impl Peer {
+    fn own(&self) -> Result<Own> {
+        let key = base64::engine::general_purpose::STANDARD
+            .decode(self.env.secret("C_KEY")?.to_string().trim())
+            .map_err(|e| worker::Error::RustError(format!("C_KEY is not base64: {e}")))?;
+        let keypair = laye_me::load(&key)
+            .map_err(|e| worker::Error::RustError(format!("C_KEY is not a laye key: {e}")))?;
+        let did = keypair
+            .public()
+            .try_into_ed25519()
+            .map(|public| laye_me::didkey::encode(&public.to_bytes()))
+            .map_err(|e| worker::Error::RustError(format!("C_KEY is not an ed25519 key: {e}")))?;
+        Ok(Own {
+            peer: keypair.public().to_peer_id().to_string(),
+            keypair,
+            did,
+        })
+    }
+
+    /// 「[Opus 5.6] The peer, started when somebody dials and nobody was connected.」
+    fn started(&self) -> Result<()> {
+        if self.held.borrow().is_some() {
+            return Ok(());
+        }
+        let keypair = self.own()?.keypair;
+        let listen = self.env.var("LISTEN")?.to_string();
+        let topics = self
+            .env
+            .var("TOPICS")?
+            .to_string()
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| Topic(t.to_string()))
+            .collect();
+        let (net, drive, accepting) =
+            laye_net::new_accepting(keypair, IDENTIFY.into(), listen, topics)
+                .map_err(|e| worker::Error::RustError(format!("the peer did not start: {e}")))?;
+        wasm_bindgen_futures::spawn_local(drive);
+        let recent: Recent = Rc::new(RefCell::new(VecDeque::new()));
+        let handed = Rc::new(Cell::new(js_sys::Date::now()));
+        *self.held.borrow_mut() = Some(Held {
+            accepting,
+            recent: recent.clone(),
+            handed: handed.clone(),
+        });
+        let held = self.held.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let net = said(net, recent, handed).await;
+            // 「[Opus 5.6] The swarm ends when Net is dropped. Both go at once: a dialer finds a peer or starts one.」
+            held.borrow_mut().take();
+            drop(net);
+        });
+        Ok(())
+    }
+}
+
+impl Peer {
+    // "so comms stay online, even when working on a QNTX heavily"
+    /// 「[Opus 5.5] What a session says at laye's name, answered by C from what it keeps,」
+    /// 「[Opus 5.5] or handed on to the laye behind C.」
+    async fn said(&self, req: &mut Request, asked: said::Asked<'_>) -> Result<Response> {
+        let did = match self.own() {
+            Ok(own) => own.did,
+            Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+        };
+        let kept = kept::Kept(kept::InStorage(self.state.storage()));
+        let too = self.env.var("SIGNED_AT_TOO").map(|t| t.to_string()).unwrap_or_default();
+        let origins = signed_at(&self.env.var("LAYE")?.to_string(), &too);
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let authorization = req.headers().get("Authorization")?;
+        // "ok, i agree with the plan"
+        // 「[Opus 5.5] A person's own: their session, as the laye that signed them in issued」
+        // 「[Opus 5.5] it (SESSIONS_FROM), and what C keeps of what waits on them.」
+        if said::of_a_person(&asked) {
+            let Some(bearer) = authorization
+                .as_deref()
+                .and_then(|a| a.strip_prefix("Bearer "))
+            else {
+                return handed_on("1");
+            };
+            let from = self.env.var("SESSIONS_FROM")?.to_string();
+            let who = match said::who_bears(bearer.trim(), &from, now) {
+                Ok(who) => who,
+                Err(why) => return failure(401, said::made(401, "the session was not taken", why)),
+            };
+            let held = laye_said::collected::Collections {
+                kept: &kept,
+                laye: &did,
+            };
+            if matches!(asked, said::Asked::Watch) {
+                return self.watching(&held, &who.person, &who.level).await;
+            }
+            let body = req.bytes().await?;
+            let changes = matches!(asked, said::Asked::Act { .. });
+            let answer = said::person_answer(&held, asked, &who, &body, now).await;
+            if changes && matches!(answer, said::Answer::Said(200, _)) {
+                self.tell_watchers(&held).await;
+            }
+            return answered(answer);
+        }
+        let signed =
+            match said::signer(&kept, authorization.as_deref(), &origins, now).await {
+                Ok(Some(signed)) => signed,
+                // 「[Opus 5.5] No session signed it: the laye behind C reads it.」
+                Ok(None) => return handed_on("1"),
+                Err(refused) => return answered(refused),
+            };
+        let alone = req.headers().has(ALONE)?;
+        let body = req.bytes().await?;
+        let held = laye_said::collected::Collections {
+            kept: &kept,
+            laye: &did,
+        };
+        // "ok, i agree with the plan"
+        // 「[Opus 5.5] The keys whose signature admits a session's key.」
+        let admitters = self
+            .env
+            .var("ADMITTERS")?
+            .to_string()
+            .split(',')
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+            .collect();
+        let names = laye_said::names::Names {
+            kept: &kept,
+            admitters,
+        };
+        let changes = matches!(
+            asked,
+            said::Asked::Send { .. }
+                | said::Asked::SendAlone { .. }
+                | said::Asked::Received { .. }
+                | said::Asked::Import
+        );
+        // "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
+        // 「[Fable 5.2] C has no clock of its own. As a machine reads its row, what nobody took waits」
+        // 「[Fable 5.2] again, and whoever watches is handed it.」
+        if matches!(asked, said::Asked::Row) {
+            let (again, not) = held.waits_again(now).await;
+            for why in not {
+                console_error!("what nobody took does not wait again: {why}");
+            }
+            if again > 0 {
+                self.tell_watchers(&held).await;
+            }
+        }
+        let asked = match asked {
+            said::Asked::Send { name } if alone => said::Asked::SendAlone { name },
+            asked => asked,
+        };
+        let sent_to = match asked {
+            said::Asked::Send { name } | said::Asked::SendAlone { name } => Some(name),
+            _ => None,
+        };
+        let answer = said::answer(&held, &names, asked, &signed.subject, &body, now).await;
+        // "the receiver should be able to deal with not nice callers"
+        // 「[Opus 5.5] Only what C answers is taken, before the answer leaves: no other request is」
+        // 「[Opus 5.5] let in while C's storage is asked (kept.rs). What C hands on is presented」
+        // 「[Opus 5.5] behind C, and C writes nothing of it.」
+        // 「[Opus 5.5] What C did not do is not taken either: it is asked again as it was.」
+        if matches!(answer, said::Answer::Said(..))
+            && let Err(refused) = said::took(&kept, &signed).await
+        {
+            return answered(refused);
+        }
+        if changes && matches!(answer, said::Answer::Said(200, _)) {
+            self.tell_watchers(&held).await;
+        }
+        let why = match (sent_to, &answer) {
+            (Some(_), said::Answer::Said(200, _)) if alone => {
+                Some("their own laye did not take it".to_string())
+            }
+            (Some(name), said::Answer::Said(200, _)) => {
+                match said::kept_because(&held, name, &signed.subject).await {
+                    Ok(why) => why.map(str::to_string),
+                    Err(unread) => Some(format!("why was not read: {unread}")),
+                }
+            }
+            _ => None,
+        };
+        let mut resp = answered(answer)?;
+        if let Some(why) = why {
+            resp.headers_mut().set(KEPT_WHY, &why)?;
+        }
+        Ok(resp)
+    }
+
+    // "so comms stay online, even when working on a QNTX heavily"
+    /// 「[Opus 5.5] A person watching what waits on them: a WebSocket C keeps while C」
+    /// 「[Opus 5.5] sleeps, tagged with who they are, handed what waits on them now.」
+    async fn watching(&self, held: &Held_<'_>, person: &str, level: &str) -> Result<Response> {
+        let pair = WebSocketPair::new()?;
+        self.state
+            .accept_websocket_with_tags(&pair.server, &[WATCH, person]);
+        pair.server.serialize_attachment(Watcher {
+            person: person.to_string(),
+            level: level.to_string(),
+        })?;
+        if let Ok(seen) = held.shown_to(person, level).await {
+            pair.server
+                .send_with_str(serde_json::json!({ "collected": seen }).to_string())?;
+        }
+        Response::from_websocket(pair.client)
+    }
+
+    /// 「[Opus 5.5] Each person watching is handed what waits on them, whole, as it is now.」
+    async fn tell_watchers(&self, held: &Held_<'_>) {
+        for ws in self.state.get_websockets_with_tag(WATCH) {
+            let Ok(Some(who)) = ws.deserialize_attachment::<Watcher>() else {
+                continue;
+            };
+            match held.shown_to(&who.person, &who.level).await {
+                Ok(seen) => {
+                    let said = serde_json::json!({ "collected": seen }).to_string();
+                    if let Err(e) = ws.send_with_str(said) {
+                        console_error!("what waits on {} was not handed to its watch: {e}", who.person);
+                    }
+                }
+                Err(why) => console_error!("what waits on {} was not read: {why}", who.person),
+            }
+        }
+    }
+}
+
+/// 「[Opus 5.5] What C keeps of what is said, as Peer::said holds it.」
+type Held_<'a> = laye_said::collected::Collections<'a, kept::Kept<kept::InStorage>>;
+
+/// 「[Opus 5.5] The tag every watch of what waits carries, beside the person it is for.」
+const WATCH: &str = "watch";
+
+/// 「[Opus 5.5] Who a watch is for, kept with it while C sleeps.」
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Watcher {
+    person: String,
+    level: String,
+}
+
+/// 「[Opus 5.5] C's answer as a response; one that is not C's goes on.」
+fn answered(answer: said::Answer) -> Result<Response> {
+    match answer {
+        said::Answer::Said(status, words) => {
+            let mut resp = Response::ok(words)?.with_status(status);
+            resp.headers_mut().set("Content-Type", "application/json")?;
+            Ok(resp)
+        }
+        said::Answer::Failed(status, error) => failure(status, *error),
+        said::Answer::HandOn => handed_on("1"),
+        said::Answer::Own => handed_on("own"),
+    }
+}
+
+// "Errors are sacred. Never collapsed, dropped, swallowed or suppressed."
+/// 「[Opus 5.5] What C did not do, answered with the Error whole: src/sentry.js reports what is C's own,」
+/// 「[Opus 5.5] from 500, to the node first.」
+fn failure(status: u16, error: sacred_error::Error) -> Result<Response> {
+    Ok(Response::from_json(&error)?.with_status(status))
+}
+
+/// 「[Opus 5.5] C does not answer this: src/sentry.js hands it on as it came.」
+fn handed_on(whose: &str) -> Result<Response> {
+    let mut resp = Response::error("not this laye's to answer", 404)?;
+    resp.headers_mut().set(HANDS_ON, whose)?;
+    Ok(resp)
+}
+
+// "there is no erason why need more than 10K log lines per day"
+const LINES_AN_HOUR: u32 = 10_000 / 24;
+
+#[derive(Default)]
+struct Lines {
+    hour: u64,
+    written: u32,
+}
+
+impl Lines {
+    fn room(&mut self, hour: u64) -> bool {
+        if hour != self.hour {
+            self.hour = hour;
+            self.written = 0;
+        }
+        self.written = self.written.saturating_add(1);
+        self.written <= LINES_AN_HOUR
+    }
+}
+
+/// 「[Opus 5.5] Every laye event, kept for /health.」
+/// 「[Opus 5.6] It ends, and hands Net back, when nobody has been connected for NOBODY_FOR.」
+async fn said(net: Net, recent: Recent, handed: Rc<Cell<f64>>) -> Net {
+    let mut connected = HashSet::new();
+    // "stop writing loglines for banale things"
+    // 「[Opus 5.5] A line only for what went wrong,」
+    // "over an hour i cant believe we need more than x loglines"
+    // 「[Opus 5.5] and no more of them an hour than 10,000 a day allows.」
+    let mut lines = Lines::default();
+    loop {
+        let hour = (js_sys::Date::now() / 3_600_000.0) as u64;
+        for event in net.poll_events() {
+            match &event {
+                NetEvent::PeerUp { peer, .. } => {
+                    connected.insert(peer.0.clone());
+                }
+                NetEvent::PeerDown { peer, .. } => {
+                    connected.remove(&peer.0);
+                    handed.set(js_sys::Date::now());
+                }
+                _ => {}
+            }
+            match serde_json::to_string(&event) {
+                Ok(line) => {
+                    let wrong = matches!(event, NetEvent::Error(_) | NetEvent::Unreachable { .. });
+                    if wrong && lines.room(hour) {
+                        console_error!("{line}")
+                    }
+                    keep(&recent, line);
+                }
+                Err(e) => {
+                    if lines.room(hour) {
+                        console_error!("a laye event did not serialize: {e}")
+                    }
+                }
+            }
+        }
+        if is_let_go(connected.len(), handed.get(), js_sys::Date::now()) {
+            return net;
+        }
+        futures_timer::Delay::new(Duration::from_millis(200)).await;
+    }
+}
+
+impl DurableObject for Peer {
+    fn new(state: State, env: Env) -> Self {
+        if let Ok(name) = env.var("NAME") {
+            said::named_as(&name.to_string());
+        }
+        Self {
+            state,
+            env,
+            held: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    async fn fetch(&self, mut req: Request) -> Result<Response> {
+        let method = req.method().to_string();
+        let path = req.path();
+        if let Some(asked) = said::asked(&method, &path) {
+            return self.said(&mut req, asked).await;
+        }
+        if req.path() == "/peer" {
+            let peer = match self.own() {
+                Ok(own) => own.peer,
+                Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+            };
+            let dial = format!("{}/p2p/{peer}", self.env.var("LISTEN")?);
+            let held = self.held.borrow();
+            let recent = held.as_ref().map(|held| held.recent.borrow().clone()).unwrap_or_default();
+            // 「[Opus 5.6] awake: whether the peer is held, which keeps the Durable Object awake with it.」
+            return Response::from_json(
+                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "recent": recent }),
+            );
+        }
+        if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
+            return failure(426, said::made(426, "a peer dials here with a WebSocket", ""));
+        }
+        if let Err(why) = self.started() {
+            return failure(500, said::made(500, "the peer did not start", why.to_string()));
+        }
+        let pair = WebSocketPair::new()?;
+        let socket: &web_sys::WebSocket = pair.server.as_ref();
+        // 「[Opus 5.6] Handed in first, so laye-net listens before the first byte can come.」
+        let taken = self
+            .held
+            .borrow()
+            .as_ref()
+            .is_some_and(|held| {
+                held.handed.set(js_sys::Date::now());
+                held.accepting.accept(socket.clone())
+            });
+        if !taken {
+            return failure(503, said::made(503, "the peer is gone", ""));
+        }
+        pair.server.accept()?;
+        if let Some(held) = self.held.borrow().as_ref() {
+            keep(&held.recent, "a WebSocket was handed to the peer".into());
+        }
+        Response::from_websocket(pair.client)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    // "over an hour i cant believe we need more than x loglines"
+    #[wasm_bindgen_test]
+    fn no_more_lines_an_hour_than_10k_a_day_allows() {
+        let mut lines = Lines::default();
+        let room: Vec<bool> = (0..=LINES_AN_HOUR).map(|_| lines.room(7)).collect();
+        assert_eq!(room.iter().filter(|r| **r).count() as u32, LINES_AN_HOUR);
+        assert!(!room[LINES_AN_HOUR as usize]);
+        assert!(lines.room(8), "a new hour has room again");
+    }
+
+    #[wasm_bindgen_test]
+    fn the_peer_is_let_go_only_when_nobody_was_connected_for_a_while() {
+        assert!(!is_let_go(1, 0.0, NOBODY_FOR * 100.0), "somebody is connected");
+        assert!(!is_let_go(0, 1000.0, 999.0 + NOBODY_FOR), "a dialer is still being let in");
+        assert!(is_let_go(0, 1000.0, 1000.0 + NOBODY_FOR));
+    }
+
+    // "but these are' layes' what  if laye adds another one"
+    #[wasm_bindgen_test]
+    fn the_door_is_what_laye_names() {
+        assert!(AtC::at_c("POST", "/a2a/Slate/message:send"));
+        assert!(AtC::at_c("POST", "/laye/kept/import"));
+        assert!(!AtC::at_c("GET", "/laye/me"));
+    }
+
+    // "c should not care about a bad sender"
+    #[wasm_bindgen_test]
+    fn the_worker_keeps_by_who_signed_as_the_durable_object_reads_it() {
+        let key = laye_me::fresh();
+        let did = laye_me::didkey::encode(&key.public().try_into_ed25519().expect("ed25519").to_bytes());
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let sign = |aud: &str| {
+            laye_said::jwt::sign(
+                &key,
+                &laye_said::jwt::Claims {
+                    iss: did.clone(),
+                    sub: did.clone(),
+                    aud: vec![aud.into()],
+                    exp: now + 30,
+                    jti: laye_said::jwt::fresh_jti(),
+                    ..Default::default()
+                },
+            )
+            .map(|t| format!("Signed {t}"))
+        };
+        let at_c = sign("https://c.example").expect("signed");
+        assert_eq!(AtC::signer(&at_c, "laye.ground.institute", "q.example,c.example"), Some(did.clone()));
+        let elsewhere = sign("https://elsewhere.example").expect("signed");
+        assert_eq!(AtC::signer(&elsewhere, "laye.ground.institute", "c.example"), None);
+        assert_eq!(AtC::signer("Bearer x", "laye.ground.institute", "c.example"), None);
+        assert_eq!(
+            signed_at("", "c.example"),
+            ["https://c.example"],
+            "in front of no laye, it is signed for by its own name alone"
+        );
+        assert_eq!(
+            signed_at("laye.ground.institute", " q.example, ,c.example"),
+            ["https://laye.ground.institute", "https://q.example", "https://c.example"]
+        );
+    }
+}

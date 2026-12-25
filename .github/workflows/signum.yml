@@ -1,0 +1,58 @@
+{
+  "jobs": {
+    "linux-amd64": {
+      "name": "laye's Signum, as a node takes it",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v5"
+        },
+        {
+          "uses": "dtolnay/rust-toolchain@stable",
+          "with": {
+            "targets": "x86_64-unknown-linux-musl"
+          }
+        },
+        {
+          "name": "musl, so the binary carries what it needs, and protoc for the node's shapes",
+          "run": "sudo apt-get update && sudo apt-get install -y musl-tools protobuf-compiler"
+        },
+        {
+          "name": "It answers as it says",
+          "run": "cargo test --locked --manifest-path qntx/laye/Cargo.toml"
+        },
+        {
+          "name": "Build, linked to nothing",
+          "run": "cargo build --release --locked --manifest-path qntx/laye/Cargo.toml --target x86_64-unknown-linux-musl"
+        },
+        {
+          "id": "package",
+          "name": "Package",
+          "run": "VERSION=\"$(cargo metadata --no-deps --format-version 1 --manifest-path qntx/laye/Cargo.toml | jq -r '.packages[0].version')\"\nARTIFACT=\"qntx-laye-plugin-$VERSION-linux-amd64.tar.gz\"\nrm -rf package && mkdir package\ncp qntx/laye/target/x86_64-unknown-linux-musl/release/qntx-laye-plugin package/qntx-laye-plugin\npackage/qntx-laye-plugin --version\ntar -czf \"$ARTIFACT\" -C package qntx-laye-plugin\nsha256sum \"$ARTIFACT\" > \"$ARTIFACT.sha256\"\necho \"artifact=$ARTIFACT\" >> \"$GITHUB_OUTPUT\"\n"
+        },
+        {
+          "name": "Upload artifact",
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "${{ steps.package.outputs.artifact }}",
+            "path": "${{ steps.package.outputs.artifact }}\n${{ steps.package.outputs.artifact }}.sha256\n"
+          }
+        }
+      ],
+      "timeout-minutes": 30
+    }
+  },
+  "name": "signum",
+  "on": {
+    "push": {
+      "paths": [
+        "qntx/laye/**",
+        ".github/workflows/signum.yml"
+      ]
+    },
+    "workflow_dispatch": null
+  },
+  "permissions": {
+    "contents": "read"
+  }
+}
