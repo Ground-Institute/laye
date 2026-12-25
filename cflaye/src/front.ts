@@ -29,6 +29,24 @@ export function merged(atC: Collected | null, behind: Collected | null): { colle
   return { collected: [...of(atC), ...of(behind)] };
 }
 
+// "The ERROR is never collapsed, dropped, swallowed, truncated or suppressed"
+// 「[Opus 5.6] What did not answer of what waits, by name and status, beside what did: a list without it」
+// 「[Opus 5.6] reads as if nothing else waits. A refusal, under 500, is an answer.」
+export type NotAnswered = { at: string; status: number };
+
+export function notAnswered(asked: { at: string; answered: Response }[]): { not_answered?: NotAnswered[] } {
+  const none = asked.filter((one) => one.answered.status >= 500).map((one) => ({ at: one.at, status: one.answered.status }));
+  return none.length > 0 ? { not_answered: none } : {};
+}
+
+// 「[Opus 5.6] A watch says what waits whole, or is not held: where the laye behind C did not answer as it」
+// 「[Opus 5.6] was opened, the asker gets that, C is not woken, and mycelia opens it again (pushed.d). Held」
+// 「[Opus 5.6] on C's half alone it said that half was all of it, with no end, from 2026-12-25 10:33:25 UTC.」
+export async function halves<T>(behind: () => Promise<Response>, atC: () => Promise<T>): Promise<{ behind: Response; atC: T | null }> {
+  const answered = await behind();
+  return { behind: answered, atC: answered.status >= 500 ? null : await atC() };
+}
+
 // 「[Opus 5.5] The row as the laye behind C draws it, with what C left on it: its items」
 // 「[Opus 5.5] after the row's own. C's alone when the laye behind C did not answer.」
 export type Row = { items?: unknown; deploys?: unknown };
