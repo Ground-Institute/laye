@@ -271,8 +271,8 @@ async fn signs_in(w: &World, device: &laye_me::Keypair, binding: &SignedBinding)
 }
 
 // "invitation link with max x who can claim"
-/// The friend signs in, their browser holding the code of an invitation link
-/// when it was opened by one. Err is what laye refused them with.
+/// 「[Fable 5.2] The friend signs in, their browser holding the code of an invitation link」
+/// 「[Fable 5.2] when it was opened by one. Err is what laye refused them with.」
 async fn signs_in_holding(
     w: &World,
     device: &laye_me::Keypair,
@@ -335,8 +335,8 @@ async fn signs_in_holding(
     Ok(token["access_token"].as_str().unwrap().to_string())
 }
 
-/// The root makes a link that this many may claim. What laye answers, and the
-/// code the link carries.
+/// 「[Fable 5.2] The root makes a link that this many may claim. What laye answers, and the」
+/// 「[Fable 5.2] code the link carries.」
 async fn links(w: &World, seats: u32) -> (serde_json::Value, String) {
     let (status, said) = ask(
         w.at,
@@ -352,7 +352,7 @@ async fn links(w: &World, seats: u32) -> (serde_json::Value, String) {
     (inv, code)
 }
 
-/// The root kicks one who claimed a link.
+/// 「[Fable 5.2] The root kicks one who claimed a link.」
 async fn kicks(w: &World, id: &str, account: &str) -> u16 {
     let asked = serde_json::json!({ "id": id, "account": account });
     ask(
@@ -555,7 +555,7 @@ async fn a_link_lets_in_as_many_as_may_claim_it_and_nobody_after() {
         Err("the invitation link let 2 in, and every one of them is taken".into())
     );
 
-    // Who claimed a seat comes in again by the account alone, on another browser.
+    // 「[Fable 5.2] Who claimed a seat comes in again by the account alone, on another browser.」
     let (again, hers) = friend_holding(&w, "github", "github:1");
     signs_in_holding(&w, &again, &hers, None)
         .await
@@ -613,7 +613,7 @@ async fn root_kicks_one_who_claimed_a_link_and_the_others_stay() {
     assert_eq!(kicks(&w, id, "github:1").await, 400, "kicked twice");
     assert_eq!(kicks(&w, id, "github:9").await, 400, "never claimed it");
 
-    // The seat a kicked one took stays taken: one is left of three.
+    // 「[Fable 5.2] The seat a kicked one took stays taken: one is left of three.」
     let (third, theirs) = friend_holding(&w, "github", "github:3");
     signs_in_holding(&w, &third, &theirs, Some(&code)).await.unwrap();
     let (fourth, last) = friend_holding(&w, "github", "github:4");
