@@ -253,9 +253,11 @@ async function answer(request: Request, env: Env): Promise<Response> {
         return Response.json(whole);
       }
       const answered = await ask(request);
+      // "we have the tools to make it observable"
+      // 「[Opus 5.6] Said before C's answer is given: it is C's answer that has the why.」
+      if (answered.headers.has(KEPT_WHY)) keptAt("C", answered.headers.get(KEPT_WHY));
       if (cAnswered(answered)) return keeps(url, request.method) ? kept.keep(key, answered) : answered;
       if (answered.headers.get(HANDS_ON) === "own") return own(asIt, (on) => fetch(on), ask, keptAt);
-      if (answered.headers.has(KEPT_WHY)) keptAt("C", answered.headers.get(KEPT_WHY));
       if (once && answered.headers.has(HANDS_ON)) notHeld.add(url.href);
       return fetch(handedOnByC(asIt));
     }
