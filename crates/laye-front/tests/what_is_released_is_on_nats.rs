@@ -15,7 +15,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use laye_front::carried::{Carrier, NatsAt, STREAM, as_nats_writes_it, said_to};
 use laye_front::collected::{Act, By, Collections, Whose};
-use laye_front::handed::handed_to;
+use laye_front::handed::{Not, handed_to};
 use laye_said::collected::NEWS;
 use laye_front::etcd::Etcd as Store;
 use tokio::net::TcpListener;
@@ -91,13 +91,18 @@ async fn etcd() -> (Running, Store) {
 
 /// 「[Fable 5.2] A NATS that lets in `laye` alone, by its key.」
 async fn nats(at: SocketAddr, data: PathBuf, laye: &laye_me::Keypair) -> Running {
+    let keeps = format!("jetstream {{ store_dir: \"{}\" }}", data.display());
+    nats_that(at, data, laye, &keeps, "").await
+}
+
+/// 「[Opus 5.6] The same, with what it keeps, and what `laye` may do there.」
+async fn nats_that(at: SocketAddr, data: PathBuf, laye: &laye_me::Keypair, keeps: &str, may: &str) -> Running {
     let public = laye.public().try_into_ed25519().unwrap().to_bytes();
     let conf = data.join("nats.conf");
     std::fs::write(
         &conf,
         format!(
-            "listen: \"{at}\"\njetstream {{ store_dir: \"{}\" }}\nauthorization {{ users: [ {{ nkey: {} }} ] }}\n",
-            data.display(),
+            "listen: \"{at}\"\n{keeps}\nauthorization {{ users: [ {{ nkey: {} {may} }} ] }}\n",
             as_nats_writes_it(&public)
         ),
     )
@@ -345,7 +350,8 @@ fn landed(id: &str) -> String {
 /// 「[Opus 5.6] One person's etcd and NATS, and what one agent was sent, released.」
 struct Released {
     _etcd: Running,
-    _nats: Running,
+    nats: Option<Running>,
+    addr: SocketAddr,
     kept: Store,
     at: NatsAt,
     key: laye_me::Keypair,
@@ -360,10 +366,11 @@ impl Released {
             at: format!("nats://{addr}"),
             replicas: 1,
         };
-        let _nats = nats(addr, scratch("nats-asked"), &key).await;
+        let nats = Some(nats(addr, scratch("nats-asked"), &key).await);
         let this = Self {
             _etcd,
-            _nats,
+            nats,
+            addr,
             kept,
             at,
             key,
@@ -407,6 +414,23 @@ impl Released {
         carrier
     }
 
+    /// 「[Opus 5.6] That NATS goes, and another stands where it stood. Back once `carrier` is on it.」
+    async fn nats_again(&mut self, carrier: &Carrier, keeps: &str, may: &str) {
+        use async_nats::connection::State;
+        let client = carrier.jetstream().client();
+        self.nats = None;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while client.connection_state() == State::Connected {
+            assert!(Instant::now() < deadline, "laye did not see that NATS went");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        self.nats = Some(nats_that(self.addr, scratch("nats-again"), &self.key, keeps, may).await);
+        while client.connection_state() != State::Connected {
+            assert!(Instant::now() < deadline, "laye did not come back to NATS");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     async fn news(&self) -> Vec<(String, laye_said::Kv)> {
         laye_said::Store::under(&self.kept, NEWS).await.unwrap()
     }
@@ -415,11 +439,18 @@ impl Released {
 /// 「[Opus 5.6] One pass, as laye-front does it each five seconds (lib.rs, carry), at `now`: what it」
 /// 「[Opus 5.6] wrote of what is not with its session.」
 async fn passes(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> usize {
-    assert_eq!(carrier.carry(held.kept, now).await, Vec::<String>::new());
+    let (wrote, failed) = passes_and_says(carrier, held, now).await;
+    assert_eq!(failed, Vec::<String>::new());
+    wrote
+}
+
+/// 「[Opus 5.6] With what laye could not do or read in it.」
+async fn passes_and_says(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> (usize, Vec<String>) {
+    let mut failed = carrier.carry(held.kept, now).await;
     // 「[Opus 5.6] What is answered at once is here before the pass is over.」
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let (received, failed) = carrier.received().await;
-    assert_eq!(failed, Vec::<String>::new());
+    let (received, unread) = carrier.received().await;
+    failed.extend(unread);
     for id in received {
         held.received(&id).await.unwrap();
     }
@@ -429,7 +460,7 @@ async fn passes(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> u
             wrote += 1;
         }
     }
-    wrote
+    (wrote, failed)
 }
 
 // 「[Opus 5.6] The change-over: a new laye and a new mycelia.」
@@ -480,8 +511,8 @@ async fn a_mycelia_that_only_pulls_is_received_from() {
     assert_eq!(task.state, "TASK_STATE_COMPLETED");
 }
 
-// 「[Opus 5.6] The change-over: two layes, one of them older than the asking, which puts what is」
-// 「[Opus 5.6] released on the stream and reads there what was received.」
+// 「[Opus 5.6] Two layes that both ask. One older than the asking is run as it was built, beside this one,」
+// 「[Opus 5.6] and not here.」
 #[tokio::test]
 async fn two_layes_ask_and_one_thing_is_received_once() {
     let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
@@ -560,6 +591,12 @@ async fn what_is_not_with_its_session_says_why_and_holds_up_no_other() {
             .and_then(|w| w.as_str())
             .unwrap();
         assert!(on_the_row.contains(&says.says), "{on_the_row}: {}", says.says);
+        // 「[Opus 5.6] Each is said as itself: nobody listens for Nobody, Dark's machine is silent.」
+        match called {
+            "Nobody" => assert_eq!(says.says, Not::Refused.says(called)),
+            "Dark" => assert_eq!(says.says, Not::NoAnswer.says(called)),
+            _ => assert_eq!(says.says, Not::AnsweredNo("ground's store did not take it".into()).says(called)),
+        }
         said.push(says.says);
     }
     said.sort();
@@ -616,4 +653,145 @@ async fn a_key_that_two_machines_answer_for_is_said_once_and_the_first_counts() 
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said.iter().all(|s| s.contains("z6MkOne") && s.contains("z6MkOther")), "{said:?}");
     assert!(laye.on_two_machines().is_empty(), "once");
+}
+
+// 「[Opus 5.6] The change-over, and JetStream does not answer while NATS does: the session took it from the」
+// 「[Opus 5.6] stream, laye cannot read that, and nobody listens. That laye could not read is what is said.」
+#[tokio::test]
+async fn what_laye_could_not_read_is_not_said_to_be_refused() {
+    let (mut this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
+    let laye = this.laye().await;
+    assert_eq!(passes(&laye, &this.held(LAYE), NOW).await, 0);
+    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1);
+    this.nats_again(&laye, "", "").await;
+
+    let held = this.held(LAYE);
+    let mut unread = Vec::new();
+    for at in [60, 65, 90] {
+        unread.extend(passes_and_says(&laye, &held, NOW + at).await.1);
+    }
+    assert!(!unread.is_empty(), "JetStream is not there, and nothing was said of it");
+    assert_eq!(this.news().await.len(), 1, "it stands until it is read that it was received");
+    let says = held.task(tasks.first().unwrap()).await.unwrap().unwrap().says;
+    for not in [Not::Refused, Not::NoAnswer] {
+        assert_ne!(says, not.says("Maria"));
+    }
+    assert!(says.contains("could not read"), "{says}");
+}
+
+// 「[Opus 5.6] Reading the stream takes its time, and what is answered meanwhile was answered.」
+#[tokio::test]
+async fn what_was_answered_while_laye_read_the_stream_is_an_answer() {
+    const NO: &str = "did:key:z6MkNo";
+    let (this, _) = Released::to(&[(MARIA, "Maria"), (NO, "No")]).await;
+    let laye = this.laye().await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+    let mut no = Listens::under(&this.at, &this.key, NO).await;
+    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<String>::new());
+    let ((id, reply), (other, to)) = (maria.next().await, no.next().await);
+    laye.received().await;
+    maria.answers(&reply, landed(&id)).await;
+    no.answers(&to, serde_json::json!({ "id": other, "landed": false, "why": "no store" }).to_string()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let not: Vec<_> = laye.not(NOW + 60).into_iter().map(|(news, not)| (news.to, not)).collect();
+    assert_eq!(not, [("No".to_string(), Not::AnsweredNo("no store".into()))]);
+}
+
+// 「[Opus 5.6] tokio lets one poll read 128 of a channel and then says "later", which is not "no more".」
+#[tokio::test]
+async fn more_answers_than_one_poll_reads_are_all_read() {
+    const MANY: usize = 300;
+    let (this, _) = Released::to(&[(MARIA, "Maria"); MANY]).await;
+    let laye = this.laye().await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<String>::new());
+    for _ in 0..MANY {
+        let (id, reply) = maria.next().await;
+        maria.answers(&reply, landed(&id)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(laye.received().await.0.len(), MANY);
+}
+
+// 「[Opus 5.6] NATS says that laye may not ask there, or may not hear, and that is what is said.」
+#[tokio::test]
+async fn what_nats_does_not_let_laye_do_is_said_with_its_words() {
+    for may in [
+        "permissions: { publish: { deny: \"handed.>\" } }",
+        "permissions: { subscribe: { deny: \"_INBOX.>\" } }",
+    ] {
+        let (mut this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
+        let laye = this.laye().await;
+        this.nats_again(&laye, "", may).await;
+        let held = this.held(LAYE);
+        for at in [60, 65, 90] {
+            passes_and_says(&laye, &held, NOW + at).await;
+        }
+        let says = held.task(tasks.first().unwrap()).await.unwrap().unwrap().says;
+        assert!(says.to_lowercase().contains("permissions violation"), "{may}: {says}");
+    }
+}
+
+// "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
+// 「[Opus 5.6] Two layes find two things. Who sent it reads both, as its person does on the row, and one」
+// 「[Opus 5.6] that changes takes nothing of the other away.」
+#[tokio::test]
+async fn who_sent_it_is_told_what_each_laye_found() {
+    let (this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
+    let (on_l, on_q) = (this.held(LAYE), this.held("did:key:z6MkLayeThere"));
+    let read = || async {
+        let news = this.news().await;
+        serde_json::from_slice::<laye_said::collected::News>(&news.first().unwrap().1.value).unwrap()
+    };
+    let first = read().await;
+    assert!(on_l.not_yet(&first, "ground's store did not take it", NOW + 60).await.unwrap());
+    // 「[Opus 5.6] Two passes of one laye at once, a press and its own: the second read it before the first wrote.」
+    assert!(!on_l.not_yet(&first, "ground's store did not take it", NOW + 70).await.unwrap(), "written twice");
+    assert!(on_q.not_yet(&read().await, "NATS is disconnected", NOW + 65).await.unwrap());
+    let says = on_l.task(tasks.first().unwrap()).await.unwrap().unwrap().says;
+    for one in ["ground's store did not take it", "NATS is disconnected"] {
+        assert!(says.contains(one), "{one} is not in: {says}");
+    }
+}
+
+// 「[Opus 5.6] The first landed and laye let go of the release; the second machine showed it as well.」
+#[tokio::test]
+async fn a_second_machine_that_answers_late_is_said() {
+    let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+    let mut one = Listens::under(&this.at, &this.key, MARIA).await;
+    let mut other = Listens::under(&this.at, &this.key, MARIA).await;
+    let by = |id: &str, machine: &str| serde_json::json!({ "id": id, "landed": true, "by": machine }).to_string();
+    passes(&laye, &held, NOW).await;
+    let ((id, reply), (_, to_other)) = (one.next().await, other.next().await);
+    one.answers(&reply, by(&id, "did:key:z6MkOne")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    passes(&laye, &held, NOW + 5).await;
+    assert_eq!(this.news().await.len(), 0);
+    passes(&laye, &held, NOW + 10).await;
+    other.answers(&to_other, by(&id, "did:key:z6MkOther")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    passes(&laye, &held, NOW + 15).await;
+    let said = laye.on_two_machines();
+    assert_eq!(said.len(), 1, "{said:?}");
+}
+
+// 「[Opus 5.6] It landed, and its day on the row ended before etcd had that: it is received, and its person」
+// 「[Opus 5.6] is not asked again.」
+#[tokio::test]
+async fn what_landed_as_its_day_ended_is_received() {
+    let (this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+    let day = laye_said::collected::ON_THE_ROW;
+    passes(&laye, &held, NOW + day - 61).await;
+    let (id, reply) = maria.next().await;
+    maria.answers(&reply, landed(&id)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    passes(&laye, &held, NOW + day + 1).await;
+    assert_eq!(this.news().await.len(), 0);
+    let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
+    assert_eq!(task.state, "TASK_STATE_COMPLETED", "{}", task.says);
 }
