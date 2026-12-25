@@ -44,6 +44,51 @@ control {
 }
 
 control {
+  name: "handed-refused"
+  msg: "no machine that laye reaches listens for ${agent}"
+}
+
+control {
+  name: "handed-no-answer"
+  msg: "the machine of ${agent} was asked, and there is no answer"
+}
+
+control {
+  name: "handed-answered-no"
+  msg: "the machine of ${agent} answered, and not that it landed: ${why}"
+}
+
+control {
+  name: "handed-not-asked"
+  msg: "laye could not ask the machine of ${agent}: ${why}"
+}
+
+control {
+  name: "handed-not-read"
+  msg: "laye could not read whether it is with ${agent} already: ${why}; and ${not}"
+}
+
+control {
+  name: "handed-not-put"
+  msg: "laye could not put it on NATS's stream for ${agent}, nor see whether another laye did: ${why}; and ${not}"
+}
+
+control {
+  name: "received-not-kept"
+  msg: "its session has it, and laye could not keep that: ${why}"
+}
+
+control {
+  name: "not-carried"
+  msg: "what a person released is not handed on as it should be"
+}
+
+control {
+  name: "not-handed-since"
+  msg: "${why}, since ${since}"
+}
+
+control {
   name: "cancelled"
   msg: "${by} cancelled it at laye"
 }

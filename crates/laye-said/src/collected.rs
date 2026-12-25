@@ -19,6 +19,8 @@
 // when the agent itself asks for the whole of it. Only a person's passkey
 // session holds, releases, passes on, cancels or edits.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -518,9 +520,51 @@ pub struct News {
     /// 「[Fable 5.2] waits again where it waited.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub laye: String,
+    /// 「[Opus 5.6] Why each laye that asks for it has not handed it on, by that laye's DID. Each writes」
+    /// 「[Opus 5.6] its own: two that reach different machines would write over each other at every pass.」
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_yet: BTreeMap<String, NotYet>,
 }
 
+/// 「[Opus 5.6] Why it is not with its agent, as one laye found, and since when.」
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NotYet {
+    pub why: String,
+    pub since: String,
+    /// 「[Opus 5.6] When that laye last stood by it: one that stopped takes nothing back itself.」
+    #[serde(default)]
+    pub stood: u64,
+}
+
+impl NotYet {
+    fn stands(&self, now: u64) -> bool {
+        now < self.stood + STANDS_FOR
+    }
+}
+
+/// 「[Opus 5.6] Seconds after its release until what is not with its agent says so.」
+pub const SAID_AFTER: u64 = 60;
+
+/// 「[Opus 5.6] Seconds after which a laye that still finds the same writes so again, and those after which」
+/// 「[Opus 5.6] what a laye found is not said any more. etcd holds no word of which layes run.」
+const STANDS_BY: u64 = 600;
+const STANDS_FOR: u64 = 2 * STANDS_BY + 60;
+
 impl News {
+    /// 「[Opus 5.6] Why it is not with its agent, each reason once, with the first it was found.」
+    fn not_with_its_agent(&self, now: u64) -> Option<String> {
+        let mut since: BTreeMap<&str, &str> = BTreeMap::new();
+        for one in self.not_yet.values().filter(|one| one.stands(now)) {
+            let first = since.entry(&one.why).or_insert(&one.since);
+            *first = (*first).min(&one.since);
+        }
+        let says: Vec<String> = since
+            .into_iter()
+            .map(|(why, since)| say("not-handed-since", &[("why", why), ("since", since)]))
+            .collect();
+        (!says.is_empty()).then(|| says.join("; "))
+    }
+
     /// 「[Fable 5.2] The delivery as whoever takes it reads it: the same on the row and on NATS.」
     pub fn detail(&self) -> Value {
         json!({
@@ -1681,6 +1725,7 @@ impl<K: Store> Collections<'_, K> {
                 _ => going.to_vec(),
             },
             laye: self.laye.into(),
+            not_yet: BTreeMap::new(),
         };
         // 「[Fable 5.2] Only where a node runs the turn and says how it ended (turned): anything else」
         // 「[Fable 5.2] would stand as running with nobody to say it ended.」
@@ -1795,6 +1840,17 @@ impl<K: Store> Collections<'_, K> {
     /// 「[Fable 5.2] C delivers nothing for being due, and has this done as a row is read. How many」
     /// 「[Fable 5.2] deliveries wait again, and why any does not.」
     pub async fn waits_again(&self, now: u64) -> (usize, Vec<String>) {
+        self.waits_again_but(now, &|_| false).await
+    }
+
+    // "make it so the system cannot lie"
+    /// 「[Opus 5.6] But for each that `has` says is with its agent, which etcd does not have yet: asked of each」
+    /// 「[Opus 5.6] just before it would wait again.」
+    async fn waits_again_but(
+        &self,
+        now: u64,
+        has: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> (usize, Vec<String>) {
         let mut again = 0;
         let mut failed = Vec::new();
         let all = match self.kept.under(NEWS).await {
@@ -1809,7 +1865,12 @@ impl<K: Store> Collections<'_, K> {
                     continue;
                 }
             };
-            if news.node || news.laye != self.laye || news.until > now || news.said.is_empty() {
+            if news.node
+                || news.laye != self.laye
+                || news.until > now
+                || news.said.is_empty()
+                || has(&news.id)
+            {
                 continue;
             }
             // "and keeps approved items in the waiting list,"
@@ -1885,7 +1946,16 @@ impl<K: Store> Collections<'_, K> {
 
     /// Delivers what is due now, for every agent something waits for here.
     pub async fn deliver_due(&self, now: u64) -> Vec<String> {
-        let (_, mut failed) = self.waits_again(now).await;
+        self.deliver_due_but(now, &|_| false).await
+    }
+
+    /// 「[Opus 5.6] The same, by a laye that knows of what is with its agent before etcd does: `has`, by id.」
+    pub async fn deliver_due_but(
+        &self,
+        now: u64,
+        has: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Vec<String> {
+        let (_, mut failed) = self.waits_again_but(now, has).await;
         let all = match self.all().await {
             Ok(all) => all,
             Err(why) => {
@@ -2117,11 +2187,16 @@ impl<K: Store> Collections<'_, K> {
             let news: News = serde_json::from_slice(&kv.value)
                 .map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
             if news.until > now && people::same(self.kept, &news.for_person, person).await? {
-                items.push(if carried && !news.node {
+                let mut item = if carried && !news.node {
                     json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL, "over": "nats" })
                 } else {
                     json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL })
-                });
+                };
+                // 「[Opus 5.6] Beside the note and not in it: the note is what is said to the agent.」
+                if let (Some(why), Some(item)) = (news.not_with_its_agent(now), item.as_object_mut()) {
+                    item.insert("not_yet".into(), why.into());
+                }
+                items.push(item);
             }
         }
         Ok(items)
@@ -2137,27 +2212,28 @@ impl<K: Store> Collections<'_, K> {
         person: Option<&str>,
     ) -> Result<Option<Value>, String> {
         let key = format!("{NEWS}{id}");
-        let Some(kv) = self.kept.get(&key).await? else {
-            return Ok(None);
-        };
-        let news: News =
-            serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
-        let agent = asker == news.did;
-        if !agent {
-            let theirs = match person {
-                Some(person) => people::same(self.kept, &news.for_person, person).await?,
-                None => false,
+        let mut told = None;
+        loop {
+            let Some(kv) = self.kept.get(&key).await? else {
+                return Ok(told);
             };
-            if !theirs {
-                return Ok(None);
+            let news: News =
+                serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
+            if asker != news.did {
+                let theirs = match person {
+                    Some(person) => people::same(self.kept, &news.for_person, person).await?,
+                    None => false,
+                };
+                return Ok(if theirs { Some(news.detail()) } else { told });
+            }
+            told = Some(news.detail());
+            // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
+            // 「[Opus 5.6] Where a laye wrote on it meanwhile (not_yet), its agent has it all the same: nothing」
+            // 「[Opus 5.6] else would mark it, and its person would be asked again.」
+            if self.has_it(&key, kv.mod_revision, &news).await? {
+                return Ok(told);
             }
         }
-        let detail = news.detail();
-        if agent {
-            // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
-            self.has_it(&key, kv.mod_revision, &news).await?;
-        }
-        Ok(Some(detail))
     }
 
     /// 「[Fable 5.2] Its agent has it: it is off the row, and each Task of it is completed. False」
@@ -2201,6 +2277,90 @@ impl<K: Store> Collections<'_, K> {
             return Ok(false);
         }
         self.has_it(&key, kv.mod_revision, &news).await
+    }
+
+    // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
+    /// 「[Opus 5.6] Why `news`, as it was last read, is not with its agent, and since when this laye finds」
+    /// 「[Opus 5.6] that: kept on it, so it goes from the row as the news does, and said by each Task of it to」
+    /// 「[Opus 5.6] who sent it. False when nothing new is said: its minute is not over, this laye said the」
+    /// 「[Opus 5.6] same before, or it changed since. The same is written again now and then (STANDS_BY).」
+    pub async fn not_yet(&self, news: &News, why: &str, since: u64, now: u64) -> Result<bool, String> {
+        let released = news.until.saturating_sub(ON_THE_ROW);
+        let said = |news: &News| {
+            news.not_yet
+                .get(self.laye)
+                .is_some_and(|one| one.why == why && now < one.stood + STANDS_BY)
+        };
+        if now < released + SAID_AFTER || said(news) {
+            return Ok(false);
+        }
+        let Some((mut news, read)) = self.news(&news.id).await? else {
+            return Ok(false);
+        };
+        // 「[Opus 5.6] Two passes of this laye at once, its own and a press: the other said it meanwhile.」
+        if said(&news) {
+            return Ok(false);
+        }
+        let before = news.not_yet.remove(self.laye).filter(|one| one.why == why && one.stands(now));
+        let new = before.is_none();
+        news.not_yet.insert(
+            self.laye.into(),
+            NotYet {
+                why: why.into(),
+                since: before.map_or_else(|| stamp(since), |one| one.since),
+                stood: now,
+            },
+        );
+        Ok(self.says_why_not(news, read, now).await? && new)
+    }
+
+    /// 「[Opus 5.6] What this laye said of `news` does not hold any more, and it knows of nothing else yet.」
+    /// 「[Opus 5.6] False when it had said nothing.」
+    pub async fn not_so(&self, news: &News, now: u64) -> Result<bool, String> {
+        if !news.not_yet.contains_key(self.laye) {
+            return Ok(false);
+        }
+        let Some((mut news, read)) = self.news(&news.id).await? else {
+            return Ok(false);
+        };
+        news.not_yet.remove(self.laye);
+        self.says_why_not(news, read, now).await
+    }
+
+    async fn news(&self, id: &str) -> Result<Option<(News, i64)>, String> {
+        let key = format!("{NEWS}{id}");
+        let Some(kv) = self.kept.get(&key).await? else {
+            return Ok(None);
+        };
+        let news: News =
+            serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
+        Ok(Some((news, kv.mod_revision)))
+    }
+
+    /// 「[Opus 5.6] Keeps `news` with what the layes found, and has its Tasks say that, or, where none finds」
+    /// 「[Opus 5.6] anything, what they said at its release.」
+    async fn says_why_not(&self, mut news: News, read: i64, now: u64) -> Result<bool, String> {
+        news.not_yet.retain(|_, one| one.stands(now));
+        let held = Collected {
+            to: news.to.clone(),
+            did: news.did.clone(),
+            ..Collected::default()
+        };
+        // 「[Opus 5.6] Who sent it reads what every laye found, as on the row: one that writes only its own」
+        // 「[Opus 5.6] would take the other's away.」
+        let says = news
+            .not_with_its_agent(now)
+            .unwrap_or_else(|| say("delivered", &[("agent", &news.to)]));
+        let key = format!("{NEWS}{}", news.id);
+        let mut ops = vec![Op::Put(key.clone(), to_json(&news)?)];
+        for task in &news.tasks {
+            let one = Said {
+                task: task.clone(),
+                ..Said::default()
+            };
+            ops.push(self.task_now(&one, &held, "TASK_STATE_WORKING", &says).await?);
+        }
+        self.kept.txn(&[(&key, read)], ops).await
     }
 }
 
