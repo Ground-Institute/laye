@@ -436,6 +436,12 @@ impl Carrier {
         passed
     }
 
+    /// 「[Opus 5.6] What is due is delivered, and what its agent did not take in its day waits for its person」
+    /// 「[Opus 5.6] again, as laye-front does it every minute.」
+    pub async fn deliver_due<S: Store>(&self, held: &Collections<'_, S>, now: u64) -> Vec<String> {
+        held.deliver_due(now).await
+    }
+
     /// 「[Opus 5.6] The same with when laye first found it so: what is said a minute later was so before.」
     fn found(&self, now: u64) -> Vec<(News, Not, u64)> {
         let not = self.not(now);

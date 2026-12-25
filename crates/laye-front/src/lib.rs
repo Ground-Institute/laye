@@ -406,7 +406,11 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     kept: &keys.etcd,
                     laye: &inner.did,
                 };
-                for why in held.deliver_due(now()).await {
+                let undelivered = match &inner.carrier {
+                    Some(carrier) => carrier.deliver_due(&held, now()).await,
+                    None => held.deliver_due(now()).await,
+                };
+                for why in undelivered {
                     eprintln!("laye-front: what was collected and due was not delivered: {why}");
                 }
                 for why in connectors::sweep(&keys.etcd, now()).await {
