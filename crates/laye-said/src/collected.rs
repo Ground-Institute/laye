@@ -1789,6 +1789,17 @@ impl<K: Store> Collections<'_, K> {
     /// 「[Fable 5.2] C delivers nothing for being due, and has this done as a row is read. How many」
     /// 「[Fable 5.2] deliveries wait again, and why any does not.」
     pub async fn waits_again(&self, now: u64) -> (usize, Vec<String>) {
+        self.waits_again_but(now, &|_| false).await
+    }
+
+    // "make it so the system cannot lie"
+    /// 「[Opus 5.6] But for each that `has` says is with its agent, which etcd does not have yet: asked of each」
+    /// 「[Opus 5.6] just before it would wait again.」
+    async fn waits_again_but(
+        &self,
+        now: u64,
+        has: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> (usize, Vec<String>) {
         let mut again = 0;
         let mut failed = Vec::new();
         let all = match self.kept.under(NEWS).await {
@@ -1803,7 +1814,12 @@ impl<K: Store> Collections<'_, K> {
                     continue;
                 }
             };
-            if news.node || news.laye != self.laye || news.until > now || news.said.is_empty() {
+            if news.node
+                || news.laye != self.laye
+                || news.until > now
+                || news.said.is_empty()
+                || has(&news.id)
+            {
                 continue;
             }
             // "and keeps approved items in the waiting list,"
@@ -1879,7 +1895,16 @@ impl<K: Store> Collections<'_, K> {
 
     /// Delivers what is due now, for every agent something waits for here.
     pub async fn deliver_due(&self, now: u64) -> Vec<String> {
-        let (_, mut failed) = self.waits_again(now).await;
+        self.deliver_due_but(now, &|_| false).await
+    }
+
+    /// 「[Opus 5.6] The same, by a laye that knows of what is with its agent before etcd does: `has`, by id.」
+    pub async fn deliver_due_but(
+        &self,
+        now: u64,
+        has: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Vec<String> {
+        let (_, mut failed) = self.waits_again_but(now, has).await;
         let all = match self.all().await {
             Ok(all) => all,
             Err(why) => {

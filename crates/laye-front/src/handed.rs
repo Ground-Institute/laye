@@ -46,8 +46,11 @@ pub enum Not {
     AnsweredNo(String),
     /// 「[Opus 5.6] laye did not ask: why.」
     NotAsked(String),
-    /// 「[Opus 5.6] It can be with its session by the stream, and laye could not read there: why.」
-    NotRead(String),
+    /// 「[Opus 5.6] It can be with its session by the stream, and laye could not read there: why. And what is」
+    /// 「[Opus 5.6] known beside that.」
+    NotRead(String, Box<Not>),
+    /// 「[Opus 5.6] laye could not put it on the stream, where another laye can have: why. And the same.」
+    NotPut(String, Box<Not>),
 }
 
 impl Not {
@@ -59,7 +62,12 @@ impl Not {
                 say("handed-answered-no", &[("agent", agent), ("why", why)])
             }
             Self::NotAsked(why) => say("handed-not-asked", &[("agent", agent), ("why", why)]),
-            Self::NotRead(why) => say("handed-not-read", &[("agent", agent), ("why", why)]),
+            Self::NotRead(why, not) => {
+                say("handed-not-read", &[("agent", agent), ("why", why), ("not", &not.says(agent))])
+            }
+            Self::NotPut(why, not) => {
+                say("handed-not-put", &[("agent", agent), ("why", why), ("not", &not.says(agent))])
+            }
         }
     }
 }
@@ -110,6 +118,12 @@ struct Asked {
     sent_since: bool,
     /// 「[Opus 5.6] Held until etcd has it too: the session that has it can be gone at the next ask.」
     landed: bool,
+}
+
+impl Asked {
+    fn silent(&self, now: u64) -> bool {
+        self.since.is_some_and(|since| now >= since + NO_WORD)
+    }
 }
 
 /// 「[Opus 5.6] A release laye let go of: whose it is, and until when an answer on it can still come.」
@@ -359,13 +373,14 @@ impl Handing {
         }
     }
 
-    /// 「[Opus 5.6] The releases of which laye said that it could not ask, and that it asked for since.」
-    pub fn asked_since(&self) -> Vec<News> {
+    /// 「[Opus 5.6] The releases of which laye said that it could not ask, and that it asked for since. One that」
+    /// 「[Opus 5.6] had no answer for so long is not among them: that is known of it, and said (not).」
+    pub fn asked_since(&self, now: u64) -> Vec<News> {
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
-            .filter(|one| one.sent_since && one.word.is_none() && !one.landed)
+            .filter(|one| one.sent_since && one.word.is_none() && !one.landed && !one.silent(now))
             .map(|one| one.news.clone())
             .collect()
     }
@@ -382,6 +397,13 @@ impl Handing {
             .collect()
     }
 
+    /// 「[Opus 5.6] Whether `id` landed, as far as was answered by now.」
+    pub fn has(&self, id: &str) -> bool {
+        self.hear();
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.get(id).is_some_and(|one| one.landed)
+    }
+
     /// 「[Opus 5.6] Each release that is not with its session, and why. What was answered is read first: laye」
     /// 「[Opus 5.6] can have been reading the stream for many seconds since. Nothing of one whose day is over:」
     /// 「[Opus 5.6] it waits for its person again.」
@@ -393,8 +415,7 @@ impl Handing {
             .values()
             .filter(|one| !one.landed && one.news.until > now)
             .filter_map(|one| {
-                let silent = one.since.is_some_and(|since| now >= since + NO_WORD);
-                let word = if silent {
+                let word = if one.silent(now) {
                     Some(Not::NoAnswer)
                 } else {
                     one.word.clone()

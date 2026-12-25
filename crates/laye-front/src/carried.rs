@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use async_nats::jetstream::context::ConsumerInfoErrorKind;
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use async_nats::jetstream::{self, stream};
 use laye_me::Keypair;
@@ -101,6 +102,8 @@ pub struct Carrier {
     /// 「[Opus 5.6] What the stream said of each at the last look, beside what was answered. A look replaces」
     /// 「[Opus 5.6] it whole once it is done: a press looks while laye's own pass does.」
     stream_says: Mutex<StreamSays>,
+    /// 「[Opus 5.6] The id of each release that etcd held when it was last read, also once its day is over.」
+    stands: Mutex<HashSet<String>>,
     /// 「[Opus 5.6] Why this laye could not put each on the stream, where another can have put it.」
     unput: Mutex<HashMap<String, String>>,
     /// 「[Opus 5.6] Why each is not with its session, and when laye first found that.」
@@ -179,6 +182,7 @@ impl Carrier {
             replicas: at.replicas,
             put: Mutex::new(HashMap::new()),
             stream_says: Mutex::new(StreamSays::default()),
+            stands: Mutex::new(HashSet::new()),
             unput: Mutex::new(HashMap::new()),
             found: Mutex::new(HashMap::new()),
         })
@@ -233,6 +237,7 @@ impl Carrier {
             }
         }
         failed.extend(self.handing.ask(&news, &stands, now).await);
+        *self.stands.lock().unwrap_or_else(PoisonError::into_inner) = stands;
         {
             let mut put = self.put.lock().unwrap_or_else(PoisonError::into_inner);
             put.retain(|id, _| news.iter().any(|n| n.id == *id));
@@ -301,11 +306,11 @@ impl Carrier {
     ///
     /// 「[Opus 5.6] And the news whose session's mycelia answered that it landed (handed.rs).」
     pub async fn received(&self) -> (Vec<String>, Vec<String>) {
-        // 「[Opus 5.6] What the stream said once stays so while the release stands: the next look can fail, and」
-        // 「[Opus 5.6] etcd can have it not yet.」
+        // 「[Opus 5.6] What the stream said once stays so while the release stands, also once its day is over: the」
+        // 「[Opus 5.6] next look can fail, and etcd can have it not yet.」
         let known = |says: &StreamSays| {
-            let put = self.put.lock().unwrap_or_else(PoisonError::into_inner);
-            says.received.iter().filter(|id| put.contains_key(*id)).cloned().collect::<HashSet<_>>()
+            let stands = self.stands.lock().unwrap_or_else(PoisonError::into_inner);
+            says.received.iter().filter(|id| stands.contains(*id)).cloned().collect::<HashSet<_>>()
         };
         let before = known(&self.stream_says.lock().unwrap_or_else(PoisonError::into_inner));
         let mut says = StreamSays {
@@ -363,7 +368,10 @@ impl Carrier {
                     "{id} left NATS at {}, and its session said it has up to {}",
                     put.at, asks.ack_floor.stream_sequence
                 ),
-                Err(e) => format!("{id} left NATS, and nothing asks under its key: {e}"),
+                Err(e) if e.kind() == ConsumerInfoErrorKind::NotFound => {
+                    format!("{id} left NATS, and nothing asks under its key: {e}")
+                }
+                Err(e) => format!("{id} left NATS, which does not say what its session has: {e}"),
             };
             says.unread.insert(id.clone(), why.clone());
             if !put.left {
@@ -411,7 +419,7 @@ impl Carrier {
         }
         // 「[Opus 5.6] What is not with its session a minute after its release says why, on its person's」
         // 「[Opus 5.6] row and to who said it.」
-        for news in self.handing.asked_since() {
+        for news in self.handing.asked_since(now()) {
             if let Err(e) = held.not_so(&news, now()).await {
                 let why = format!("{} for {} was asked for again, and that is not kept: {e}", news.id, news.to);
                 log(&why);
@@ -437,9 +445,14 @@ impl Carrier {
     }
 
     /// 「[Opus 5.6] What is due is delivered, and what its agent did not take in its day waits for its person」
-    /// 「[Opus 5.6] again, as laye-front does it every minute.」
+    /// 「[Opus 5.6] again, as laye-front does it every minute. Not what laye knows is with its session: the next」
+    /// 「[Opus 5.6] pass marks that.」
     pub async fn deliver_due<S: Store>(&self, held: &Collections<'_, S>, now: u64) -> Vec<String> {
-        held.deliver_due(now).await
+        let has = |id: &str| {
+            let says = self.stream_says.lock().unwrap_or_else(PoisonError::into_inner);
+            says.received.contains(id) || self.handing.has(id)
+        };
+        held.deliver_due_but(now, &has).await
     }
 
     /// 「[Opus 5.6] The same with when laye first found it so: what is said a minute later was so before.」
@@ -464,19 +477,23 @@ impl Carrier {
 
     /// 「[Opus 5.6] Each release that is not with its session, and why (handed.rs). Nothing of one that the」
     /// 「[Opus 5.6] stream says was received, whether or not etcd has that yet. And where the stream could not」
-    /// 「[Opus 5.6] be read, that nobody answers does not say that no session has it.」
+    /// 「[Opus 5.6] be read, that nobody answers does not say that no session has it: both are said.」
     pub fn not(&self, now: u64) -> Vec<(News, Not)> {
         let not = self.handing.not(now);
         let says = self.stream_says.lock().unwrap_or_else(PoisonError::into_inner);
         let unput = self.unput.lock().unwrap_or_else(PoisonError::into_inner);
         not.into_iter()
             .filter(|(news, _)| !says.received.contains(&news.id))
-            .map(|(news, not)| match (says.unread.get(&news.id).or_else(|| unput.get(&news.id)), not) {
-                (Some(why), Not::Refused | Not::NoAnswer) => {
-                    let not = Not::NotRead(why.clone());
-                    (news, not)
+            .map(|(news, not)| {
+                if !matches!(not, Not::Refused | Not::NoAnswer) {
+                    return (news, not);
                 }
-                (_, not) => (news, not),
+                let not = match (says.unread.get(&news.id), unput.get(&news.id)) {
+                    (Some(why), _) => Not::NotRead(why.clone(), Box::new(not)),
+                    (None, Some(why)) => Not::NotPut(why.clone(), Box::new(not)),
+                    (None, None) => not,
+                };
+                (news, not)
             })
             .collect()
     }
