@@ -577,3 +577,18 @@ async fn what_is_not_with_its_session_says_why_and_holds_up_no_other() {
     let after: Vec<i64> = this.news().await.iter().map(|(_, kv)| kv.mod_revision).collect();
     assert_eq!(before, after);
 }
+
+// 「[Opus 5.6] What cannot be read is not nothing: it is said, and what stands beside it goes on.」
+#[tokio::test]
+async fn a_release_that_does_not_read_is_said_and_holds_up_no_other() {
+    let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
+    let laye = this.laye().await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+    let broken = laye_said::Op::Put(format!("{NEWS}broken"), b"{\"id\":".to_vec());
+    assert!(laye_said::Store::txn(&this.kept, &[], vec![broken]).await.unwrap());
+
+    let failed = laye.carry(&this.kept, NOW).await;
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(failed.iter().all(|why| why.contains("broken does not read")), "{failed:?}");
+    maria.next().await;
+}

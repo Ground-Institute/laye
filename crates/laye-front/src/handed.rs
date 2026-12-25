@@ -123,11 +123,15 @@ impl Handing {
         })
     }
 
-    /// 「[Opus 5.6] Reads what was answered since it was last read.」
-    fn hear(&self) {
+    /// 「[Opus 5.6] Reads what was answered since it was last read. False when laye hears no answers any」
+    /// 「[Opus 5.6] more, which is not that there is none.」
+    fn hear(&self) -> bool {
         let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Some(Some(message)) = answers.next().now_or_never() {
+        while let Some(next) = answers.next().now_or_never() {
+            let Some(message) = next else {
+                return false;
+            };
             let Some((_, id)) = message.subject.rsplit_once('.') else {
                 continue;
             };
@@ -139,15 +143,30 @@ impl Handing {
             one.word = word_of(id, &message);
             one.landed |= one.word.is_none();
         }
+        true
+    }
+
+    /// 「[Opus 5.6] Listens again where that ended. Why it cannot.」
+    async fn listening(&self) -> Result<(), String> {
+        if self.hear() {
+            return Ok(());
+        }
+        let anew = self
+            .client
+            .subscribe(format!("{}.*", self.inbox))
+            .await
+            .map_err(|e| format!("laye does not listen for what is answered: {e}"))?;
+        *self.answers.lock().unwrap_or_else(PoisonError::into_inner) = anew;
+        Ok(())
     }
 
     /// 「[Opus 5.6] Asks for each release that has not landed. `news` is all that stands in etcd now.」
     /// 「[Opus 5.6] Why any could not be asked.」
     pub async fn ask(&self, news: &[News], now: u64) -> Vec<String> {
-        self.hear();
+        let unheard = self.listening().await.err();
         let state = self.client.connection_state();
         let mut asks = Vec::new();
-        let mut failed = Vec::new();
+        let mut failed: Vec<String> = unheard.iter().cloned().collect();
         {
             let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             asked.retain(|id, _| news.iter().any(|n| n.id == *id));
@@ -168,9 +187,12 @@ impl Handing {
                 };
                 // 「[Opus 5.6] The library keeps what is published while NATS is away, and would ask it」
                 // 「[Opus 5.6] all at once when NATS is back.」
-                if state != State::Connected {
+                let cannot = unheard
+                    .clone()
+                    .or_else(|| (state != State::Connected).then(|| format!("NATS is {state}")));
+                if let Some(why) = cannot {
                     one.since = None;
-                    one.word = Some(Not::NotAsked(format!("NATS is {state}")));
+                    one.word = Some(Not::NotAsked(why));
                     continue;
                 }
                 one.since.get_or_insert(now);

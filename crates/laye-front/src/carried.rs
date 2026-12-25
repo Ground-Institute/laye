@@ -170,12 +170,16 @@ impl Carrier {
             Ok(all) => all,
             Err(why) => return vec![why],
         };
-        let mut news: Vec<News> = all
-            .iter()
-            .filter_map(|(_, kv)| serde_json::from_slice(&kv.value).ok())
-            .filter(|n: &News| !n.node && n.until > now)
-            .collect();
-        let mut failed = self.handing.ask(&news, now).await;
+        let (mut news, mut failed) = (Vec::<News>::new(), Vec::new());
+        for (key, kv) in &all {
+            match serde_json::from_slice::<News>(&kv.value) {
+                Ok(n) if !n.node && n.until > now => news.push(n),
+                Ok(_) => {}
+                // 「[Opus 5.6] It is there and is handed to nobody: said, not taken for no release.」
+                Err(e) => failed.push(format!("{key} does not read: {e}")),
+            }
+        }
+        failed.extend(self.handing.ask(&news, now).await);
         {
             let mut put = self.put.lock().unwrap_or_else(PoisonError::into_inner);
             put.retain(|id, _| news.iter().any(|n| n.id == *id));
