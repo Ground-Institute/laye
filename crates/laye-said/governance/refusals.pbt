@@ -898,3 +898,45 @@ control {
   name: "the-doors-session-is-over"
   msg: "the door's session is over"
 }
+
+# "just give laye it's own tablet"
+# The Tablet of Reach, where a line of it does not read.
+control {
+  name: "a-line-of-the-tablet-is-about-reach"
+  msg: "The Tablet of Reach holds lines about REACH, and this one is not: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-an-actor"
+  msg: "This line of the Tablet of Reach names an actor after by, and nothing reads one yet: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-no-path"
+  msg: "This line of the Tablet of Reach names no path: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-no-level"
+  msg: "This line of the Tablet of Reach names no level: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-what-is-no-level"
+  msg: "This line of the Tablet of Reach names ${level}, which is not a level: ${line}"
+}
+
+control {
+  name: "a-path-of-the-tablet-is-quoted"
+  msg: "A path of the Tablet of Reach stands in single quotes, and ${path} does not: ${line}"
+}
+
+control {
+  name: "a-path-is-in-the-tablet-twice"
+  msg: "${path} is in the Tablet of Reach twice"
+}
+
+control {
+  name: "the-tablet-of-reach-does-not-hold-it-for-you"
+  msg: "laye's Tablet of Reach does not hold ${path} for you."
+}
