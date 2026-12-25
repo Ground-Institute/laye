@@ -9,6 +9,7 @@
 //! 「[Opus 5.6] since, so a machine that went dark holds up nobody, nor does a press.」
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_nats::connection::State;
@@ -142,10 +143,12 @@ pub type Refusals = Arc<Mutex<Vec<String>>>;
 pub type Away = Arc<Mutex<Option<String>>>;
 
 /// 「[Opus 5.6] Every ask names a reply subject of this laye's that ends in the release's id, so an」
-/// 「[Opus 5.6] answer that comes late is still the answer.」
+/// 「[Opus 5.6] answer that comes late is still the answer. No two asks name the same: a machine that may」
+/// 「[Opus 5.6] only answer is let to do so once on each (nats-server 2.14.6, client.go, responseAllowed).」
 pub struct Handing {
     client: async_nats::Client,
     inbox: String,
+    asks: AtomicU64,
     answers: Mutex<Subscriber>,
     asked: Mutex<HashMap<String, Asked>>,
     gone: Mutex<HashMap<String, Gone>>,
@@ -161,12 +164,13 @@ impl Handing {
     pub async fn new(client: async_nats::Client, refusals: Refusals, away: Away) -> Result<Self, String> {
         let inbox = client.new_inbox();
         let answers = client
-            .subscribe(format!("{inbox}.*"))
+            .subscribe(format!("{inbox}.*.*"))
             .await
             .map_err(|e| format!("laye does not listen for what is answered: {e}"))?;
         Ok(Self {
             client,
             inbox,
+            asks: AtomicU64::new(0),
             answers: Mutex::new(answers),
             asked: Mutex::new(HashMap::new()),
             gone: Mutex::new(HashMap::new()),
@@ -272,7 +276,7 @@ impl Handing {
         }
         let anew = self
             .client
-            .subscribe(format!("{}.*", self.inbox))
+            .subscribe(format!("{}.*.*", self.inbox))
             .await
             .map_err(|e| format!("laye does not listen for what is answered: {e}"))?;
         *self.answers.lock().unwrap_or_else(PoisonError::into_inner) = anew;
@@ -341,7 +345,8 @@ impl Handing {
             }
         }
         for (id, under, says) in asks {
-            let reply = format!("{}.{id}", self.inbox);
+            let ask = self.asks.fetch_add(1, Ordering::Relaxed);
+            let reply = format!("{}.{ask}.{id}", self.inbox);
             let sent = self.client.publish_with_reply(under, reply, says.into()).await;
             let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             let one = asked.get_mut(&id);
