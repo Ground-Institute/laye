@@ -770,9 +770,12 @@ async fn a_second_machine_that_answers_late_is_said() {
     passes(&laye, &held, NOW + 10).await;
     other.answers(&to_other, by(&id, "did:key:z6MkOther")).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    passes(&laye, &held, NOW + 15).await;
-    let said = laye.on_two_machines();
-    assert_eq!(said.len(), 1, "{said:?}");
+    let log = std::sync::Mutex::new(Vec::new());
+    let passed = laye.pass(&held, || NOW + 15, |what| log.lock().unwrap().push(what.to_string())).await;
+    assert_eq!(passed.failed, Vec::<String>::new());
+    let log = log.into_inner().unwrap();
+    let said = log.iter().filter(|l| l.contains("is on more than one machine")).count();
+    assert_eq!(said, 1, "{log:?}");
 }
 
 // 「[Opus 5.6] It landed, and its day on the row ended before etcd had that: it is received, and its person」
@@ -932,9 +935,10 @@ async fn a_reason_is_said_since_it_was_found_and_as_long_as_its_laye_stands_by_i
     let first = serde_json::from_slice(&first.first().unwrap().1.value).unwrap();
     assert!(stopped.not_yet(&first, "ground's store did not take it", NOW + 60, NOW + 60).await.unwrap());
     assert_eq!(passes(&laye, &held, NOW + 60).await, 1);
-    let found = laye_said::collected::stamp(NOW + 5);
+    // 「[Opus 5.6] NATS refuses at once: the pass that asked can hear it itself, or the next one does.」
     let row = on_the_row(&held, NOW + 60).await;
-    assert!(row.contains(&found), "it was found at {found}: {row}");
+    let found = [NOW, NOW + 5].map(laye_said::collected::stamp).into_iter().find(|at| row.contains(at));
+    let found = found.unwrap_or_else(|| panic!("it was found in the first two passes: {row}"));
     assert!(row.contains("ground's store did not take it"), "{row}");
 
     let mut again = 0;
