@@ -592,3 +592,28 @@ async fn a_release_that_does_not_read_is_said_and_holds_up_no_other() {
     assert!(failed.iter().all(|why| why.contains("broken does not read")), "{failed:?}");
     maria.next().await;
 }
+
+#[tokio::test]
+async fn a_key_that_two_machines_answer_for_is_said_once_and_the_first_counts() {
+    let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+    let mut one = Listens::under(&this.at, &this.key, MARIA).await;
+    let mut other = Listens::under(&this.at, &this.key, MARIA).await;
+    let by = |id: &str, landed: bool, machine: &str| {
+        serde_json::json!({ "id": id, "landed": landed, "why": "it does not run here", "by": machine }).to_string()
+    };
+
+    passes(&laye, &held, NOW).await;
+    let ((id, reply), (_, to_other)) = (one.next().await, other.next().await);
+    one.answers(&reply, by(&id, true, "did:key:z6MkOne")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    other.answers(&to_other, by(&id, false, "did:key:z6MkOther")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(laye.received().await.0, [id], "a no after it landed takes nothing back");
+    let said = laye.on_two_machines();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said.iter().all(|s| s.contains("z6MkOne") && s.contains("z6MkOther")), "{said:?}");
+    assert!(laye.on_two_machines().is_empty(), "once");
+}

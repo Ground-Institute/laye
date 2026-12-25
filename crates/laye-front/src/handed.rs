@@ -8,7 +8,7 @@
 //! 「[Opus 5.6] Nothing here waits: each pass asks for all of them at once and reads what has come」
 //! 「[Opus 5.6] since, so a machine that went dark holds up nobody, nor does a press.」
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, PoisonError};
 
 use async_nats::connection::State;
@@ -70,6 +70,9 @@ struct Answer {
     landed: bool,
     #[serde(default)]
     why: String,
+    /// 「[Opus 5.6] The key of the machine that answers.」
+    #[serde(default)]
+    by: String,
 }
 
 /// 「[Opus 5.6] The word one answer on `id` is; none when it landed.」
@@ -106,6 +109,8 @@ pub struct Handing {
     inbox: String,
     answers: Mutex<Subscriber>,
     asked: Mutex<HashMap<String, Asked>>,
+    /// 「[Opus 5.6] Which machines answered for each session's key, and what is to be said of that.」
+    machines: Mutex<(HashMap<String, BTreeSet<String>>, Vec<String>)>,
 }
 
 impl Handing {
@@ -120,6 +125,7 @@ impl Handing {
             inbox,
             answers: Mutex::new(answers),
             asked: Mutex::new(HashMap::new()),
+            machines: Mutex::new((HashMap::new(), Vec::new())),
         })
     }
 
@@ -139,11 +145,41 @@ impl Handing {
             let Some(one) = asked.get_mut(id) else {
                 continue;
             };
+            self.answered_by(&one.news, &message);
             one.since = None;
             one.word = word_of(id, &message);
             one.landed |= one.word.is_none();
         }
         true
+    }
+
+    /// 「[Opus 5.6] Each machine makes the keys of its sessions itself, so two that answer for one key are a」
+    /// 「[Opus 5.6] copy or a fault. The first that says it landed counts, and this is said once.」
+    fn answered_by(&self, news: &News, message: &Message) {
+        let Ok(Answer { by, .. }) = serde_json::from_slice(&message.payload) else {
+            return;
+        };
+        if by.is_empty() {
+            return;
+        }
+        let mut machines = self.machines.lock().unwrap_or_else(PoisonError::into_inner);
+        let (seen, to_say) = &mut *machines;
+        let of_it = seen.entry(news.did.clone()).or_default();
+        if of_it.insert(by) && of_it.len() > 1 {
+            let all: Vec<&str> = of_it.iter().map(String::as_str).collect();
+            to_say.push(format!(
+                "the key of {} ({}) is on more than one machine, and each answers for it: {}",
+                news.to,
+                news.did,
+                all.join(", ")
+            ));
+        }
+    }
+
+    /// 「[Opus 5.6] What was found of keys that more than one machine answers for, since it was last read.」
+    pub fn on_two_machines(&self) -> Vec<String> {
+        let mut machines = self.machines.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut machines.1)
     }
 
     /// 「[Opus 5.6] Listens again where that ended. Why it cannot.」

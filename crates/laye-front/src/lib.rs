@@ -1312,6 +1312,9 @@ async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
                 Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
             }
         }
+        for what in carrier.on_two_machines() {
+            eprintln!("laye-front: {what}");
+        }
         // 「[Opus 5.6] What is not with its session a minute after its release says why, on its person's」
         // 「[Opus 5.6] row and to who said it.」
         for (news, not) in carrier.not(now()) {

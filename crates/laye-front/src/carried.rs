@@ -280,6 +280,10 @@ impl Carrier {
         (received, failed)
     }
 
+    pub fn on_two_machines(&self) -> Vec<String> {
+        self.handing.on_two_machines()
+    }
+
     /// 「[Opus 5.6] Each release that is not with its session, and why (handed.rs).」
     pub fn not(&self, now: u64) -> Vec<(News, Not)> {
         self.handing.not(now)
