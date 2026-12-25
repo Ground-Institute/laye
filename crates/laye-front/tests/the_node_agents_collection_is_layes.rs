@@ -362,6 +362,95 @@ async fn the_task_of_a_released_say_holds_what_came_of_it() {
     assert!(held.task("no-such-task").await.unwrap().is_none());
 }
 
+// "im seeing the room wake one"
+// "and i cant get rid of it"
+//
+// 「[Opus 5.6] A node that ends while the turn runs never says how it ended. The person takes it off.」
+#[tokio::test]
+async fn a_turn_nobody_says_the_end_of_is_dismissed() {
+    let etcd = etcd("unended").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let whose = Whose {
+        person: PERSON.into(),
+        node: true,
+        ..Whose::default()
+    };
+    let release = Act::Release {
+        ids: Vec::new(),
+        says: None,
+        into: None,
+    };
+    let mut tasks = Vec::new();
+    for (context, says, at) in [
+        ("c1", "GitHub woke you", 1_795_000_000),
+        ("c2", "how long has the box been up?", 1_795_000_100),
+    ] {
+        let said = held
+            .collect(
+                LAMPLIGHTER,
+                "Lamplighter",
+                "did:key:z6MkAlder",
+                "Alder",
+                says,
+                &[],
+                context,
+                &whose,
+                at,
+            )
+            .await
+            .unwrap();
+        held.act(LAMPLIGHTER, None, &release, PERSON, at + 60)
+            .await
+            .unwrap();
+        tasks.push(said.id);
+    }
+    held.turned(&tasks[1], "TASK_STATE_COMPLETED", "Up 3 days.", 1_795_000_170)
+        .await
+        .unwrap();
+    let left = |all: Vec<laye_said::collected::Collected>| -> Vec<String> {
+        all.into_iter()
+            .flat_map(|c| c.turning)
+            .map(|t| t.says)
+            .collect()
+    };
+    assert_eq!(left(held.all().await.unwrap()).len(), 2);
+
+    held.act(LAMPLIGHTER, None, &Act::Dismiss, PERSON, 1_795_000_180)
+        .await
+        .unwrap();
+    assert_eq!(
+        left(held.all().await.unwrap()),
+        ["GitHub woke you"],
+        "what was answered goes first, and the turn that runs stays"
+    );
+    held.act(LAMPLIGHTER, None, &Act::Dismiss, PERSON, 1_795_000_190)
+        .await
+        .unwrap();
+    assert!(left(held.all().await.unwrap()).is_empty());
+    assert!(
+        held.act(LAMPLIGHTER, None, &Act::Dismiss, PERSON, 1_795_000_200)
+            .await
+            .is_err(),
+        "nothing is left to dismiss"
+    );
+
+    // 「[Opus 5.6] Off the phone is not undone: a node that says the end after all is kept on the Task.」
+    assert!(
+        held.turned(&tasks[0], "TASK_STATE_COMPLETED", "done", 1_795_000_300)
+            .await
+            .unwrap()
+    );
+    assert!(left(held.all().await.unwrap()).is_empty());
+    assert_eq!(
+        held.task(&tasks[0]).await.unwrap().unwrap().state,
+        "TASK_STATE_COMPLETED"
+    );
+}
+
 #[tokio::test]
 async fn what_wakes_nobody_is_never_due_by_itself() {
     let etcd = etcd("quiet").await;

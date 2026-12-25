@@ -705,7 +705,7 @@ control {
 
 control {
   name: "no-turn-of-has-ended-to-dismiss"
-  msg: "no turn of ${to} has ended to dismiss"
+  msg: "no turn of ${to} stands to dismiss"
 }
 
 control {
