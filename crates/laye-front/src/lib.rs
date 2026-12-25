@@ -24,6 +24,7 @@ pub use laye_said::{collected, devices, jwt, names, wire};
 mod connectors;
 pub mod door;
 pub mod etcd;
+pub mod handed;
 pub mod invitations;
 pub mod island;
 mod issuer;
@@ -405,7 +406,11 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     kept: &keys.etcd,
                     laye: &inner.did,
                 };
-                for why in held.deliver_due(now()).await {
+                let undelivered = match &inner.carrier {
+                    Some(carrier) => carrier.deliver_due(&held, now()).await,
+                    None => held.deliver_due(now()).await,
+                };
+                for why in undelivered {
                     eprintln!("laye-front: what was collected and due was not delivered: {why}");
                 }
                 for why in connectors::sweep(&keys.etcd, now()).await {
@@ -1277,23 +1282,14 @@ async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<Strin
 /// 「[Fable 5.2] What a session took from NATS is received.」
 async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
     if let Some(carrier) = &inner.carrier {
-        for why in carrier.carry(etcd, now()).await {
-            eprintln!("laye-front: what was released is not on NATS yet: {why}");
-        }
-        let (received, unsaid) = carrier.received().await;
-        for why in unsaid {
-            eprintln!("laye-front: NATS does not say it was received: {why}");
-        }
         let held = collected::Collections {
             kept: etcd,
             laye: &inner.did,
         };
-        for id in received {
-            match held.received(&id).await {
-                Ok(true) => eprintln!("laye-front: {id} is with its session, as NATS says"),
-                Ok(false) => {}
-                Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
-            }
+        let passed = carrier.pass(&held, now, |what| eprintln!("laye-front: {what}")).await;
+        // 「[Opus 5.6] The log is read by nobody until something is looked for in it.」
+        for why in passed.anew {
+            sacred_error::report::shown(&made(500, laye_said::governance::say("not-carried", &[]), why));
         }
     }
 }
@@ -3656,7 +3652,11 @@ async fn as_collections(
             Ok(None) => return None,
             Err(why) => return failed(why),
         };
-        let items = match held.row(&person, now(), inner.carrier.is_some()).await {
+        let items = match &inner.carrier {
+            Some(carrier) => carrier.row(&held, &person, now()).await,
+            None => held.row(&person, now(), false).await,
+        };
+        let items = match items {
             Ok(items) => items,
             Err(why) => return failed(why),
         };

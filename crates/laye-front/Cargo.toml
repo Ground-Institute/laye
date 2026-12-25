@@ -24,6 +24,7 @@ hyper = { version = "=1.10.1", features = ["server", "client", "http1", "http2"]
 hyper-util = { version = "=0.1.20", features = ["tokio", "client-legacy", "server", "server-auto", "http1", "http2"] }
 # "Just use NATS"
 async-nats = { version = "=0.53.0", default-features = false, features = ["ring", "jetstream", "nkeys"] }
+futures = "=0.3.32"
 rand = "=0.8.5"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.143"
@@ -40,4 +41,3 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 webpki-roots = "=1.0.9"
 
 [dev-dependencies]
-futures = "=0.3.32"
