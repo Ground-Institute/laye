@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { HANDS_ON, KEPT_WHY, WATCH, atItsName, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { HANDS_ON, KEPT_WHY, WATCH, atItsName, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 import type { Asks, Collected, Row } from "./front";
 
 // "C will still be my C,"
@@ -96,7 +96,7 @@ async function watched(request: Request, asks: Asks[]): Promise<Response> {
     () => fetch(request),
     () => Promise.all(asks.map((ask) => ask(new Request(request.url, { headers: { Upgrade: "websocket", Authorization: authorization } })).catch(() => null))),
   );
-  if (!watches) return behind;
+  if (!watches) return refused(BEHIND, behind);
   const sockets = watches.flatMap((watch) => (watch?.webSocket ? [watch.webSocket] : []));
   if (sockets.length === 0) return behind;
   for (const ws of sockets) ws.accept();
@@ -251,8 +251,8 @@ async function answer(request: Request, env: Env): Promise<Response> {
         if (shown.length === 0) return behind;
         let whole: Collected = { collected: [] };
         for (const one of shown) whole = merged(whole, await one.json<Collected>());
-        const asked = [...atC.map((answered) => ({ at: env.NAME, answered })), { at: "the laye behind it", answered: behind }];
-        return Response.json({ ...whole, ...notAnswered(asked) });
+        const asked = [...atC.map((answered) => ({ at: env.NAME, answered })), { at: BEHIND, answered: behind }];
+        return Response.json({ ...whole, ...(await notAnswered(asked)) });
       }
       const answered = await ask(request);
       if (cAnswered(answered)) return keeps(url, request.method) ? kept.keep(key, answered) : answered;

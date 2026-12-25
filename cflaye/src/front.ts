@@ -32,11 +32,22 @@ export function merged(atC: Collected | null, behind: Collected | null): { colle
 // "The ERROR is never collapsed, dropped, swallowed, truncated or suppressed"
 // 「[Opus 5.6] What did not answer of what waits, by name and status, beside what did: a list without it」
 // 「[Opus 5.6] reads as if nothing else waits. A refusal, under 500, is an answer.」
-export type NotAnswered = { at: string; status: number };
+export const BEHIND = "the laye behind it";
+export type NotAnswered = { at: string; status: number; why: string };
 
-export function notAnswered(asked: { at: string; answered: Response }[]): { not_answered?: NotAnswered[] } {
-  const none = asked.filter((one) => one.answered.status >= 500).map((one) => ({ at: one.at, status: one.answered.status }));
+export async function notAnswered(asked: { at: string; answered: Response }[]): Promise<{ not_answered?: NotAnswered[] }> {
+  const none = await Promise.all(
+    asked
+      .filter((one) => one.answered.status >= 500)
+      .map(async (one) => ({ at: one.at, status: one.answered.status, why: await one.answered.text().catch((unread: unknown) => String(unread)) })),
+  );
   return none.length > 0 ? { not_answered: none } : {};
+}
+
+// 「[Opus 5.6] A watch refused, on one line: mycelia takes an empty line for laye saying it is still there」
+// 「[Opus 5.6] (pushed.d nextEvent), and would keep an old list as current by whatever page a proxy answers.」
+export async function refused(at: string, answered: Response): Promise<Response> {
+  return Response.json(await notAnswered([{ at, answered }]), { status: 503 });
 }
 
 // 「[Opus 5.6] A watch says what waits whole, or is not held: where the laye behind C did not answer as it」
