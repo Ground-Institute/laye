@@ -74,6 +74,16 @@ control {
 }
 
 control {
+  name: "received-not-kept"
+  msg: "its session has it, and laye could not keep that: ${why}"
+}
+
+control {
+  name: "not-carried"
+  msg: "what a person released is not handed on as it should be"
+}
+
+control {
   name: "not-handed-since"
   msg: "${why}, since ${since}"
 }

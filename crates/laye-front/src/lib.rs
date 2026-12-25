@@ -1286,7 +1286,11 @@ async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
             kept: etcd,
             laye: &inner.did,
         };
-        carrier.pass(&held, now, |what| eprintln!("laye-front: {what}")).await;
+        let passed = carrier.pass(&held, now, |what| eprintln!("laye-front: {what}")).await;
+        // 「[Opus 5.6] The log is read by nobody until something is looked for in it.」
+        for why in passed.anew {
+            sacred_error::report::shown(&made(500, laye_said::governance::say("not-carried", &[]), why));
+        }
     }
 }
 

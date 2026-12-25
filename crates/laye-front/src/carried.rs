@@ -15,6 +15,7 @@ use async_nats::jetstream::{self, stream};
 use laye_me::Keypair;
 use laye_said::Store;
 use laye_said::collected::{Collections, NEWS, News, ON_THE_ROW};
+use laye_said::governance::say;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -109,7 +110,14 @@ pub struct Carrier {
     unput: Mutex<HashMap<String, String>>,
     /// 「[Opus 5.6] Why each is not with its session, and when laye first found that.」
     found: Mutex<HashMap<String, (Not, u64)>>,
+    /// 「[Opus 5.6] Why each that is with its session could not be marked so, at the last pass.」
+    unmarked: Mutex<HashMap<String, String>>,
+    /// 「[Opus 5.6] What was reported, and when it was last so.」
+    reported: Mutex<HashMap<String, u64>>,
 }
+
+/// 「[Opus 5.6] Seconds after which what was reported is over: the same after that is reported again.」
+const OVER_AFTER: u64 = 600;
 
 /// 「[Opus 5.6] Of some it is read there that their session has them. Of others that could not be read, and」
 /// 「[Opus 5.6] a session can have those too: from a mycelia that only pulls nothing else is heard.」
@@ -186,6 +194,8 @@ impl Carrier {
             stands: Mutex::new(HashSet::new()),
             unput: Mutex::new(HashMap::new()),
             found: Mutex::new(HashMap::new()),
+            unmarked: Mutex::new(HashMap::new()),
+            reported: Mutex::new(HashMap::new()),
         })
     }
 
@@ -406,7 +416,8 @@ impl Carrier {
         }
         // 「[Opus 5.6] What was answered goes to etcd first: reading the stream can take many seconds.」
         let landed = self.landed();
-        passed.failed.extend(marks(held, &landed, &log).await);
+        let mut unmarked = HashMap::new();
+        passed.failed.extend(marks(held, &landed, &mut unmarked, &log).await);
         let (received, unsaid) = self.received().await;
         for why in unsaid {
             let why = format!("NATS does not say it was received: {why}");
@@ -414,9 +425,11 @@ impl Carrier {
             passed.failed.push(why);
         }
         let since: Vec<String> = received.into_iter().filter(|id| !landed.contains(id)).collect();
-        passed.failed.extend(marks(held, &since, &log).await);
-        for what in self.on_two_machines() {
-            log(&what);
+        passed.failed.extend(marks(held, &since, &mut unmarked, &log).await);
+        *self.unmarked.lock().unwrap_or_else(PoisonError::into_inner) = unmarked;
+        let two = self.on_two_machines();
+        for what in &two {
+            log(what);
         }
         // 「[Opus 5.6] What is not with its session a minute after its release says why, on its person's」
         // 「[Opus 5.6] row and to who said it.」
@@ -442,13 +455,33 @@ impl Carrier {
                 }
             }
         }
-        passed.anew.clone_from(&passed.failed);
+        passed.anew = self.anew(passed.failed.iter().chain(&two), now());
         passed
+    }
+
+    /// 「[Opus 5.6] Which of `failed` were not so already.」
+    fn anew<'a>(&self, failed: impl Iterator<Item = &'a String>, now: u64) -> Vec<String> {
+        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+        let anew = failed
+            .filter(|why| reported.insert((*why).clone(), now).is_none())
+            .cloned()
+            .collect();
+        reported.retain(|_, last| now < *last + OVER_AFTER);
+        anew
     }
 
     /// 「[Opus 5.6] The person's row, with what this laye alone knows of an item on it.」
     pub async fn row<S: Store>(&self, held: &Collections<'_, S>, person: &str, now: u64) -> Result<Vec<Value>, String> {
-        held.row(person, now, true).await
+        let mut items = held.row(person, now, true).await?;
+        let unmarked = self.unmarked.lock().unwrap_or_else(PoisonError::into_inner);
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            let id = item.get("id").and_then(Value::as_str);
+            if let Some(why) = id.and_then(|id| unmarked.get(id)) {
+                let says = say("received-not-kept", &[("why", why)]);
+                item.insert("not_yet".into(), says.into());
+            }
+        }
+        Ok(items)
     }
 
     /// 「[Opus 5.6] What is due is delivered, and what its agent did not take in its day waits for its person」
@@ -517,10 +550,11 @@ pub struct Passed {
 }
 
 /// 「[Opus 5.6] Each of `ids` is with its session: off the row, and said to who sent it. Why any is not」
-/// 「[Opus 5.6] marked so.」
+/// 「[Opus 5.6] marked so, and in `unmarked` which.」
 async fn marks<S: Store>(
     held: &Collections<'_, S>,
     ids: &[String],
+    unmarked: &mut HashMap<String, String>,
     log: &(impl Fn(&str) + Send + Sync),
 ) -> Vec<String> {
     let mut failed = Vec::new();
@@ -529,6 +563,7 @@ async fn marks<S: Store>(
             Ok(true) => log(&format!("{id} is with its session")),
             Ok(false) => {}
             Err(why) => {
+                unmarked.insert(id.clone(), why.clone());
                 let why = format!("{id} is received, and is not marked so: {why}");
                 log(&why);
                 failed.push(why);
