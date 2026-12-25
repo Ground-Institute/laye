@@ -44,6 +44,31 @@ control {
 }
 
 control {
+  name: "handed-refused"
+  msg: "no machine that laye reaches listens for ${agent}"
+}
+
+control {
+  name: "handed-no-answer"
+  msg: "the machine of ${agent} was asked, and there is no answer"
+}
+
+control {
+  name: "handed-answered-no"
+  msg: "the machine of ${agent} answered, and not that it landed: ${why}"
+}
+
+control {
+  name: "handed-not-asked"
+  msg: "laye could not ask the machine of ${agent}: ${why}"
+}
+
+control {
+  name: "not-handed-since"
+  msg: "${why}, since ${since}"
+}
+
+control {
   name: "cancelled"
   msg: "${by} cancelled it at laye"
 }

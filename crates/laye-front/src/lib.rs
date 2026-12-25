@@ -24,6 +24,7 @@ pub use laye_said::{collected, devices, jwt, names, wire};
 mod connectors;
 pub mod door;
 pub mod etcd;
+pub mod handed;
 pub mod invitations;
 pub mod island;
 mod issuer;
@@ -1306,9 +1307,22 @@ async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
         };
         for id in received {
             match held.received(&id).await {
-                Ok(true) => eprintln!("laye-front: {id} is with its session, as NATS says"),
+                Ok(true) => eprintln!("laye-front: {id} is with its session"),
                 Ok(false) => {}
                 Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
+            }
+        }
+        // 「[Opus 5.6] What is not with its session a minute after its release says why, on its person's」
+        // 「[Opus 5.6] row and to who said it.」
+        for (news, not) in carrier.not(now()) {
+            let why = not.says(&news.to);
+            match held.not_yet(&news, &why, now()).await {
+                Ok(true) => eprintln!("laye-front: {} for {} is not handed on: {why}", news.id, news.to),
+                Ok(false) => {}
+                Err(e) => eprintln!(
+                    "laye-front: {} for {} is not handed on: {why}; that is not kept: {e}",
+                    news.id, news.to
+                ),
             }
         }
     }

@@ -15,6 +15,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use laye_front::carried::{Carrier, NatsAt, STREAM, as_nats_writes_it, said_to};
 use laye_front::collected::{Act, By, Collections, Whose};
+use laye_front::handed::handed_to;
 use laye_said::collected::NEWS;
 use laye_front::etcd::Etcd as Store;
 use tokio::net::TcpListener;
@@ -299,4 +300,280 @@ async fn what_its_session_took_from_nats_is_received() {
     assert_eq!(task.says, "Maria received it");
     assert_eq!(carrier.carry(&kept, NOW).await, Vec::<String>::new());
     assert_eq!(carrier.received().await, (Vec::new(), Vec::new()));
+}
+
+// "is the issue we were using NATS as a database in a sense?"
+
+/// 「[Opus 5.6] A mycelia that answers (carried.d), for one agent: what it was asked, and the answer to」
+/// 「[Opus 5.6] each, which is this test's to give.」
+struct Listens {
+    client: async_nats::Client,
+    asked: async_nats::Subscriber,
+}
+
+impl Listens {
+    async fn under(at: &NatsAt, laye: &laye_me::Keypair, did: &str) -> Self {
+        let carrier = Carrier::new(at, laye).await.unwrap();
+        let client = carrier.jetstream().client();
+        let asked = client.subscribe(handed_to(did).unwrap()).await.unwrap();
+        client.flush().await.unwrap();
+        Self { client, asked }
+    }
+
+    async fn next(&mut self) -> (String, String) {
+        let message = tokio::time::timeout(Duration::from_secs(10), self.asked.next())
+            .await
+            .expect("nothing was asked")
+            .unwrap();
+        let says: serde_json::Value = serde_json::from_slice(&message.payload).unwrap();
+        (
+            says.get("id").unwrap().as_str().unwrap().into(),
+            message.reply.unwrap().to_string(),
+        )
+    }
+
+    async fn answers(&self, to: &str, says: String) {
+        self.client.publish(to.to_string(), says.into()).await.unwrap();
+        self.client.flush().await.unwrap();
+    }
+}
+
+fn landed(id: &str) -> String {
+    serde_json::json!({ "id": id, "landed": true }).to_string()
+}
+
+/// 「[Opus 5.6] One person's etcd and NATS, and what one agent was sent, released.」
+struct Released {
+    _etcd: Running,
+    _nats: Running,
+    kept: Store,
+    at: NatsAt,
+    key: laye_me::Keypair,
+}
+
+impl Released {
+    async fn to(agents: &[(&str, &str)]) -> (Self, Vec<String>) {
+        let (_etcd, kept) = etcd().await;
+        let key = laye_me::fresh();
+        let addr = free_addr().await;
+        let at = NatsAt {
+            at: format!("nats://{addr}"),
+            replicas: 1,
+        };
+        let _nats = nats(addr, scratch("nats-asked"), &key).await;
+        let this = Self {
+            _etcd,
+            _nats,
+            kept,
+            at,
+            key,
+        };
+        let held = this.held(LAYE);
+        let whose = Whose {
+            person: "google:1".into(),
+            ..Whose::default()
+        };
+        let release = Act::Release {
+            ids: Vec::new(),
+            says: None,
+            into: None,
+        };
+        let mut tasks = Vec::new();
+        for (did, called) in agents {
+            let tasked = held
+                .collect(did, called, FIA, "Fia", "send the export", &[], "c", &whose, NOW)
+                .await
+                .unwrap();
+            held.act(did, None, &release, By::due(), NOW).await.unwrap();
+            tasks.push(tasked.id);
+        }
+        (this, tasks)
+    }
+
+    fn held<'a>(&'a self, laye: &'a str) -> Collections<'a, Store> {
+        Collections {
+            kept: &self.kept,
+            laye,
+        }
+    }
+
+    async fn laye(&self) -> Carrier {
+        let carrier = Carrier::new(&self.at, &self.key).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while let Err(e) = carrier.jetstream().query_account().await {
+            assert!(Instant::now() < deadline, "NATS never answered: {e}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        carrier
+    }
+
+    async fn news(&self) -> Vec<(String, laye_said::Kv)> {
+        laye_said::Store::under(&self.kept, NEWS).await.unwrap()
+    }
+}
+
+/// 「[Opus 5.6] One pass, as laye-front does it each five seconds (lib.rs, carry), at `now`: what it」
+/// 「[Opus 5.6] wrote of what is not with its session.」
+async fn passes(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> usize {
+    assert_eq!(carrier.carry(held.kept, now).await, Vec::<String>::new());
+    // 「[Opus 5.6] What is answered at once is here before the pass is over.」
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (received, failed) = carrier.received().await;
+    assert_eq!(failed, Vec::<String>::new());
+    for id in received {
+        held.received(&id).await.unwrap();
+    }
+    let mut wrote = 0;
+    for (news, not) in carrier.not(now) {
+        if held.not_yet(&news, &not.says(&news.to), now).await.unwrap() {
+            wrote += 1;
+        }
+    }
+    wrote
+}
+
+// 「[Opus 5.6] The change-over: a new laye and a new mycelia.」
+#[tokio::test]
+async fn a_session_that_answers_has_received_it() {
+    let (this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+
+    passes(&laye, &held, NOW).await;
+    assert_eq!(this.news().await.len(), 1, "asked for, and not answered: it stands");
+    let (id, reply) = maria.next().await;
+
+    // 「[Opus 5.6] None of these says that it landed.」
+    for not in [
+        r#"{"stream":"SAID","seq":1}"#.to_string(),
+        landed("another"),
+        serde_json::json!({ "id": id, "landed": false, "why": "no store" }).to_string(),
+    ] {
+        maria.answers(&reply, not.clone()).await;
+        passes(&laye, &held, NOW).await;
+        assert_eq!(this.news().await.len(), 1, "{not}");
+    }
+
+    // 「[Opus 5.6] It lands after laye asked four times, and the answer is to the first.」
+    maria.answers(&reply, landed(&id)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    passes(&laye, &held, NOW).await;
+    assert_eq!(this.news().await.len(), 0, "it is off the row");
+    let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
+    assert_eq!(task.state, "TASK_STATE_COMPLETED");
+    assert_eq!(task.says, "Maria received it");
+}
+
+// 「[Opus 5.6] The change-over: a new laye and an old mycelia, which listens nowhere and pulls.」
+#[tokio::test]
+async fn a_mycelia_that_only_pulls_is_received_from() {
+    let (this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+
+    passes(&laye, &held, NOW).await;
+    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1, "it is on the stream at the first pass");
+    passes(&laye, &held, NOW).await;
+    assert_eq!(this.news().await.len(), 0);
+    let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
+    assert_eq!(task.state, "TASK_STATE_COMPLETED");
+}
+
+// 「[Opus 5.6] The change-over: two layes, one of them older than the asking, which puts what is」
+// 「[Opus 5.6] released on the stream and reads there what was received.」
+#[tokio::test]
+async fn two_layes_ask_and_one_thing_is_received_once() {
+    let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
+    let (on_l, on_q) = (this.held(LAYE), this.held("did:key:z6MkLayeThere"));
+    let (l, q) = (this.laye().await, this.laye().await);
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+
+    passes(&l, &on_l, NOW).await;
+    passes(&q, &on_q, NOW).await;
+    let ((first, to_l), (second, to_q)) = (maria.next().await, maria.next().await);
+    assert_eq!(first, second, "both ask for one message, by one id");
+    assert_ne!(to_l, to_q);
+    maria.answers(&to_l, landed(&first)).await;
+    maria.answers(&to_q, landed(&first)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (said_to_l, said_to_q) = (l.received().await, q.received().await);
+    assert_eq!((said_to_l.0.len(), said_to_q.0.len()), (1, 1));
+    assert!(on_l.received(&first).await.unwrap());
+    assert!(!on_q.received(&first).await.unwrap(), "once");
+
+    // 「[Opus 5.6] What two layes put on the stream is one message there, and what takes it from there」
+    // 「[Opus 5.6] now, or a laye that only reads the stream, changes nothing any more.」
+    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1);
+    assert_eq!(passes(&l, &on_l, NOW).await, 0);
+    assert_eq!(passes(&q, &on_q, NOW).await, 0);
+    assert_eq!(this.news().await.len(), 0);
+}
+
+// "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
+#[tokio::test]
+async fn what_is_not_with_its_session_says_why_and_holds_up_no_other() {
+    const NOBODY: &str = "did:key:z6MkNobody";
+    const DARK: &str = "did:key:z6MkDark";
+    const NO: &str = "did:key:z6MkNo";
+    let (this, tasks) = Released::to(&[
+        (NOBODY, "Nobody"),
+        (DARK, "Dark"),
+        (NO, "No"),
+        (MARIA, "Maria"),
+    ])
+    .await;
+    let held = this.held(LAYE);
+    let laye = this.laye().await;
+    let _dark = Listens::under(&this.at, &this.key, DARK).await;
+    let mut no = Listens::under(&this.at, &this.key, NO).await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+
+    let begun = Instant::now();
+    assert_eq!(passes(&laye, &held, NOW).await, 0, "its minute is not over");
+    assert!(begun.elapsed() < Duration::from_secs(5), "a pass waited: {:?}", begun.elapsed());
+    let (id, reply) = no.next().await;
+    let why = serde_json::json!({ "id": id, "landed": false, "why": "ground's store did not take it" });
+    no.answers(&reply, why.to_string()).await;
+    let (id, reply) = maria.next().await;
+    maria.answers(&reply, landed(&id)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(passes(&laye, &held, NOW + 59).await, 0, "its minute is not over");
+    assert_eq!(this.news().await.len(), 3, "Maria has hers, whoever is silent");
+    let (id, reply) = no.next().await;
+    let why = serde_json::json!({ "id": id, "landed": false, "why": "ground's store did not take it" });
+    no.answers(&reply, why.to_string()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(passes(&laye, &held, NOW + 60).await, 3);
+
+    let row = held.row("google:1", NOW + 60, true).await.unwrap();
+    let mut said = Vec::new();
+    for (task, called) in tasks.iter().zip(["Nobody", "Dark", "No"]) {
+        let says = held.task(task).await.unwrap().unwrap();
+        assert_eq!(says.state, "TASK_STATE_WORKING");
+        let on_the_row = row
+            .iter()
+            .find(|i| i.get("name").unwrap().as_str().unwrap().ends_with(called))
+            .and_then(|i| i.get("not_yet"))
+            .and_then(|w| w.as_str())
+            .unwrap();
+        assert!(on_the_row.contains(&says.says), "{on_the_row}: {}", says.says);
+        said.push(says.says);
+    }
+    said.sort();
+    said.dedup();
+    assert_eq!(said.len(), 3, "refused, no answer and answered no are three things: {said:?}");
+    assert!(said.iter().any(|s| s.contains("ground's store did not take it")), "{said:?}");
+
+    // 「[Opus 5.6] The same is not written again at the next pass, by this laye or one that starts anew.」
+    let before: Vec<i64> = this.news().await.iter().map(|(_, kv)| kv.mod_revision).collect();
+    let (id, reply) = no.next().await;
+    let why = serde_json::json!({ "id": id, "landed": false, "why": "ground's store did not take it" });
+    no.answers(&reply, why.to_string()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(passes(&laye, &held, NOW + 65).await, 0);
+    let after: Vec<i64> = this.news().await.iter().map(|(_, kv)| kv.mod_revision).collect();
+    assert_eq!(before, after);
 }

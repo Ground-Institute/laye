@@ -16,6 +16,8 @@ use laye_said::Store;
 use laye_said::collected::{NEWS, News, ON_THE_ROW};
 use serde::Deserialize;
 
+use crate::handed::{Handing, Not};
+
 /// 「[Fable 5.2] Where everything said to an agent is kept, and what each is said under.」
 pub const STREAM: &str = "SAID";
 const SAID_TO: &str = "said.";
@@ -30,9 +32,13 @@ pub struct NatsAt {
 
 /// 「[Fable 5.2] What is said to the agent `did` is said under its key: `said.z6Mk…`.」
 pub fn said_to(did: &str) -> Option<String> {
-    let key = did.strip_prefix("did:key:")?;
-    (!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric()))
-        .then(|| format!("{SAID_TO}{key}"))
+    key_of(did).map(|key| format!("{SAID_TO}{key}"))
+}
+
+/// 「[Opus 5.6] The key alone; none when `did` names no single one.」
+pub(crate) fn key_of(did: &str) -> Option<&str> {
+    did.strip_prefix("did:key:")
+        .filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// 「[Fable 5.2] laye's own key, as NATS writes an ed25519 key: base32 of its kind, the key and」
@@ -91,6 +97,7 @@ pub struct Carrier {
     /// 「[Fable 5.2] one of each id, so a laye that starts again, or another of the person's, puts」
     /// 「[Fable 5.2] nothing there twice, and is told where the first stands.」
     put: Mutex<HashMap<String, Put>>,
+    handing: Handing,
 }
 
 impl Carrier {
@@ -119,7 +126,9 @@ impl Carrier {
         .map_err(|e| format!("{} is nowhere to reach NATS at: {e}", at.at))?;
         let mut js = jetstream::new(client.clone());
         js.set_timeout(Duration::from_secs(5));
+        let handing = Handing::new(client.clone()).await?;
         Ok(Self {
+            handing,
             client,
             js,
             replicas: at.replicas,
@@ -151,6 +160,11 @@ impl Carrier {
 
     /// 「[Fable 5.2] Each release on the person's row that NATS has not been handed is handed it,」
     /// 「[Fable 5.2] whichever laye let it go: any of them can carry it. Why each was not.」
+    ///
+    /// 「[Opus 5.6] It is asked for as well (handed.rs), and goes on the stream whatever is answered: a」
+    /// 「[Opus 5.6] mycelia that is older than the asking takes it from the stream alone, at the second it」
+    /// 「[Opus 5.6] did before. Put there only once it was refused, it could stand there longer than on the」
+    /// 「[Opus 5.6] row, and come to a session after its person was asked about it again.」
     pub async fn carry<S: Store>(&self, kept: &S, now: u64) -> Vec<String> {
         let all = match kept.under(NEWS).await {
             Ok(all) => all,
@@ -161,18 +175,19 @@ impl Carrier {
             .filter_map(|(_, kv)| serde_json::from_slice(&kv.value).ok())
             .filter(|n: &News| !n.node && n.until > now)
             .collect();
+        let mut failed = self.handing.ask(&news, now).await;
         {
             let mut put = self.put.lock().unwrap_or_else(PoisonError::into_inner);
             put.retain(|id, _| news.iter().any(|n| n.id == *id));
             news.retain(|n| !put.contains_key(&n.id));
         }
         if news.is_empty() {
-            return Vec::new();
+            return failed;
         }
         if let Err(why) = self.stream().await {
-            return vec![format!("{why} ({})", self.client.connection_state())];
+            failed.push(format!("{why} ({})", self.client.connection_state()));
+            return failed;
         }
-        let mut failed = Vec::new();
         for one in news {
             let Some(under) = said_to(&one.did) else {
                 failed.push(format!("{}: {} is no key to say it under", one.to, one.did));
@@ -205,6 +220,8 @@ impl Carrier {
     /// 「[Fable 5.2] to it. Mycelia says so only once it stands where the session reads. Until 2026-12-18」
     /// 「[Fable 5.2] laye heard that only from the row, so what came over NATS waited again as not taken.」
     /// 「[Fable 5.2] With them, why NATS could not be asked about any.」
+    ///
+    /// 「[Opus 5.6] And the news whose session's mycelia answered that it landed (handed.rs).」
     pub async fn received(&self) -> (Vec<String>, Vec<String>) {
         let put: Vec<(String, Put)> = self
             .put
@@ -213,7 +230,7 @@ impl Carrier {
             .iter()
             .map(|(id, put)| (id.clone(), put.clone()))
             .collect();
-        let (mut received, mut failed) = (Vec::new(), Vec::new());
+        let (mut received, mut failed) = (self.handing.landed(), Vec::new());
         if put.is_empty() {
             return (received, failed);
         }
@@ -222,6 +239,9 @@ impl Carrier {
             Err(e) => return (received, vec![format!("NATS does not say what it keeps: {e}")]),
         };
         for (id, put) in put {
+            if received.contains(&id) {
+                continue;
+            }
             match stream.get_raw_message(put.at).await {
                 Ok(_) => continue,
                 Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => {}
@@ -254,6 +274,11 @@ impl Carrier {
             }
         }
         (received, failed)
+    }
+
+    /// 「[Opus 5.6] Each release that is not with its session, and why (handed.rs).」
+    pub fn not(&self, now: u64) -> Vec<(News, Not)> {
+        self.handing.not(now)
     }
 }
 
