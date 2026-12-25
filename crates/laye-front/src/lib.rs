@@ -2152,7 +2152,8 @@ fn as_laye(
         "/.well-known/oauth-authorization-server" if get => laye.metadata(),
         "/auth/authorize" if get => laye.authorize(parts.uri.query().unwrap_or_default()),
         "/laye/challenge" if get => laye.challenge(),
-        "/laye/back" if get => laye.back(),
+        "/laye/back" if get => laye.back(parts.uri.query().unwrap_or_default()),
+        "/laye/ceremony" if get => laye.proven_at(),
         "/laye/login" if post => laye.login(body),
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
@@ -2211,6 +2212,19 @@ fn at_laye(inner: &Inner, parts: &hyper::http::request::Parts) -> bool {
 
 /// An issuer's answer, as a response.
 fn answered((status, kind, text): issuer::Said) -> Response<Body> {
+    if kind == issuer::SENT_ON {
+        return match hyper::header::HeaderValue::from_str(&text) {
+            Ok(to) => {
+                let mut resp = said(StatusCode::FOUND, text);
+                resp.headers_mut().insert(hyper::header::LOCATION, to);
+                resp
+            }
+            Err(e) => said(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("laye did not send the browser on to {text}: {e}"),
+            ),
+        };
+    }
     let mut resp = said(
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         text,

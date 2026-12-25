@@ -293,7 +293,7 @@ pub fn authorize(laye: &Laye<'_>, client: &Client, query: &str) -> Said {
     if let Err(why) = for_its_node(laye, client, &asked) {
         return refused(400, "invalid_target", why);
     }
-    laye.page(Some(query))
+    laye.screen(query)
 }
 
 /// A sign-in on laye's screen for a connector: who it proves, and the code
