@@ -103,6 +103,11 @@ struct Asked {
     /// 「[Opus 5.6] When it was first asked since the last word on it.」
     since: Option<u64>,
     word: Option<Not>,
+    /// 「[Opus 5.6] The word is that laye did not send it, which ends as it is sent. What NATS refused is not」
+    /// 「[Opus 5.6] so: that comes after the sending, and is known to have ended by what comes next.」
+    unsent: bool,
+    /// 「[Opus 5.6] It was sent since, and nothing was heard of it yet.」
+    sent_since: bool,
     /// 「[Opus 5.6] Held until etcd has it too: the session that has it can be gone at the next ask.」
     landed: bool,
 }
@@ -118,6 +123,10 @@ struct Gone {
 /// 「[Opus 5.6] beside what was asked and not as the answer to it (carried.rs, Carrier::new).」
 pub type Refusals = Arc<Mutex<Vec<String>>>;
 
+/// 「[Opus 5.6] Why laye is not on NATS, in the words the library has for it: `NATS is disconnected` says」
+/// 「[Opus 5.6] that, and not why. None while it is.」
+pub type Away = Arc<Mutex<Option<String>>>;
+
 /// 「[Opus 5.6] Every ask names a reply subject of this laye's that ends in the release's id, so an」
 /// 「[Opus 5.6] answer that comes late is still the answer.」
 pub struct Handing {
@@ -127,6 +136,7 @@ pub struct Handing {
     asked: Mutex<HashMap<String, Asked>>,
     gone: Mutex<HashMap<String, Gone>>,
     refusals: Refusals,
+    away: Away,
     /// 「[Opus 5.6] Why NATS does not let laye hear what is answered.」
     deaf: Mutex<Option<String>>,
     /// 「[Opus 5.6] Which machines answered for each session's key, and what is to be said of that.」
@@ -134,7 +144,7 @@ pub struct Handing {
 }
 
 impl Handing {
-    pub async fn new(client: async_nats::Client, refusals: Refusals) -> Result<Self, String> {
+    pub async fn new(client: async_nats::Client, refusals: Refusals, away: Away) -> Result<Self, String> {
         let inbox = client.new_inbox();
         let answers = client
             .subscribe(format!("{inbox}.*"))
@@ -147,6 +157,7 @@ impl Handing {
             asked: Mutex::new(HashMap::new()),
             gone: Mutex::new(HashMap::new()),
             refusals,
+            away,
             deaf: Mutex::new(None),
             machines: Mutex::new((HashMap::new(), Vec::new())),
         })
@@ -178,6 +189,8 @@ impl Handing {
             };
             self.answered_by(&one.news.to, &one.news.did, &message);
             one.since = None;
+            one.unsent = false;
+            one.sent_since = false;
             one.word = word_of(id, &message);
             one.landed |= one.word.is_none();
         }
@@ -196,6 +209,8 @@ impl Handing {
             for one in asked.values_mut() {
                 if handed_to(&one.news.did).is_some_and(|under| why.contains(&format!("\"{under}\""))) {
                     one.since = None;
+                    one.unsent = false;
+                    one.sent_since = false;
                     one.word = Some(Not::NotAsked(why.clone()));
                 }
             }
@@ -251,8 +266,9 @@ impl Handing {
     }
 
     /// 「[Opus 5.6] Asks for each release that has not landed. `news` is all that is on the row now, and」
-    /// 「[Opus 5.6] `stands` the id of each that etcd holds, also once its day is over: one that landed is held」
-    /// 「[Opus 5.6] until etcd has that. Why any could not be asked.」
+    /// 「[Opus 5.6] `stands` the id of each that etcd holds, also once its day is over: what is answered then can」
+    /// 「[Opus 5.6] be that it landed before, and one that landed is held until etcd has that. Why any could not be」
+    /// 「[Opus 5.6] asked.」
     pub async fn ask(&self, news: &[News], stands: &HashSet<String>, now: u64) -> Vec<String> {
         let unheard = self.listening().await.err();
         let state = self.client.connection_state();
@@ -263,7 +279,7 @@ impl Handing {
             let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
             gone.retain(|_, one| one.until > now);
             asked.retain(|id, one| {
-                let stays = news.iter().any(|n| n.id == *id) || (one.landed && stands.contains(id));
+                let stays = stands.contains(id);
                 if !stays {
                     gone.insert(
                         id.clone(),
@@ -282,6 +298,8 @@ impl Handing {
                     news: n.clone(),
                     since: None,
                     word: None,
+                    unsent: false,
+                    sent_since: false,
                     landed: false,
                 });
                 one.news = n.clone();
@@ -290,16 +308,18 @@ impl Handing {
                 }
                 let Some(under) = handed_to(&n.did) else {
                     one.word = Some(Not::NotAsked(format!("{} is no key to ask under", n.did)));
+                    one.unsent = true;
                     continue;
                 };
                 // 「[Opus 5.6] The library keeps what is published while NATS is away, and would ask it」
                 // 「[Opus 5.6] all at once when NATS is back.」
                 let cannot = unheard
                     .clone()
-                    .or_else(|| (state != State::Connected).then(|| format!("NATS is {state}")));
+                    .or_else(|| (state != State::Connected).then(|| self.is_away(&state)));
                 if let Some(why) = cannot {
                     one.since = None;
                     one.word = Some(Not::NotAsked(why));
+                    one.unsent = true;
                     continue;
                 }
                 one.since.get_or_insert(now);
@@ -308,24 +328,46 @@ impl Handing {
         }
         for (id, under, says) in asks {
             let reply = format!("{}.{id}", self.inbox);
-            if let Err(e) = self
-                .client
-                .publish_with_reply(under, reply, says.into())
-                .await
-            {
-                if let Some(one) = self
-                    .asked
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get_mut(&id)
-                {
-                    one.since = None;
-                    one.word = Some(Not::NotAsked(e.to_string()));
+            let sent = self.client.publish_with_reply(under, reply, says.into()).await;
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            let one = asked.get_mut(&id);
+            match sent {
+                Ok(()) => {
+                    if let Some(one) = one.filter(|one| one.unsent) {
+                        one.word = None;
+                        one.unsent = false;
+                        one.sent_since = true;
+                    }
                 }
-                failed.push(format!("{id}: {e}"));
+                Err(e) => {
+                    if let Some(one) = one {
+                        one.since = None;
+                        one.word = Some(Not::NotAsked(e.to_string()));
+                        one.unsent = true;
+                    }
+                    failed.push(format!("{id} was not asked for: {e}"));
+                }
             }
         }
         failed
+    }
+
+    fn is_away(&self, state: &State) -> String {
+        match &*self.away.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(why) => format!("NATS is {state}: {why}"),
+            None => format!("NATS is {state}"),
+        }
+    }
+
+    /// 「[Opus 5.6] The releases of which laye said that it could not ask, and that it asked for since.」
+    pub fn asked_since(&self) -> Vec<News> {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|one| one.sent_since && one.word.is_none() && !one.landed)
+            .map(|one| one.news.clone())
+            .collect()
     }
 
     /// 「[Opus 5.6] The releases that landed, and that etcd still held when it was last read.」
@@ -341,14 +383,15 @@ impl Handing {
     }
 
     /// 「[Opus 5.6] Each release that is not with its session, and why. What was answered is read first: laye」
-    /// 「[Opus 5.6] can have been reading the stream for many seconds since.」
+    /// 「[Opus 5.6] can have been reading the stream for many seconds since. Nothing of one whose day is over:」
+    /// 「[Opus 5.6] it waits for its person again.」
     pub fn not(&self, now: u64) -> Vec<(News, Not)> {
         self.hear();
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
-            .filter(|one| !one.landed)
+            .filter(|one| !one.landed && one.news.until > now)
             .filter_map(|one| {
                 let silent = one.since.is_some_and(|since| now >= since + NO_WORD);
                 let word = if silent {
