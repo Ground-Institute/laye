@@ -62,6 +62,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 async fn world(name: &str) -> World {
+    world_holding(name, &[]).await
+}
+
+/// 「[Fable 5.2] A laye that holds these invitations from before it started.」
+async fn world_holding(name: &str, held: &[serde_json::Value]) -> World {
     let root = laye_me::fresh();
     let node = laye_me::fresh();
     let signer = laye_me::fresh();
@@ -71,6 +76,8 @@ async fn world(name: &str) -> World {
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
     }
     std::fs::create_dir_all(&dir).unwrap();
+    let lines: String = held.iter().map(|inv| format!("{inv}\n")).collect();
+    std::fs::write(dir.join("invitations.jsonl"), lines).unwrap();
     let (front, run) = laye_front::start(
         Config {
             listen: "127.0.0.1:0".parse().unwrap(),
@@ -675,4 +682,210 @@ async fn a_root_is_shown_the_link_as_a_qr_code() {
     let at = format!("/laye/invitations/qr?id={}", named["id"].as_str().unwrap());
     let (status, said) = ask(w.at, "GET", &at, Some(signed_by(&w.root)), String::new()).await;
     assert_eq!(status, 400, "{said}");
+}
+
+// "# invitations_ / joined / list / make"
+// "can't laye have like a normal API ?"
+
+const DAY: u64 = 24 * 60 * 60;
+
+/// 「[Fable 5.2] What the phone's app asks of a sigil, in the person's passkey session.」
+async fn sigil(w: &World, cookie: &str, name: &str) -> (u16, serde_json::Value) {
+    let takes_nothing = (name == "make").then(|| serde_json::json!({}));
+    in_session(w, cookie, &format!("/laye/invitations/{name}"), takes_nothing).await
+}
+
+fn code_of(link: &serde_json::Value) -> String {
+    let link = link.as_str().unwrap();
+    let (page, code) = link.split_once("?invite=").unwrap();
+    assert_eq!(page, format!("{ISSUER}/invite"));
+    code.to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_administrator_makes_an_invitation_sees_it_listed_and_sees_who_joined() {
+    let w = world("signum").await;
+    let root = session_of(&w, ROOT_ACCOUNT, "ROOT");
+
+    let (status, joined) = sigil(&w, &root, "joined").await;
+    assert_eq!(status, 200, "{joined}");
+    assert_eq!(joined["days"], serde_json::json!(vec![0; 20]), "nobody joined yet");
+
+    let (status, made) = sigil(&w, &root, "make").await;
+    assert_eq!(status, 200, "{made}");
+    assert_eq!(made["number"], 1);
+    let code = code_of(&made["link"]);
+
+    let (status, listed) = sigil(&w, &root, "list").await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(
+        listed,
+        serde_json::json!({ "invitations": [
+            { "number": 1, "state": "not claimed", "link": made["link"] },
+        ] })
+    );
+
+    let (friend, hers) = friend_holding(&w, "github", "github:1");
+    signs_in_holding(&w, &friend, &hers, Some(&code))
+        .await
+        .expect("the one who opened the link was not let in");
+    let (another, his) = friend_holding(&w, "github", "github:2");
+    assert_eq!(
+        signs_in_holding(&w, &another, &his, Some(&code)).await,
+        Err("the invitation link let 1 in, and every one of them is taken".into()),
+        "one person can claim it"
+    );
+
+    let (_, made_next) = sigil(&w, &root, "make").await;
+    assert_eq!(made_next["number"], 2);
+    let (_, listed) = sigil(&w, &root, "list").await;
+    assert_eq!(
+        listed,
+        serde_json::json!({ "invitations": [
+            { "number": 1, "state": "claimed" },
+            { "number": 2, "state": "not claimed", "link": made_next["link"] },
+        ] }),
+        "a claimed one gives no link"
+    );
+
+    let (_, joined) = sigil(&w, &root, "joined").await;
+    let days: Vec<u64> = joined["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_u64().unwrap())
+        .collect();
+    assert_eq!(days.len(), 20);
+    assert_eq!(days[19], 1, "she joined today: {joined}");
+    assert_eq!(days.iter().sum::<u64>(), 1);
+    assert_eq!(joined["undated"], 0);
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    assert_eq!(joined["today"], today);
+}
+
+// "and i own the invites"
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tablet_of_reach_holds_the_invitations_sigils_for_root_alone() {
+    let w = world("signum-reach").await;
+    let friend = session_of(&w, "github:42", "USER");
+    for name in ["joined", "list", "make"] {
+        let path = format!("/laye/invitations/{name}");
+        let (status, said) = sigil(&w, &friend, name).await;
+        assert_eq!(status, 403, "{name}: {said}");
+        assert_eq!(
+            said["error"],
+            format!("laye's Tablet of Reach does not hold {path} for you."),
+        );
+        let method = if name == "make" { "POST" } else { "GET" };
+        let stranger = laye_me::fresh();
+        let (status, _) = ask(w.at, method, &path, Some(signed_by(&stranger)), String::new()).await;
+        assert_eq!(status, 403, "{name}, signed by a key that is no root");
+        let (status, _) = ask(w.at, method, &path, None, String::new()).await;
+        assert_eq!(status, 401, "{name}, asked by nobody");
+    }
+    let root = session_of(&w, ROOT_ACCOUNT, "ROOT");
+    let (_, listed) = sigil(&w, &root, "list").await;
+    assert_eq!(listed["invitations"], serde_json::json!([]), "none of them made one");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_s_own_key_makes_one_too() {
+    let w = world("signum-key").await;
+    let (status, made) = ask(
+        w.at,
+        "POST",
+        "/laye/invitations/make",
+        Some(signed_by(&w.root)),
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, 200, "{made}");
+    let made: serde_json::Value = serde_json::from_str(&made).unwrap();
+    assert_eq!(made["number"], 1);
+    code_of(&made["link"]);
+}
+
+/// 「[Fable 5.2] What laye held before: links of several ages, one taken back, and a friend let in」
+/// 「[Fable 5.2] before laye kept the day.」
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_is_said_as_what_it_is_and_a_link_lasts_a_week() {
+    let t = now();
+    let link = |id: &str, made_ago: u64| {
+        serde_json::json!({
+            "id": id, "accounts": [], "invited_by": ROOT_ACCOUNT,
+            "created_at": t - made_ago, "code": format!("code-{id}"), "seats": 1,
+        })
+    };
+    let mut claimed = link("c", 5 * DAY);
+    claimed["claimed"] = serde_json::json!([{ "account": "github:5", "at": t - 3 * DAY }]);
+    let mut taken_back = link("w", 2 * DAY);
+    taken_back["cancelled_at"] = serde_json::json!(t - DAY);
+    let before_the_day = serde_json::json!({
+        "id": "n", "accounts": [{ "provider": "github", "account": "github:9" }],
+        "invited_by": ROOT_ACCOUNT, "created_at": t - 30 * DAY, "accepted_by": "github:9",
+    });
+    let w = world_holding(
+        "signum-held",
+        &[link("e", 8 * DAY), link("o", 6 * DAY), claimed, taken_back, before_the_day],
+    )
+    .await;
+    let root = session_of(&w, ROOT_ACCOUNT, "ROOT");
+
+    let (status, listed) = sigil(&w, &root, "list").await;
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(
+        listed,
+        serde_json::json!({ "invitations": [
+            { "number": 1, "state": "expired" },
+            { "number": 2, "state": "not claimed", "link": format!("{ISSUER}/invite?invite=code-o") },
+            { "number": 3, "state": "claimed" },
+            { "number": 4, "state": "withdrawn" },
+            { "number": 5, "state": "claimed" },
+        ] })
+    );
+
+    let (_, joined) = sigil(&w, &root, "joined").await;
+    let mut days = [0; 20];
+    days[16] = 1;
+    assert_eq!(joined["days"], serde_json::json!(days), "three days ago: {joined}");
+    assert_eq!(joined["undated"], 1, "the friend let in before laye kept the day");
+
+    let (late, theirs) = friend_holding(&w, "github", "github:8");
+    assert_eq!(
+        signs_in_holding(&w, &late, &theirs, Some("code-e")).await,
+        Err("the invitation link this browser carries expired: nobody claimed it within a week of its making".into())
+    );
+    let (in_time, hers) = friend_holding(&w, "github", "github:6");
+    signs_in_holding(&w, &in_time, &hers, Some("code-o"))
+        .await
+        .expect("a link six days old was not claimed");
+
+    let (_, made) = sigil(&w, &root, "make").await;
+    assert_eq!(made["number"], 6, "a number is given once, counting on");
+}
+
+// "with like openapi json"
+#[tokio::test(flavor = "multi_thread")]
+async fn laye_serves_its_openapi_document_to_who_the_tablet_holds_it_for() {
+    let w = world("signum-openapi").await;
+    let root = session_of(&w, ROOT_ACCOUNT, "ROOT");
+    let (status, document) = in_session(&w, &root, "/laye/openapi.json", None).await;
+    assert_eq!(status, 200, "{document}");
+    assert_eq!(document["openapi"], "3.1.0");
+    let make = &document["paths"]["/laye/invitations/make"]["post"];
+    assert_eq!(make["x-laye-sigil"], "invitations_make");
+    assert_eq!(make["summary"], "Makes one invitation and gives its number and its link.");
+    assert_eq!(make["x-laye-reach"], serde_json::json!(["ROOT"]));
+    assert_eq!(
+        document["paths"]["/laye/invitations/joined"]["get"]["x-laye-sigil"],
+        "invitations_joined"
+    );
+    assert_eq!(
+        document["paths"]["/laye/invitations/list"]["get"]["x-laye-sigil"],
+        "invitations_list"
+    );
+
+    let friend = session_of(&w, "github:42", "USER");
+    let (status, _) = in_session(&w, &friend, "/laye/openapi.json", None).await;
+    assert_eq!(status, 403);
 }

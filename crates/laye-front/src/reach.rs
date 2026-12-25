@@ -126,6 +126,14 @@ impl Tablet {
             .collect()
     }
 
+    /// 「[Fable 5.2] Every path the tablet names, with what its line says of it.」
+    pub fn lines(&self) -> impl Iterator<Item = (&str, &Row)> {
+        self.rows
+            .iter()
+            .filter(|(named, _)| named.starts_with('/'))
+            .map(|(named, row)| (named.as_str(), row))
+    }
+
     /// 「[Fable 5.2] What the tablet says of the path a request asks: the line's own path and its row.」
     /// 「[Fable 5.2] The most particular line wins, as on QNTX's mux: a path as written, before one」
     /// 「[Fable 5.2] that names a segment in braces, before one that ends in a slash and holds all」

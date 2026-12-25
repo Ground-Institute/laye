@@ -33,6 +33,7 @@ pub mod mycelia_door;
 pub mod passkeys;
 pub mod reach;
 pub mod roots;
+pub mod signa;
 pub mod users;
 pub mod watched;
 
@@ -2142,6 +2143,21 @@ fn as_laye(
         && an_mcp_address(at)
     {
         return Some(answered(laye.its_address(at)));
+    }
+    // "invitations_ / joined / list / make"
+    // 「[Fable 5.2] A sigil's path answers what the signa say is there. Who asks is who the Tablet of」
+    // 「[Fable 5.2] Reach's floor found: a key that signed, or a person in their session.」
+    if let Some((signum, sigil)) = signa::at(parts.method.as_str(), parts.uri.path()) {
+        let by = match signer_of(inner, parts) {
+            Ok(Some(signer)) => Some(signer),
+            Ok(None) => session_asking(inner, parts).ok().map(|who| who.route),
+            Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
+        };
+        return Some(answered(laye.sigil(signum, sigil, by.as_deref())));
+    }
+    // "with like openapi json"
+    if get && parts.uri.path() == signa::DOCUMENT {
+        return Some(json(StatusCode::OK, signa::document(&inner.tablet).to_string()));
     }
     let (status, kind, text) = match parts.uri.path() {
         "/.well-known/oauth-authorization-server" if get => laye.metadata(),

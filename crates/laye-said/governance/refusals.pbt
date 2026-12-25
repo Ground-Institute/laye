@@ -559,6 +559,26 @@ control {
 }
 
 control {
+  name: "an-invitation-is-made-by-somebody"
+  msg: "An invitation is made by somebody, and this request says nobody: it carries no signature and no session."
+}
+
+control {
+  name: "laye-made-an-invitation-and-does-not-hold-it"
+  msg: "laye made invitation ${id} and does not find it among the ones it holds"
+}
+
+control {
+  name: "laye-holds-no-such-sigil"
+  msg: "laye holds no sigil ${sigil}"
+}
+
+control {
+  name: "the-link-expired"
+  msg: "the invitation link this browser carries expired: nobody claimed it within a week of its making"
+}
+
+control {
   name: "a-link-is-claimed-by-an-account"
   msg: "an invitation link is claimed by signing in with an account, and none was proven"
 }

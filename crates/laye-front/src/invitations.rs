@@ -32,6 +32,9 @@ pub struct Invitation {
     /// The account it let in, once somebody signed in on it.
     #[serde(default)]
     pub accepted_by: Option<String>,
+    /// 「[Fable 5.2] When it let that account in. One let in before laye kept this has none.」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_at: Option<u64>,
     /// Kicked: the one it let in is out.
     #[serde(default)]
     pub kicked_at: Option<u64>,
@@ -73,7 +76,46 @@ pub(crate) enum Admitted {
     Refused(String),
 }
 
+/// 「[Fable 5.2] How long a link that nobody claimed can be claimed: a week, in seconds.」
+pub const A_LINK_LASTS: u64 = 7 * 24 * 60 * 60;
+
+/// 「[Fable 5.2] How many days joined counts, the last of them today.」
+pub const DAYS: usize = 20;
+
+const A_DAY: u64 = 24 * 60 * 60;
+
+/// 「[Fable 5.2] Who joined, by the day they did.」
+#[derive(Debug, PartialEq)]
+pub struct Joined {
+    /// 「[Fable 5.2] A UTC day each, oldest first; the last is the day of `now`.」
+    pub days: [u32; DAYS],
+    /// 「[Fable 5.2] Let in before laye kept the day: in no day.」
+    pub undated: u32,
+}
+
 impl Invitation {
+    /// 「[Fable 5.2] A link nobody claimed within the week it lasts.」
+    pub fn expired(&self, now: u64) -> bool {
+        self.code.is_some()
+            && self.claimed.is_empty()
+            && now >= self.created_at.saturating_add(A_LINK_LASTS)
+    }
+
+    // "invitations_ / joined / list / make"
+    /// 「[Fable 5.2] What the invitations signum says an invitation is. One its administrator took」
+    /// 「[Fable 5.2] back is said as that, and as nothing it is not.」
+    pub fn said_as(&self, now: u64) -> &'static str {
+        if self.kicked_at.is_some() || self.cancelled_at.is_some() {
+            "withdrawn"
+        } else if self.accepted_by.is_some() || !self.claimed.is_empty() {
+            "claimed"
+        } else if self.expired(now) {
+            "expired"
+        } else {
+            "not claimed"
+        }
+    }
+
     pub fn state(&self) -> &'static str {
         if self.kicked_at.is_some() {
             "kicked"
@@ -185,6 +227,50 @@ impl Invitations {
         self.held.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
+    /// 「[Fable 5.2] Who joined on each of the last days: a person joined when they claimed a link,」
+    /// 「[Fable 5.2] or signed in on the invitation that named them.」
+    pub(crate) fn joined(&self, now: u64) -> Joined {
+        let today = now / A_DAY;
+        let mut joined = Joined {
+            days: [0; DAYS],
+            undated: 0,
+        };
+        let mut on = |at: u64| {
+            let ago = today.saturating_sub(at / A_DAY);
+            if let Some(day) = usize::try_from(ago)
+                .ok()
+                .and_then(|ago| (DAYS - 1).checked_sub(ago))
+                .and_then(|day| joined.days.get_mut(day))
+            {
+                *day += 1;
+            }
+        };
+        let mut undated = 0;
+        for inv in self.held.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+            for claimed in &inv.claimed {
+                on(claimed.at);
+            }
+            match (&inv.accepted_by, inv.accepted_at) {
+                (Some(_), Some(at)) => on(at),
+                (Some(_), None) => undated += 1,
+                (None, _) => {}
+            }
+        }
+        joined.undated = undated;
+        joined
+    }
+
+    /// 「[Fable 5.2] An invitation's number: its place in the order they were made, from 1. Nothing」
+    /// 「[Fable 5.2] held is ever taken out, so a number is given once.」
+    pub(crate) fn number_of(&self, id: &str) -> Option<usize> {
+        self.held
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .position(|inv| inv.id == id)
+            .map(|place| place + 1)
+    }
+
     /// 「[Fable 5.2] Whether any invitation still lets this account be in.」
     pub(crate) fn holds(&self, account: &str) -> bool {
         self.held
@@ -238,6 +324,7 @@ impl Invitations {
             created_at: now,
             cancelled_at: None,
             accepted_by: None,
+            accepted_at: None,
             kicked_at: None,
             email,
             code: seats.map(|_| {
@@ -309,6 +396,9 @@ impl Invitations {
             for inv in all.iter_mut() {
                 for binding in vouched {
                     if let Some(account) = inv.lets_in(binding) {
+                        if inv.accepted_by.is_none() {
+                            inv.accepted_at = Some(now);
+                        }
                         inv.accepted_by = Some(account.clone());
                         return Ok(Admitted::In(account));
                     }
@@ -325,6 +415,9 @@ impl Invitations {
             };
             if inv.cancelled_at.is_some() || inv.kicked_at.is_some() {
                 return Ok(Admitted::Refused(say("the-link-was-withdrawn", &[])));
+            }
+            if inv.expired(now) {
+                return Ok(Admitted::Refused(say("the-link-expired", &[])));
             }
             let Some(binding) = vouched.first() else {
                 return Ok(Admitted::Refused(say(

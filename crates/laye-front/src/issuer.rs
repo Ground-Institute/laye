@@ -17,6 +17,7 @@ use laye_me::SignedBinding;
 
 use crate::invitations::{Account, Admitted, Invitation, Invitations};
 use crate::roots::Roots;
+use crate::signa;
 use crate::{door, jwt};
 
 /// A node that logs its people in at laye: its did:key, and where they are
@@ -735,6 +736,81 @@ impl Laye<'_> {
             .map(|inv| self.told(inv))
             .collect();
         json(200, serde_json::json!({ "invitations": all }))
+    }
+
+    // "invitations_ / joined / list / make"
+    //
+    /// 「[Fable 5.2] A sigil of laye's, answered. Which sigil a request asks is the signa's to say」
+    /// 「[Fable 5.2] (signa::at), and who reaches it the Tablet of Reach's, before this: neither is」
+    /// 「[Fable 5.2] decided here a second time. `by` is who asks, as the tablet's floor found them.」
+    pub(crate) fn sigil(&self, signum: &str, sigil: &str, by: Option<&str>) -> Said {
+        let say = laye_said::governance::say;
+        match (signum, sigil) {
+            (signa::INVITATIONS, signa::JOINED) => {
+                let joined = self.invitations.joined(self.now);
+                let today = i64::try_from(self.now)
+                    .ok()
+                    .and_then(|now| chrono::DateTime::<chrono::Utc>::from_timestamp(now, 0))
+                    .map(|now| now.format("%Y-%m-%d").to_string());
+                json(
+                    200,
+                    serde_json::json!({
+                        "days": joined.days,
+                        "today": today,
+                        "undated": joined.undated,
+                    }),
+                )
+            }
+            (signa::INVITATIONS, signa::LIST) => {
+                let all: Vec<serde_json::Value> = self
+                    .invitations
+                    .list()
+                    .iter()
+                    .enumerate()
+                    .map(|(place, inv)| {
+                        let state = inv.said_as(self.now);
+                        let mut one = serde_json::json!({ "number": place + 1, "state": state });
+                        if let (true, Some(link), Some(fields)) =
+                            (state == "not claimed", self.link_of(inv), one.as_object_mut())
+                        {
+                            fields.insert("link".into(), serde_json::json!(link));
+                        }
+                        one
+                    })
+                    .collect();
+                json(200, serde_json::json!({ "invitations": all }))
+            }
+            (signa::INVITATIONS, signa::MAKE) => {
+                let Some(by) = by else {
+                    return refused(401, "invalid_request", say("an-invitation-is-made-by-somebody", &[]));
+                };
+                // "invitation link with max x who can claim"
+                // 「[Fable 5.2] One seat: one person can claim it.」
+                let made = self
+                    .invitations
+                    .invite(by, Vec::new(), Some(1), None, self.now)
+                    .and_then(|inv| {
+                        let number = self.invitations.number_of(&inv.id).ok_or_else(|| {
+                            say("laye-made-an-invitation-and-does-not-hold-it", &[("id", &inv.id)])
+                        })?;
+                        let link = self
+                            .link_of(&inv)
+                            .ok_or_else(|| say("invitation-is-no-link", &[("id", &inv.id)]))?;
+                        Ok((number, link))
+                    });
+                match made {
+                    Ok((number, link)) => {
+                        json(200, serde_json::json!({ "number": number, "link": link }))
+                    }
+                    Err(why) => refused(500, "server_error", why),
+                }
+            }
+            _ => refused(
+                404,
+                "invalid_request",
+                say("laye-holds-no-such-sigil", &[("sigil", &signa::named(signum, sigil))]),
+            ),
+        }
     }
 
     /// Who administers the network, to a node laye logs people in for: the

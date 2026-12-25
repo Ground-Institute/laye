@@ -65,6 +65,15 @@ REACH is '/laye/connector/came/'                                          of ANY
 
 # "and i own the invites"
 REACH is '/laye/invitations' '/laye/invitations/withdraw'                 of ROOT
+REACH is '/laye/invitations/qr'                                           of ROOT
+
+# "invitations_ / joined / list / make"
+# 「[Fable 5.2] The invitations signum: each path is where one of its sigils answers.」
+REACH is '/laye/invitations/joined' '/laye/invitations/list'              of ROOT
+REACH is '/laye/invitations/make'                                         of ROOT
+
+# "with like openapi json"
+REACH is '/laye/openapi.json'                                             of ROOT
 
 # 「[Fable 5.2] What waits for a person's agents, shown to them and acted on by them. Whose agent it」
 # 「[Fable 5.2] is, is asked where it is answered.」

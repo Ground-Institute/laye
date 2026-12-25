@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-const WRITTEN: [(&str, &str); 5] = [
+const WRITTEN: [(&str, &str); 6] = [
     (
         "asked-of-a-person.pbt",
         include_str!("../governance/asked-of-a-person.pbt"),
@@ -19,6 +19,7 @@ const WRITTEN: [(&str, &str); 5] = [
     ("collected.pbt", include_str!("../governance/collected.pbt")),
     ("laye-is.pbt", include_str!("../governance/laye-is.pbt")),
     ("refusals.pbt", include_str!("../governance/refusals.pbt")),
+    ("signa.pbt", include_str!("../governance/signa.pbt")),
     ("taken-out.pbt", include_str!("../governance/taken-out.pbt")),
 ];
 
