@@ -793,6 +793,12 @@ control {
   msg: "${at-code} does not read"
 }
 
+# "this was never the real thing"
+control {
+  name: "the-page-for-a-person-is-gone"
+  msg: "This page is gone. It was never the real thing. What it did is written down in laye's LOST.md, and is not rebuilt yet."
+}
+
 control {
   name: "waiting-for-the-person-at-laye-me"
   msg: "waiting for the person at ${approve-at}/laye/me"
