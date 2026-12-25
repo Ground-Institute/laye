@@ -25,7 +25,6 @@ pub const PHONES: &str = "/island/phones/";
 pub const STANDS: &str = "/island/stands/";
 /// The time a collection was last started for on a phone: `/island/started/<phone>/<did>`.
 pub const STARTED: &str = "/island/started/";
-// "Can you fix the straightforward thing now and not redesign the entire product"
 /// 「[Opus 5.6] Each activity a press took off its phone, by its own token: `/island/over/<token>`, and when.」
 /// 「[Opus 5.6] It outlives what stands: the app may hand the token once more as it is pressed.」
 pub const OVER: &str = "/island/over/";
