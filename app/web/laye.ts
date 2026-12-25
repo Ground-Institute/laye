@@ -97,15 +97,6 @@ const said = (words: string, bad?: boolean) => {
   p.className = bad ? 'bad' : '';
 };
 
-// The scene: drawn behind everything, told when laye knows you.
-// 「[Opus 5.5] wasm-bindgen's loader stands beside the page (scene.sh), and is not bundled.」
-type Scene = { default(): Promise<unknown>; known(is: boolean): void };
-let scene: Scene | null = null;
-const sceneAt = './scene/laye_scene.js';
-(import(sceneAt) as Promise<Scene>)
-  .then(async (built) => { await built.default(); scene = built; drawn(); })
-  .catch(() => { /* No scene built: the page stands on its own ground. */ });
-
 function store(): Promise<IDBDatabase> {
   return new Promise((ok, no) => {
     const open = indexedDB.open('laye', 2);
@@ -333,7 +324,7 @@ function press(words: string, quiet: boolean, then: () => Promise<void>) {
   return button;
 }
 
-// One drawing at a time: the scene arriving and the page starting both ask.
+// One drawing at a time.
 let drawing: Promise<void> = Promise.resolve();
 const drawn = () => (drawing = drawing.then(draw, draw));
 
@@ -341,7 +332,6 @@ type Provider = { id: string; kind: string; label: string; host_prompt?: string;
 
 async function draw(): Promise<void> {
   const held = await proven();
-  scene?.known(Boolean(held));
   const presses = document.getElementById('presses')!;
   const pressed: HTMLButtonElement[] = [];
   const you = document.getElementById('you')!;
