@@ -25,6 +25,12 @@ pub const PHONES: &str = "/island/phones/";
 pub const STANDS: &str = "/island/stands/";
 /// The time a collection was last started for on a phone: `/island/started/<phone>/<did>`.
 pub const STARTED: &str = "/island/started/";
+// "Can you fix the straightforward thing now and not redesign the entire product"
+/// 「[Opus 5.6] Each activity a press took off its phone, by its own token: `/island/over/<token>`, and when.」
+/// 「[Opus 5.6] It outlives what stands: the app may hand the token once more as it is pressed.」
+pub const OVER: &str = "/island/over/";
+/// 「[Opus 5.6] How long a token that is over is kept: Apple lets no activity stand longer.」
+const OVER_FOR: u64 = 8 * 3600;
 
 /// The one Live Activity type of laye's app.
 pub const TYPE: &str = "WaitsAttributes";
@@ -79,6 +85,51 @@ pub const ANSWERED: u64 = 3600;
 /// 「[Opus 5.5] Whether a start made at `at` went unanswered for so long that it is made again.」
 pub fn unanswered(at: u64, now: u64) -> bool {
     now.saturating_sub(at) >= ANSWERED
+}
+
+/// 「[Opus 5.6] An activity a press took off its phone, as laye keeps it.」
+#[derive(Serialize, Deserialize, Default)]
+pub struct Over {
+    pub phone: String,
+    pub at: u64,
+}
+
+/// 「[Opus 5.6] Whether what laye started at `at` on `phone` may still come to stand, so none is started」
+/// 「[Opus 5.6] beside it: not where the person has pressed one off that phone since.」
+pub fn awaited(at: u64, phone: &str, over: &BTreeMap<String, Over>, now: u64) -> bool {
+    !unanswered(at, now) && !over.values().any(|o| o.phone == phone && o.at > at)
+}
+
+/// 「[Opus 5.6] Keeps that `person` pressed their activity off the phone. laye said the option that takes」
+/// 「[Opus 5.6] it off, and did the press: it waits for nobody to say so. On q, 2026-12-25, a cancel at」
+/// 「[Opus 5.6] 12:45:40 took it off, and laye moved it at 12:45:55 and 13:26:10 where nothing stood.」
+pub async fn pressed_off(
+    held: &Collections<'_, Etcd>,
+    person: &str,
+    now: u64,
+) -> Result<(), String> {
+    let waits = waits_on(person);
+    let mut ops = Vec::new();
+    for (key, kv) in held.kept.under(STANDS).await? {
+        let stands: Stands = serde_json::from_slice(&kv.value)
+            .map_err(|e| format!("{STANDS} holds what does not read: {e}"))?;
+        if stands.waits != waits {
+            continue;
+        }
+        let token = key.strip_prefix(STANDS).unwrap_or_default();
+        let over = Over {
+            phone: stands.phone,
+            at: now,
+        };
+        ops.push(Op::Put(
+            format!("{OVER}{token}"),
+            serde_json::to_vec(&over).map_err(|e| e.to_string())?,
+        ));
+    }
+    if ops.is_empty() {
+        return Ok(());
+    }
+    held.kept.txn(&[], ops).await.map(|_| ())
 }
 
 /// What the app hands laye: a phone's token, or an activity's own with what it is of.
@@ -728,6 +779,12 @@ pub fn act_of(option: &str) -> Option<&'static str> {
     }
 }
 
+/// 「[Opus 5.6] Whether a press that is `act` takes the activity off the phone: every option that does not」
+/// 「[Opus 5.6] settle as "stands" does (ios-common, Shown.swift).」
+pub fn leaves(act: &str) -> bool {
+    matches!(act, "later" | "cancel" | "dismiss")
+}
+
 /// 「[Opus 5.5] What a press sent, read: the surface it was on, the act its option is, and what」
 /// 「[Opus 5.5] act_on is asked, {"to", "collection"}. Why it is none, with the surface where it names one.」
 pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
@@ -1004,6 +1061,27 @@ pub async fn show(
         Err(why) => return (vec![why], done),
     };
 
+    let mut over: BTreeMap<String, Over> = BTreeMap::new();
+    match held.kept.under(OVER).await {
+        Ok(kvs) => {
+            for (key, kv) in kvs {
+                let token = key.strip_prefix(OVER).unwrap_or_default().to_string();
+                match serde_json::from_slice::<Over>(&kv.value) {
+                    Ok(o) if now.saturating_sub(o.at) < OVER_FOR => {
+                        over.insert(token, o);
+                    }
+                    Ok(_) => {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
+                            failed.push(why);
+                        }
+                    }
+                    Err(e) => failed.push(format!("{key} does not read: {e}")),
+                }
+            }
+        }
+        Err(why) => return (vec![why], done),
+    }
+
     let (on, mut not_asked) = waits_on_whom(held, &all, roots).await;
     failed.append(&mut not_asked);
 
@@ -1035,10 +1113,12 @@ pub async fn show(
             let Some(phone) = key.rsplit('/').next().map(str::to_string) else {
                 continue;
             };
-            if stands
-                .iter()
-                .any(|(_, s)| s.waits == waits && s.phone == phone && !renewed(s.since, now))
-            {
+            if stands.iter().any(|(token, s)| {
+                s.waits == waits
+                    && s.phone == phone
+                    && !over.contains_key(token)
+                    && !renewed(s.since, now)
+            }) {
                 continue;
             }
             // 「[Opus 5.5] Started once, until the app hands back the activity's own token,」
@@ -1046,7 +1126,7 @@ pub async fn show(
             let started = format!("{STARTED}{phone}/{person}");
             if let Ok(Some(kv)) = held.kept.get(&started).await
                 && let Ok(at) = String::from_utf8_lossy(&kv.value).parse::<u64>()
-                && !unanswered(at, now)
+                && awaited(at, &phone, &over, now)
             {
                 continue;
             }
@@ -1112,7 +1192,9 @@ pub async fn show(
             && all_stands.iter().any(|(waits, since, phone)| {
                 *waits == stands.waits && *phone == stands.phone && *since > stands.since
             });
-        let now_shown = (!followed)
+        // 「[Opus 5.6] Pressed off: it ends wherever it still stands, and is moved no more.」
+        let off = over.contains_key(&token);
+        let now_shown = (!followed && !off)
             .then_some(())
             .and_then(|()| stands.waits.strip_prefix(ON))
             .and_then(|person| {
@@ -1131,7 +1213,7 @@ pub async fn show(
                 "end",
                 ended("nothing waits"),
                 0,
-                if followed { now } else { now + 60 },
+                if followed || off { now } else { now + 60 },
             ),
         };
         let said = Said {
@@ -1291,6 +1373,48 @@ mod tests {
     }
 
     // 「[Opus 5.5] A press is A2UI's action as the island makes it: the option it stands at is the act.」
+    // 「[Opus 5.6] The phone takes the activity off for every option that does not settle as "stands", and laye」
+    // 「[Opus 5.6] keeps it as off for the same ones: the two are one list.」
+    #[test]
+    fn laye_keeps_as_off_the_phone_what_the_phone_takes_off() {
+        let said = waiting("a", "", &["next"]);
+        let state = shown(&[&said]).unwrap();
+        let mut options = component(&state, "c0")["options"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let ended = Turning {
+            ended: "2026-12-13T10:00:00Z".into(),
+            ..Default::default()
+        };
+        let answered = turn("a", &said, &ended, 0);
+        options.extend(answered["options"].as_array().unwrap().clone());
+        assert_eq!(options.len(), 4);
+        for option in &options {
+            let label = option["label"].as_str().unwrap();
+            let stands = option["steps"][0]["settles"] == "stands";
+            assert_eq!(leaves(act_of(label).unwrap()), !stands, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_press_on_a_phone_lets_the_next_activity_start_there() {
+        let none = BTreeMap::new();
+        assert!(awaited(100, "aa", &none, 200), "a start is awaited");
+        let off = |phone: &str, at: u64| {
+            BTreeMap::from([(
+                "token".to_string(),
+                Over {
+                    phone: phone.into(),
+                    at,
+                },
+            )])
+        };
+        assert!(!awaited(100, "aa", &off("aa", 150), 200), "pressed off since");
+        assert!(awaited(160, "aa", &off("aa", 150), 200), "started after the press");
+        assert!(awaited(100, "aa", &off("bb", 150), 200), "another phone's press");
+    }
+
     #[test]
     fn a_press_is_read_as_the_act_its_option_is() {
         let pressed = |option: &str| {
