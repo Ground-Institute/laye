@@ -158,21 +158,26 @@ const TAKEN_OUT_EVERY: i64 = 3_600_000;
 /// 「[Opus 5.5] The rows in the Durable Object's storage.」
 pub struct InStorage(pub worker::Storage);
 
+/// 「[Opus 5.6] Deletes each row that is over. How many, and whether one is left that ends.」
+async fn without_over<R: Rows>(rows: &R, now: u64) -> Result<(usize, bool), String> {
+    let mut out = 0;
+    let mut ends = false;
+    for (key, row) in rows.rows("").await? {
+        if row.over(now) {
+            rows.delete(&key).await?;
+            out += 1;
+        } else if row.until.is_some() {
+            ends = true;
+        }
+    }
+    Ok((out, ends))
+}
+
 impl InStorage {
     /// 「[Opus 5.6] Takes out every row that is over, and says how many. It is asked for again while a」
     /// 「[Opus 5.6] row is left that ends, so a C nothing is said to sleeps.」
     pub async fn take_out_over(&self) -> Result<usize, String> {
-        let now = now();
-        let mut out = 0;
-        let mut ends = false;
-        for (key, row) in self.rows("").await? {
-            if row.over(now) {
-                self.delete(&key).await?;
-                out += 1;
-            } else if row.until.is_some() {
-                ends = true;
-            }
-        }
+        let (out, ends) = without_over(self, now()).await?;
         if ends {
             self.ask_for_alarm().await?;
         }
@@ -279,7 +284,7 @@ pub(crate) mod tests {
     use laye_said::{Op, Stays, Store};
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    use super::{Kept, Row, Rows};
+    use super::{Kept, Row, Rows, now, without_over};
 
     /// 「[Opus 5.5] Rows in memory: what the store's own rules are proven against, where」
     /// 「[Opus 5.5] no Durable Object runs.」
@@ -333,6 +338,9 @@ pub(crate) mod tests {
         assert!(kept.get("/seen/one").await.unwrap().is_none());
         assert_eq!(kept.get("/seen/two").await.unwrap().unwrap().value, b"2");
         assert_eq!(kept.under("/seen/").await.unwrap().len(), 1);
+        // 「[Opus 5.6] The alarm takes out that one alone, and is asked for again while one is left that ends.」
+        assert_eq!(without_over(&kept.0, now()).await.unwrap(), (1, true));
+        assert_eq!(without_over(&kept.0, now() + 61).await.unwrap(), (1, false));
         // 「[Opus 5.6] It is written as a key nothing is kept at.」
         assert!(kept.txn(&[("/seen/one", 0)], vec![put("/seen/one", "again")]).await.unwrap());
         assert_eq!(kept.get("/seen/one").await.unwrap().unwrap().value, b"again");
