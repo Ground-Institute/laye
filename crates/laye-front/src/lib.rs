@@ -69,8 +69,8 @@ const CARRIED_LIFE: u64 = 60;
 /// How often laye tries to hand over what it kept while QNTX was down.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// 「[Opus 5.5] How many ticks between bringing C the routes: five minutes.」
-const ROUTES_TO_C: u64 = 300;
+/// 「[Opus 5.6] How many ticks between bringing C what goes to it: five minutes.」
+const BROUGHT_TO_C: u64 = 300;
 /// 「[Fable 5.2] How often a laye that goes by the User asks again who is root as it starts,」
 /// 「[Fable 5.2] a second apart, while etcd does not answer.」
 const ROOT_READS_AT_START: u32 = 60;
@@ -389,33 +389,13 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     );
                 }
             }
-            // "laye decides who a person is, by one id"
-            // 「[Opus 5.5] Which User each route reaches is brought to C, so one human is one」
-            // 「[Opus 5.5] person there too. C keeps only what it holds none of yet.」
-            if ticks.is_multiple_of(ROUTES_TO_C)
-                && let (Some(c), Some(keys)) = (&inner.c, &inner.passkeys)
-            {
-                match keys.etcd.under(users::ROUTES).await {
-                    Ok(kvs) if !kvs.is_empty() => {
-                        let routes: std::collections::BTreeMap<String, String> = kvs
-                            .into_iter()
-                            .filter_map(|(key, kv)| Some((key, String::from_utf8(kv.value).ok()?)))
-                            .collect();
-                        match c.bring_routes(&inner.key, &inner.did, &routes, now()).await {
-                            Ok(said) => eprintln!("laye-front: routes brought to C: {said}"),
-                            Err(why) => {
-                                eprintln!("laye-front: routes were not brought to C: {why}")
-                            }
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(why) => eprintln!("laye-front: routes were not read to bring to C: {why}"),
-                }
+            if ticks.is_multiple_of(BROUGHT_TO_C) {
+                bring_to_c(&inner, &GOES_TO_C).await;
             }
             // "the problem is simple comprehension, i dont have it the way its given to me"
             // 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this」
             // 「[Opus 5.5] laye keeps none yet, so an agent C admitted is known here by its name.」
-            if ticks.is_multiple_of(ROUTES_TO_C) {
+            if ticks.is_multiple_of(BROUGHT_TO_C) {
                 keep_what_c_admitted(&inner).await;
             }
             if ticks.is_multiple_of(60)
@@ -623,7 +603,16 @@ async fn as_person(
             body: keys.related(),
             session: None,
         },
-        "/laye/me" if get => return Some(person_page(inner)),
+        // "this was never the real thing"
+        // "I want that page and its code gone"
+        // 「[Fable 5.2] The page that stood here is gone. Its address says so to whoever a key, mycelia's」
+        // 「[Fable 5.2] door or a mail still sends: LOST.md has what it did.」
+        "/laye/me" if get => {
+            return Some(said(
+                StatusCode::GONE,
+                laye_said::governance::say("the-page-for-a-person-is-gone", &[]),
+            ));
+        }
         // "So laye has its own island?"
         // "I havent seen it yet."
         // laye's app proves who it is with its key and the account it is
@@ -863,6 +852,10 @@ async fn as_person(
             } else {
                 return None;
             };
+            // 「[Opus 5.6] Said yes is yes at C as well before the page says it is done.」
+            if path == "/laye/device/approve" && status == 200 {
+                bring_to_c(inner, &[devices::KEYS]).await;
+            }
             return Some(json(code(status), body.to_string()));
         }
         // "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
@@ -1668,10 +1661,16 @@ async fn act_on(
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
-        Err(failure) => (
-            409,
-            answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
-        ),
+        // 「[Opus 5.6] What laye could not keep is laye's own failure, reported as one (reported). As a」
+        // 「[Opus 5.6] 409, seven presses failed on q and nothing said so (2026-12-24 20:09:27).」
+        Err(failure) => {
+            let status = if failure.severity() == sacred_error::Severity::Error { 500 } else { 409 };
+            eprintln!("laye-front: what {by} asked of what waits for {did} is not done: {}: {}", failure.title(), failure.why());
+            (
+                status,
+                answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
+            )
+        }
     }
 }
 
@@ -2054,27 +2053,6 @@ fn devices_of<'a>(
         approve_at: keys.at.origins.first().map_or("", String::as_str),
         laye: &inner.did,
     }
-}
-
-/// laye's page for a person: their passkey, and who laye knows them as.
-fn person_page(inner: &Inner) -> Response<Body> {
-    let page = include_str!("me.html")
-        .replace(
-            "{{ceremony}}",
-            &serde_json::to_string(&inner.config.ceremony_at).unwrap_or_default(),
-        )
-        .replace(
-            "{{signers}}",
-            &serde_json::to_string(&inner.config.binding_signers).unwrap_or_default(),
-        )
-        // Each provider's mark, as QNTX-Web's door draws it (ts/provider-marks.ts).
-        .replace("{{marks}}", include_str!("marks.json"));
-    let mut resp = said(StatusCode::OK, page);
-    resp.headers_mut().insert(
-        hyper::header::CONTENT_TYPE,
-        hyper::header::HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    resp
 }
 
 /// What vitreous ships (its package.json files): the glass laye's pages wear.
@@ -3046,6 +3024,44 @@ async fn key_unknown(
     }
 }
 
+// "laye decides who a person is, by one id"
+// "yes, i want to reach any agent from anywhere"
+/// 「[Opus 5.5] Which User each route reaches is brought to C, so one human is one person there too.」
+/// 「[Opus 5.6] And which keys a person said yes to: C lets a session have a name when such a key asks, and」
+/// 「[Opus 5.6] knows of a yes only what is brought to it.」
+const GOES_TO_C: [&str; 2] = [users::ROUTES, devices::KEYS];
+
+/// 「[Opus 5.6] Hands C what is kept under each of these. C keeps only what it holds none of yet.」
+async fn bring_to_c(inner: &Inner, these: &[&str]) {
+    let (Some(c), Some(keys)) = (&inner.c, &inner.passkeys) else {
+        return;
+    };
+    for under in these {
+        let kvs = match keys.etcd.under(under).await {
+            Ok(kvs) if kvs.is_empty() => continue,
+            Ok(kvs) => kvs,
+            Err(why) => {
+                eprintln!("laye-front: {under} was not read to bring to C: {why}");
+                continue;
+            }
+        };
+        let brought = kvs
+            .into_iter()
+            .filter_map(|(key, kv)| match String::from_utf8(kv.value) {
+                Ok(value) => Some((key, value)),
+                Err(why) => {
+                    eprintln!("laye-front: {key} does not read, and is not brought to C: {why}");
+                    None
+                }
+            })
+            .collect();
+        match c.bring(&inner.key, &inner.did, &brought, now()).await {
+            Ok(said) => eprintln!("laye-front: {under} brought to C: {said}"),
+            Err(why) => eprintln!("laye-front: {under} was not brought to C: {why}"),
+        }
+    }
+}
+
 // "the problem is simple comprehension, i dont have it the way its given to me"
 /// 「[Opus 5.5] Who C admitted and the names it holds are kept here too (names as_c_holds), so an」
 /// 「[Opus 5.5] agent C admitted is known here by its name. False where there is no C, or C was not」
@@ -3168,7 +3184,7 @@ async fn asked(
             );
         }
     }
-    // 「[Opus 5.5] C admits sessions, and what it admitted is kept here every ROUTES_TO_C ticks. On」
+    // 「[Opus 5.5] C admits sessions, and what it admitted is kept here every BROUGHT_TO_C ticks. On」
     // 「[Opus 5.5] 2026-12-14 a session asked 30 s after it started, before that, and was answered 403:」
     // 「[Opus 5.5] a session that is not admitted here yet is asked of C at once.」
     let admitted = match held.admitted(subject).await {

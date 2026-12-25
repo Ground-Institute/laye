@@ -194,13 +194,13 @@ impl C {
     }
 
     // "laye decides who a person is, by one id"
-    /// 「[Opus 5.5] Brings C which User each route reaches, signed by this laye's key. C keeps」
+    /// 「[Opus 5.6] Brings C what is kept here, each by its key, signed by this laye's key. C keeps」
     /// 「[Opus 5.5] each where it holds none yet (cflaye/src/said.rs, Import).」
-    pub async fn bring_routes(
+    pub async fn bring(
         &self,
         key: &laye_me::Keypair,
         did: &str,
-        routes: &std::collections::BTreeMap<String, String>,
+        these: &std::collections::BTreeMap<String, String>,
         now: u64,
     ) -> Result<String, String> {
         let signed = signed_for(key, did, &self.origin(), now)?;
@@ -215,7 +215,7 @@ impl C {
             hyper::header::CONTENT_TYPE,
             hyper::header::HeaderValue::from_static("application/json"),
         );
-        let body = serde_json::to_vec(routes).map_err(|e| e.to_string())?;
+        let body = serde_json::to_vec(these).map_err(|e| e.to_string())?;
         match self
             .ask(&Method::POST, "/laye/kept/import", &headers, body.into())
             .await?
@@ -228,7 +228,7 @@ impl C {
                 answered.status,
                 String::from_utf8_lossy(&answered.body)
             )),
-            None => Err("C took no routes: it handed them on".into()),
+            None => Err("C took none of it: it handed them on".into()),
         }
     }
 

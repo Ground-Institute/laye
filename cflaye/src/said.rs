@@ -1170,6 +1170,49 @@ mod tests {
         }
     }
 
+    // "yes, i want to reach any agent from anywhere"
+    // 「[Opus 5.6] A machine C's settings do not name lets its sessions in once its person said yes to it at laye,」
+    // 「[Opus 5.6] and laye brought that yes. Before it, it is refused.」
+    #[wasm_bindgen_test]
+    async fn a_yes_said_at_laye_and_brought_lets_a_machines_sessions_in() {
+        let kept = Kept(Held::default());
+        let (laye, machine, slate) = (laye_me::fresh(), laye_me::fresh(), laye_me::fresh());
+        let held = Collections {
+            kept: &kept,
+            laye: "did:key:c",
+        };
+        let names = Names {
+            kept: &kept,
+            admitters: vec![did_of(&laye)],
+        };
+        let form = format!("did={}&label=Slate", did_of(&slate).replace(':', "%3A"));
+        let before =
+            answer(&held, &names, Asked::Admit, &did_of(&machine), form.as_bytes(), NOW).await;
+        assert!(matches!(before, Answer::Failed(403, _)), "{before:?}");
+
+        let said_yes = laye_said::devices::Yes {
+            person: "alice".into(),
+            level: "ROOT".into(),
+            label: "Claude sessions on T BCDF-GHJK".into(),
+            at: 1,
+            by: did_of(&laye),
+            route: "github:1".into(),
+        };
+        let brought = serde_json::json!({
+            format!("{}{}", laye_said::devices::KEYS, did_of(&machine)):
+                serde_json::to_string(&said_yes).unwrap(),
+        })
+        .to_string();
+        let Answer::Said(200, _) =
+            answer(&held, &names, Asked::Import, &did_of(&laye), brought.as_bytes(), NOW).await
+        else {
+            panic!("the yes was not brought to C");
+        };
+        let after =
+            answer(&held, &names, Asked::Admit, &did_of(&machine), form.as_bytes(), NOW).await;
+        assert!(matches!(after, Answer::Said(200, _)), "{after:?}");
+    }
+
     // 「[Opus 5.5] What C takes itself is A2A's send and Task to a name, and the receiver's」
     // 「[Opus 5.5] ask for what was said; anything else at laye's name goes on.」
     #[wasm_bindgen_test]

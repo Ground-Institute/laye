@@ -1314,7 +1314,7 @@ impl<K: Store> Collections<'_, K> {
                         ));
                     }
                     held.waiting.retain(|s| !gone.contains(s));
-                    for one in &gone {
+                    for one in gone.iter().filter(|s| !s.task.is_empty()) {
                         ops.push(
                             self.task_now(
                                 one,
@@ -1649,7 +1649,9 @@ impl<K: Store> Collections<'_, K> {
             });
         }
         let mut ops = vec![Op::Put(format!("{NEWS}{id}"), to_json(&news)?)];
-        for one in going {
+        // 「[Opus 5.6] What a node asks has no Task. Two of them wrote the same key in one」
+        // 「[Opus 5.6] transaction, which etcd refuses.」
+        for one in going.iter().filter(|s| !s.task.is_empty()) {
             ops.push(
                 self.task_now(
                     one,
@@ -1749,7 +1751,7 @@ impl<K: Store> Collections<'_, K> {
             Err(why) => return (0, vec![why]),
         };
         for (key, kv) in all {
-            let news: News = match serde_json::from_slice(&kv.value) {
+            let mut news: News = match serde_json::from_slice(&kv.value) {
                 Ok(news) => news,
                 Err(e) => {
                     failed.push(format!("{key} does not read: {e}"));
@@ -1757,6 +1759,16 @@ impl<K: Store> Collections<'_, K> {
                 }
             };
             if news.node || news.laye != self.laye || news.until > now || news.said.is_empty() {
+                continue;
+            }
+            // "and keeps approved items in the waiting list,"
+            // 「[Opus 5.6] What its person approved is done, and does not ask them again.」
+            news.said.retain(|s| !s.approval());
+            if news.said.is_empty() {
+                let gone = vec![Op::Delete(key.clone())];
+                if let Err(why) = self.kept.txn(&[(&key, kv.mod_revision)], gone).await {
+                    failed.push(format!("{}: {why}", news.to));
+                }
                 continue;
             }
             match self.back(&key, kv.mod_revision, &news).await {

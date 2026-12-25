@@ -564,6 +564,22 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// "I want that page and its code gone"
+///
+/// 「[Fable 5.2] Where laye's page for a person stood, laye says it is gone, to anyone who asks.」
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_for_a_person_is_gone() {
+    let etcd = etcd("gone").await;
+    let browser = laye_me::fresh();
+    let on_q = laye("gone-q", &etcd.at, vec![did(&browser)], Vec::new()).await;
+
+    let asked = ask(on_q, RP, "GET", "/laye/me", "", "").await.unwrap();
+    assert_eq!(asked.status, 410, "{}", asked.text);
+    let gone = laye_said::governance::say("the-page-for-a-person-is-gone", &[]);
+    assert!(!gone.is_empty(), "governance says that it is gone");
+    assert_eq!(asked.text, gone);
+}
+
 /// "why would it not be able to be many ?"
 ///
 /// A passkey made at one laye signs in at another on the same etcd, at
