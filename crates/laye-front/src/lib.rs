@@ -623,7 +623,16 @@ async fn as_person(
             body: keys.related(),
             session: None,
         },
-        "/laye/me" if get => return Some(person_page(inner)),
+        // "this was never the real thing"
+        // "I want that page and its code gone"
+        // 「[Fable 5.2] The page that stood here is gone. Its address says so to whoever a key, mycelia's」
+        // 「[Fable 5.2] door or a mail still sends: LOST.md has what it did.」
+        "/laye/me" if get => {
+            return Some(said(
+                StatusCode::GONE,
+                laye_said::governance::say("the-page-for-a-person-is-gone", &[]),
+            ));
+        }
         // "So laye has its own island?"
         // "I havent seen it yet."
         // laye's app proves who it is with its key and the account it is
@@ -2060,27 +2069,6 @@ fn devices_of<'a>(
         approve_at: keys.at.origins.first().map_or("", String::as_str),
         laye: &inner.did,
     }
-}
-
-/// laye's page for a person: their passkey, and who laye knows them as.
-fn person_page(inner: &Inner) -> Response<Body> {
-    let page = include_str!("me.html")
-        .replace(
-            "{{ceremony}}",
-            &serde_json::to_string(&inner.config.ceremony_at).unwrap_or_default(),
-        )
-        .replace(
-            "{{signers}}",
-            &serde_json::to_string(&inner.config.binding_signers).unwrap_or_default(),
-        )
-        // Each provider's mark, as QNTX-Web's door draws it (ts/provider-marks.ts).
-        .replace("{{marks}}", include_str!("marks.json"));
-    let mut resp = said(StatusCode::OK, page);
-    resp.headers_mut().insert(
-        hyper::header::CONTENT_TYPE,
-        hyper::header::HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    resp
 }
 
 /// What vitreous ships (its package.json files): the glass laye's pages wear.

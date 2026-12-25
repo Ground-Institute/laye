@@ -22,7 +22,7 @@ libp2p-identity = { version = "=0.2.14", features = ["ed25519"] }
 thiserror.workspace = true
 
 # 「[Opus 5.5] rand 0.8 draws from getrandom 0.2, which reaches crypto.getRandomValues on」
-# 「[Opus 5.5] wasm32 only by its js feature, as laye-scene takes it.」
+# 「[Opus 5.5] wasm32 only by its js feature.」
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom_v02 = { package = "getrandom", version = "=0.2.17", features = ["js"] }
 

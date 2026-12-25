@@ -7,10 +7,6 @@ journey to the app as `laye://sign?<journey>`. The app answers laye's
 challenge with the key and the binding, and opens the page laye sends you
 back to.
 
-The scene behind the page is `crates/laye-scene`, from teranos/laye's
-bevy-starter: the bowl, the one light, the camera above and behind it. The
-light warms once laye knows you.
-
 ## Build
 
 ```
@@ -19,8 +15,7 @@ cargo tauri ios init     # writes gen/apple
 cargo tauri ios build
 ```
 
-`scene.sh` builds the scene to wasm into `web/scene/` before each of them,
-with the wasm-bindgen CLI at the version `crates/laye-scene` pins, from nix.
+「[Fable 5.2] `page.sh` builds the page from its TypeScript before each of them.」
 
 ## What the node has to name
 
@@ -36,8 +31,7 @@ origins = ["https://laye.ground.institute", "laye://door"]
 ## Taken from teranos/ios-common
 
 The tag `app/Cargo.toml` names for `sheet` is the ios-common `ci/app.nix`
-imports: its `ios` job is ios-common's `ci/ios.nix`, with laye's scene as the
-page. Every workflow is emitted from `ci/*.nix` and never edited by hand.
+「[Fable 5.2] imports: its `ios` job is ios-common's `ci/ios.nix`, with laye's page. Every workflow is emitted from `ci/*.nix` and never edited by hand.」
 
 - `sheet`: `ASWebAuthenticationSession`, one command, `run`.
 - `apple/apple.py`: laye's App IDs and capabilities (`apple.json`), and the profile.
