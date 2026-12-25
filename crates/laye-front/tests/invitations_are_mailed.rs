@@ -240,3 +240,36 @@ async fn an_address_that_is_not_one_is_refused() {
     let (status, _) = invites(&w, body).await;
     assert_eq!(status, 400);
 }
+
+// "i want both link and qr code and mail"
+/// 「[Fable 5.2] A link, mailed: the mail carries the link itself, laye's page with its code.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_is_mailed_as_the_link_it_is() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let qntx = qntx(asked.clone()).await;
+    let w = world("link-mailed", format!("http://{qntx}")).await;
+
+    let (status, inv) = invites(
+        &w,
+        serde_json::json!({ "seats": 3, "email": "tim@example.com" }),
+    )
+    .await;
+    assert_eq!(status, 200, "{inv}");
+    assert_eq!(inv["mailed"], "tim@example.com", "{inv}");
+    let link = inv["link"].as_str().unwrap();
+    assert_eq!(
+        link,
+        format!("{ISSUER}/invite?invite={}", inv["code"].as_str().unwrap())
+    );
+
+    let got = asked.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    let body = &got[0].body;
+    assert_eq!(body["friend"]["values"]["link"], link);
+    assert_eq!(
+        body["root"]["values"]["body"],
+        "You mailed tim@example.com a link to laye that 3 people may claim."
+    );
+    let cancel = format!("{ISSUER}/laye/me?cancel={}", inv["id"].as_str().unwrap());
+    assert_eq!(body["root"]["values"]["link"], cancel);
+}
