@@ -663,7 +663,8 @@ async fn what_was_kept_as_one_is_taken_apart_and_nothing_that_waited_is_lost() {
             &[],
             vec![laye_front::etcd::Op::Put(
                 key.clone(),
-                one.to_string().into_bytes()
+                one.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
             )]
         )
         .await
@@ -803,7 +804,7 @@ async fn what_waits_is_a_persons_by_any_route_of_their_user() {
         laye: LAYE,
     };
     let put =
-        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec());
+        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec(), laye_front::etcd::Stays::UntilTakenOut);
     kv.txn(
         &[],
         vec![
@@ -1116,7 +1117,7 @@ async fn what_more_waits_for_an_agent_asks_etcd_nothing_more_of_who_it_waits_on(
         laye: LAYE,
     };
     let put =
-        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec());
+        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec(), laye_front::etcd::Stays::UntilTakenOut);
     kv.txn(
         &[],
         vec![
@@ -1208,4 +1209,61 @@ async fn what_a_person_approved_does_not_ask_them_again() {
     assert_eq!(held.waits_again(T0 + 60 + day).await, (0, vec![]));
     assert!(for_keeper(&held).await[0].waiting.is_empty());
     assert!(kv.under(NEWS).await.unwrap().is_empty());
+}
+
+// "from 13 December, which has hung for 12 days."
+// "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
+/// 「[Opus 5.6] What was let go to a node that never says its turn ended is on no phone a day later, and」
+/// 「[Opus 5.6] etcd itself takes out a row whose time is over, with nobody asking it to.」
+#[tokio::test]
+async fn a_row_goes_by_itself_once_its_time_is_over() {
+    use laye_front::etcd::{Op, Stays};
+    let etcd = etcd("over").await;
+    let kv = store(&etcd.at);
+    let one = |key: &str, stays| Op::Put(key.to_string(), b"1".to_vec(), stays);
+    assert!(
+        kv.txn(
+            &[],
+            vec![
+                one("/asked/short", Stays::For(2)),
+                one("/asked/long", Stays::For(3600)),
+                one("/keys/kept", Stays::UntilTakenOut),
+            ],
+        )
+        .await
+        .unwrap()
+    );
+    assert!(kv.get("/asked/short").await.unwrap().is_some());
+    let mut left = 60;
+    while kv.get("/asked/short").await.unwrap().is_some() && left > 0 {
+        left -= 1;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert!(kv.get("/asked/short").await.unwrap().is_none(), "etcd holds it 30 seconds past its 2");
+    assert!(kv.get("/asked/long").await.unwrap().is_some());
+    assert!(kv.get("/keys/kept").await.unwrap().is_some());
+    // 「[Opus 5.6] One that is not done puts nothing.」
+    assert!(!kv.txn(&[("/keys/kept", 0)], vec![one("/asked/none", Stays::For(3600))]).await.unwrap());
+    assert!(kv.get("/asked/none").await.unwrap().is_none());
+}
+
+/// 「[Opus 5.6] A turn runs for a day at the most, and what waits on a person has no end.」
+#[test]
+fn a_turn_nobody_ends_runs_for_a_day() {
+    use laye_front::etcd::Stays;
+    const DAY: u64 = 24 * 3600;
+    let mut held = laye_front::collected::Collected {
+        turning: vec![laye_front::collected::Turning {
+            since: laye_front::collected::stamp(T0),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(held.stays(), Stays::For(DAY));
+    held.without_gone(T0 + DAY - 1);
+    assert_eq!(held.turning.len(), 1);
+    held.without_gone(T0 + DAY);
+    assert!(held.turning.is_empty());
+    held.waiting.push(laye_front::collected::Said::default());
+    assert_eq!(held.stays(), Stays::UntilTakenOut);
 }

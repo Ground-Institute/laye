@@ -1763,6 +1763,7 @@ async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) 
                 vec![etcd::Op::Put(
                     format!("{}{person}", passkeys::PEOPLE),
                     value,
+                    etcd::Stays::UntilTakenOut,
                 )],
             )
             .await
@@ -1869,6 +1870,7 @@ async fn shown_by(
             vec![etcd::Op::Put(
                 format!("{}{person}", passkeys::PEOPLE),
                 value,
+                etcd::Stays::UntilTakenOut,
             )],
         )
         .await

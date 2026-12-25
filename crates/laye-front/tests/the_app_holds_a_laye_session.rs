@@ -314,8 +314,8 @@ async fn a_phone_is_kept_under_its_persons_one_id() {
     kv.txn(
         &[],
         vec![
-            laye_front::etcd::Op::Put(format!("/routes/{}", did(&key)), b"one".to_vec()),
-            laye_front::etcd::Op::Put("/users/one".into(), user.to_string().into_bytes()),
+            laye_front::etcd::Op::Put(format!("/routes/{}", did(&key)), b"one".to_vec(), laye_front::etcd::Stays::UntilTakenOut),
+            laye_front::etcd::Op::Put("/users/one".into(), user.to_string().into_bytes(), laye_front::etcd::Stays::UntilTakenOut),
         ],
     )
     .await
@@ -408,6 +408,7 @@ async fn an_activity_handed_again_stands_since_it_was_first_handed() {
         vec![laye_front::etcd::Op::Put(
             at_key.clone(),
             serde_json::to_vec(&stood).unwrap(),
+            laye_front::etcd::Stays::UntilTakenOut,
         )],
     )
     .await

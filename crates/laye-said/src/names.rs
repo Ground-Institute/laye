@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::governance::say;
-use crate::{Op, Store};
+use crate::{Op, Stays, Store};
 
 /// Where a session's admission is kept: `/admitted/<did>`.
 const ADMITTED: &str = "/admitted/";
@@ -104,7 +104,7 @@ impl<K: Store> Names<K> {
         // Written only where nothing is kept yet: the first admission stands.
         match self
             .kept
-            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), record)])
+            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), record, Stays::UntilTakenOut)])
             .await
         {
             Ok(true) => (
@@ -175,8 +175,8 @@ impl<K: Store> Names<K> {
                 Err(e) => return (500, e.to_string()),
             };
             let mut ops = vec![
-                Op::Put(at.clone(), record),
-                Op::Put(mine.clone(), at.clone().into_bytes()),
+                Op::Put(at.clone(), record, Stays::UntilTakenOut),
+                Op::Put(mine.clone(), at.clone().into_bytes(), Stays::UntilTakenOut),
             ];
             let mut unchanged = vec![
                 (at.as_str(), held.as_ref().map_or(0, |kv| kv.mod_revision)),
@@ -245,7 +245,7 @@ impl<K: Store> Names<K> {
                 already += 1;
                 continue;
             }
-            let put = vec![Op::Put(key.clone(), value.clone().into_bytes())];
+            let put = vec![Op::Put(key.clone(), value.clone().into_bytes(), Stays::UntilTakenOut)];
             match self.kept.txn(&[(key, 0)], put).await? {
                 true => kept += 1,
                 false => already += 1,
@@ -289,8 +289,8 @@ impl<K: Store> Names<K> {
                 (mine.as_str(), here.get(mine).map_or(0, |kv| kv.mod_revision)),
             ];
             let mut ops = vec![
-                Op::Put(at.clone(), record.clone().into_bytes()),
-                Op::Put(mine.clone(), at.clone().into_bytes()),
+                Op::Put(at.clone(), record.clone().into_bytes(), Stays::UntilTakenOut),
+                Op::Put(mine.clone(), at.clone().into_bytes(), Stays::UntilTakenOut),
             ];
             if let Some((was, kv, _)) = &before {
                 // 「[Fable 5.2] Unless C gave that name to another session, whose own turn writes it.」
