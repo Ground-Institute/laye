@@ -1085,3 +1085,38 @@ async fn what_more_waits_for_an_agent_asks_etcd_nothing_more_of_who_it_waits_on(
         "four things wait for one agent where one did: etcd was read {for_four} times where it was {for_one}"
     );
 }
+
+// "and keeps approved items in the waiting list,"
+/// 「[Opus 5.6] Two asks approved in one press go together, and a person is not asked again」
+/// 「[Opus 5.6] for what they approved when the asker does not take the word of it.」
+#[tokio::test]
+async fn what_a_person_approved_does_not_ask_them_again() {
+    let etcd = etcd("approved").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    for path in ["http:vault:note", "http:vault:notes"] {
+        let ask = laye_front::collected::Ask::Reach(laye_front::collected::Reach {
+            peer: ALDER.into(),
+            path: path.into(),
+            to: "SUPER".into(),
+        });
+        assert!(held.lacked(&ask, "kapteyn", KEEPER, "Keeper", PERSON, T0).await.unwrap());
+    }
+    assert_eq!(for_keeper(&held).await[0].waiting.len(), 2);
+
+    let all = Act::Release {
+        ids: Vec::new(),
+        says: None,
+        into: None,
+    };
+    held.act(KEEPER, None, &all, PERSON, T0 + 60).await.unwrap();
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+
+    let day = 24 * 3600;
+    assert_eq!(held.waits_again(T0 + 60 + day).await, (0, vec![]));
+    assert!(for_keeper(&held).await[0].waiting.is_empty());
+    assert!(kv.under(NEWS).await.unwrap().is_empty());
+}
