@@ -5,8 +5,8 @@
 //! 「[Fable 5.2] 2026-12-08 to 2026-12-17 what was released reached no window on l, and nothing」
 //! 「[Fable 5.2] said so: it was looked up by name on the machine it came to.」
 
-use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_nats::jetstream::stream::RawMessageErrorKind;
@@ -16,7 +16,7 @@ use laye_said::Store;
 use laye_said::collected::{NEWS, News, ON_THE_ROW};
 use serde::Deserialize;
 
-use crate::handed::{Handing, Not};
+use crate::handed::{Handing, Not, Refusals};
 
 /// 「[Fable 5.2] Where everything said to an agent is kept, and what each is said under.」
 pub const STREAM: &str = "SAID";
@@ -98,6 +98,36 @@ pub struct Carrier {
     /// 「[Fable 5.2] nothing there twice, and is told where the first stands.」
     put: Mutex<HashMap<String, Put>>,
     handing: Handing,
+    /// 「[Opus 5.6] What the stream said of each at the last look, beside what was answered. A look replaces」
+    /// 「[Opus 5.6] it whole once it is done: a press looks while laye's own pass does.」
+    stream_says: Mutex<StreamSays>,
+    /// 「[Opus 5.6] Why this laye could not put each on the stream, where another can have put it.」
+    unput: Mutex<HashMap<String, String>>,
+}
+
+/// 「[Opus 5.6] Of some it is read there that their session has them. Of others that could not be read, and」
+/// 「[Opus 5.6] a session can have those too: from a mycelia that only pulls nothing else is heard.」
+#[derive(Default)]
+struct StreamSays {
+    received: HashSet<String>,
+    unread: HashMap<String, String>,
+}
+
+/// 「[Opus 5.6] What NATS says beside what is asked of it. The library gives it here or to nobody: until」
+/// 「[Opus 5.6] 2026-12-25 it was given to nobody. The same said over and over is logged once.」
+fn hears_of_nats(event: &async_nats::Event, refusals: &Refusals, last: &Mutex<String>) {
+    let says = event.to_string();
+    if let async_nats::Event::ServerError(_) = event {
+        refusals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(says.clone());
+    }
+    let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last != says {
+        eprintln!("laye-front: NATS: {says}");
+        *last = says;
+    }
 }
 
 impl Carrier {
@@ -110,6 +140,8 @@ impl Carrier {
             .to_bytes();
         let named = as_nats_writes_it(&public);
         let key = key.clone();
+        let refusals = Refusals::default();
+        let (told, last) = (refusals.clone(), Arc::new(Mutex::new(String::new())));
         let client = async_nats::ConnectOptions::with_auth_callback(move |nonce| {
             let (key, named) = (key.clone(), named.clone());
             async move {
@@ -120,19 +152,25 @@ impl Carrier {
             }
         })
         .name("laye")
+        .event_callback(move |event| {
+            hears_of_nats(&event, &told, &last);
+            async {}
+        })
         .retry_on_initial_connect()
         .connect(&at.at)
         .await
         .map_err(|e| format!("{} is nowhere to reach NATS at: {e}", at.at))?;
         let mut js = jetstream::new(client.clone());
         js.set_timeout(Duration::from_secs(5));
-        let handing = Handing::new(client.clone()).await?;
+        let handing = Handing::new(client.clone(), refusals).await?;
         Ok(Self {
             handing,
             client,
             js,
             replicas: at.replicas,
             put: Mutex::new(HashMap::new()),
+            stream_says: Mutex::new(StreamSays::default()),
+            unput: Mutex::new(HashMap::new()),
         })
     }
 
@@ -171,25 +209,41 @@ impl Carrier {
             Err(why) => return vec![why],
         };
         let (mut news, mut failed) = (Vec::<News>::new(), Vec::new());
+        let mut stands = HashSet::new();
         for (key, kv) in &all {
             match serde_json::from_slice::<News>(&kv.value) {
-                Ok(n) if !n.node && n.until > now => news.push(n),
-                Ok(_) => {}
+                Ok(n) => {
+                    stands.insert(n.id.clone());
+                    if !n.node && n.until > now {
+                        news.push(n);
+                    }
+                }
                 // 「[Opus 5.6] It is there and is handed to nobody: said, not taken for no release.」
                 Err(e) => failed.push(format!("{key} does not read: {e}")),
             }
         }
-        failed.extend(self.handing.ask(&news, now).await);
+        failed.extend(self.handing.ask(&news, &stands, now).await);
         {
             let mut put = self.put.lock().unwrap_or_else(PoisonError::into_inner);
             put.retain(|id, _| news.iter().any(|n| n.id == *id));
             news.retain(|n| !put.contains_key(&n.id));
         }
+        let mut unput = HashMap::new();
+        failed.extend(self.put_all(news, &mut unput).await);
+        *self.unput.lock().unwrap_or_else(PoisonError::into_inner) = unput;
+        failed
+    }
+
+    /// 「[Opus 5.6] Why any was not put on the stream, and in `unput` which.」
+    async fn put_all(&self, news: Vec<News>, unput: &mut HashMap<String, String>) -> Vec<String> {
+        let mut failed = Vec::new();
         if news.is_empty() {
             return failed;
         }
         if let Err(why) = self.stream().await {
-            failed.push(format!("{why} ({})", self.client.connection_state()));
+            let why = format!("{why} ({})", self.client.connection_state());
+            unput.extend(news.into_iter().map(|one| (one.id, why.clone())));
+            failed.push(why);
             return failed;
         }
         for one in news {
@@ -213,10 +267,19 @@ impl Carrier {
                         .unwrap_or_else(PoisonError::into_inner)
                         .insert(one.id, Put { key, at, left: false });
                 }
-                Err(why) => failed.push(format!("{} for {}: {why}", one.id, one.to)),
+                Err(why) => {
+                    failed.push(format!("{} for {}: {why}", one.id, one.to));
+                    unput.insert(one.id, why);
+                }
             }
         }
         failed
+    }
+
+    /// 「[Opus 5.6] The releases whose session's mycelia answered that they landed. Read at once, and before」
+    /// 「[Opus 5.6] the stream is asked of any.」
+    pub fn landed(&self) -> Vec<String> {
+        self.handing.landed()
     }
 
     /// 「[Fable 5.2] The news its agent's session has: NATS keeps it no longer, and the session,」
@@ -227,6 +290,13 @@ impl Carrier {
     ///
     /// 「[Opus 5.6] And the news whose session's mycelia answered that it landed (handed.rs).」
     pub async fn received(&self) -> (Vec<String>, Vec<String>) {
+        let mut says = StreamSays::default();
+        let received = self.stream_received(&mut says).await;
+        *self.stream_says.lock().unwrap_or_else(PoisonError::into_inner) = says;
+        received
+    }
+
+    async fn stream_received(&self, says: &mut StreamSays) -> (Vec<String>, Vec<String>) {
         let put: Vec<(String, Put)> = self
             .put
             .lock()
@@ -240,7 +310,11 @@ impl Carrier {
         }
         let stream = match self.js.get_stream(STREAM).await {
             Ok(stream) => stream,
-            Err(e) => return (received, vec![format!("NATS does not say what it keeps: {e}")]),
+            Err(e) => {
+                let why = format!("NATS does not say what it keeps: {e}");
+                says.unread.extend(put.into_iter().map(|(id, _)| (id, why.clone())));
+                return (received, vec![why]);
+            }
         };
         for (id, put) in put {
             if received.contains(&id) {
@@ -251,11 +325,13 @@ impl Carrier {
                 Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => {}
                 Err(e) => {
                     failed.push(format!("{id}: {e}"));
+                    says.unread.insert(id, e.to_string());
                     continue;
                 }
             }
             let why = match stream.consumer_info(&put.key).await {
                 Ok(asks) if asks.ack_floor.stream_sequence >= put.at => {
+                    says.received.insert(id.clone());
                     received.push(id);
                     continue;
                 }
@@ -265,6 +341,7 @@ impl Carrier {
                 ),
                 Err(e) => format!("{id} left NATS, and nothing asks under its key: {e}"),
             };
+            says.unread.insert(id.clone(), why.clone());
             if !put.left {
                 failed.push(why);
                 if let Some(put) = self
@@ -284,9 +361,23 @@ impl Carrier {
         self.handing.on_two_machines()
     }
 
-    /// 「[Opus 5.6] Each release that is not with its session, and why (handed.rs).」
+    /// 「[Opus 5.6] Each release that is not with its session, and why (handed.rs). Nothing of one that the」
+    /// 「[Opus 5.6] stream says was received, whether or not etcd has that yet. And where the stream could not」
+    /// 「[Opus 5.6] be read, that nobody answers does not say that no session has it.」
     pub fn not(&self, now: u64) -> Vec<(News, Not)> {
-        self.handing.not(now)
+        let not = self.handing.not(now);
+        let says = self.stream_says.lock().unwrap_or_else(PoisonError::into_inner);
+        let unput = self.unput.lock().unwrap_or_else(PoisonError::into_inner);
+        not.into_iter()
+            .filter(|(news, _)| !says.received.contains(&news.id))
+            .map(|(news, not)| match (says.unread.get(&news.id).or_else(|| unput.get(&news.id)), not) {
+                (Some(why), Not::Refused | Not::NoAnswer) => {
+                    let not = Not::NotRead(why.clone());
+                    (news, not)
+                }
+                (_, not) => (news, not),
+            })
+            .collect()
     }
 }
 

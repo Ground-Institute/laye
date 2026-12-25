@@ -8,8 +8,8 @@
 //! 「[Opus 5.6] Nothing here waits: each pass asks for all of them at once and reads what has come」
 //! 「[Opus 5.6] since, so a machine that went dark holds up nobody, nor does a press.」
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Mutex, PoisonError};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_nats::connection::State;
 use async_nats::{Message, StatusCode, Subscriber};
@@ -46,6 +46,8 @@ pub enum Not {
     AnsweredNo(String),
     /// 「[Opus 5.6] laye did not ask: why.」
     NotAsked(String),
+    /// 「[Opus 5.6] It can be with its session by the stream, and laye could not read there: why.」
+    NotRead(String),
 }
 
 impl Not {
@@ -57,6 +59,7 @@ impl Not {
                 say("handed-answered-no", &[("agent", agent), ("why", why)])
             }
             Self::NotAsked(why) => say("handed-not-asked", &[("agent", agent), ("why", why)]),
+            Self::NotRead(why) => say("handed-not-read", &[("agent", agent), ("why", why)]),
         }
     }
 }
@@ -86,9 +89,11 @@ fn word_of(id: &str, message: &Message) -> Option<Not> {
             Some(Not::AnsweredNo(answer.why))
         }
         // 「[Opus 5.6] Anything else is no receipt, and is said as it came.」
-        _ => Some(Not::AnsweredNo(
-            String::from_utf8_lossy(&message.payload).into_owned(),
-        )),
+        _ => Some(Not::AnsweredNo(match std::str::from_utf8(&message.payload) {
+            Ok("") => "the answer is empty".into(),
+            Ok(says) => says.into(),
+            Err(_) => message.payload.escape_ascii().to_string(),
+        })),
     }
 }
 
@@ -102,6 +107,17 @@ struct Asked {
     landed: bool,
 }
 
+/// 「[Opus 5.6] A release laye let go of: whose it is, and until when an answer on it can still come.」
+struct Gone {
+    to: String,
+    did: String,
+    until: u64,
+}
+
+/// 「[Opus 5.6] What NATS said it does not let laye do, in its words, since it was last read. NATS says that」
+/// 「[Opus 5.6] beside what was asked and not as the answer to it (carried.rs, Carrier::new).」
+pub type Refusals = Arc<Mutex<Vec<String>>>;
+
 /// 「[Opus 5.6] Every ask names a reply subject of this laye's that ends in the release's id, so an」
 /// 「[Opus 5.6] answer that comes late is still the answer.」
 pub struct Handing {
@@ -109,12 +125,16 @@ pub struct Handing {
     inbox: String,
     answers: Mutex<Subscriber>,
     asked: Mutex<HashMap<String, Asked>>,
+    gone: Mutex<HashMap<String, Gone>>,
+    refusals: Refusals,
+    /// 「[Opus 5.6] Why NATS does not let laye hear what is answered.」
+    deaf: Mutex<Option<String>>,
     /// 「[Opus 5.6] Which machines answered for each session's key, and what is to be said of that.」
     machines: Mutex<(HashMap<String, BTreeSet<String>>, Vec<String>)>,
 }
 
 impl Handing {
-    pub async fn new(client: async_nats::Client) -> Result<Self, String> {
+    pub async fn new(client: async_nats::Client, refusals: Refusals) -> Result<Self, String> {
         let inbox = client.new_inbox();
         let answers = client
             .subscribe(format!("{inbox}.*"))
@@ -125,6 +145,9 @@ impl Handing {
             inbox,
             answers: Mutex::new(answers),
             asked: Mutex::new(HashMap::new()),
+            gone: Mutex::new(HashMap::new()),
+            refusals,
+            deaf: Mutex::new(None),
             machines: Mutex::new((HashMap::new(), Vec::new())),
         })
     }
@@ -134,18 +157,26 @@ impl Handing {
     fn hear(&self) -> bool {
         let mut answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Some(next) = answers.next().now_or_never() {
+        self.refused(&mut asked);
+        // 「[Opus 5.6] Outside tokio's budget: after 128 in one poll it says "later" of a channel that holds」
+        // 「[Opus 5.6] more, which reads here as "no more".」
+        while let Some(next) = tokio::task::unconstrained(answers.next()).now_or_never() {
             let Some(message) = next else {
                 return false;
             };
             let Some((_, id)) = message.subject.rsplit_once('.') else {
                 continue;
             };
-            // 「[Opus 5.6] No news any more: another laye heard it, or its person took it back.」
+            // 「[Opus 5.6] No news any more: it was received, or its person took it back. Which machine」
+            // 「[Opus 5.6] answers is still heard.」
             let Some(one) = asked.get_mut(id) else {
+                let gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(one) = gone.get(id) {
+                    self.answered_by(&one.to, &one.did, &message);
+                }
                 continue;
             };
-            self.answered_by(&one.news, &message);
+            self.answered_by(&one.news.to, &one.news.did, &message);
             one.since = None;
             one.word = word_of(id, &message);
             one.landed |= one.word.is_none();
@@ -153,9 +184,27 @@ impl Handing {
         true
     }
 
+    /// 「[Opus 5.6] What NATS refused is why laye did not ask, for each release that was asked there, or for」
+    /// 「[Opus 5.6] all where it is the hearing.」
+    fn refused(&self, asked: &mut HashMap<String, Asked>) {
+        let said = std::mem::take(&mut *self.refusals.lock().unwrap_or_else(PoisonError::into_inner));
+        for why in said {
+            if why.contains(&self.inbox) {
+                *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
+                continue;
+            }
+            for one in asked.values_mut() {
+                if handed_to(&one.news.did).is_some_and(|under| why.contains(&format!("\"{under}\""))) {
+                    one.since = None;
+                    one.word = Some(Not::NotAsked(why.clone()));
+                }
+            }
+        }
+    }
+
     /// 「[Opus 5.6] Each machine makes the keys of its sessions itself, so two that answer for one key are a」
     /// 「[Opus 5.6] copy or a fault. The first that says it landed counts, and this is said once.」
-    fn answered_by(&self, news: &News, message: &Message) {
+    fn answered_by(&self, to: &str, did: &str, message: &Message) {
         let Ok(Answer { by, .. }) = serde_json::from_slice(&message.payload) else {
             return;
         };
@@ -164,13 +213,11 @@ impl Handing {
         }
         let mut machines = self.machines.lock().unwrap_or_else(PoisonError::into_inner);
         let (seen, to_say) = &mut *machines;
-        let of_it = seen.entry(news.did.clone()).or_default();
+        let of_it = seen.entry(did.to_string()).or_default();
         if of_it.insert(by) && of_it.len() > 1 {
             let all: Vec<&str> = of_it.iter().map(String::as_str).collect();
             to_say.push(format!(
-                "the key of {} ({}) is on more than one machine, and each answers for it: {}",
-                news.to,
-                news.did,
+                "the key of {to} ({did}) is on more than one machine, and each answers for it: {}",
                 all.join(", ")
             ));
         }
@@ -182,9 +229,16 @@ impl Handing {
         std::mem::take(&mut machines.1)
     }
 
-    /// 「[Opus 5.6] Listens again where that ended. Why it cannot.」
+    /// 「[Opus 5.6] Listens again where that ended, or where NATS did not let it. Why it cannot: a NATS that」
+    /// 「[Opus 5.6] refused is asked again and taken at its word until the next pass.」
     async fn listening(&self) -> Result<(), String> {
-        if self.hear() {
+        let hears = self.hear();
+        let deaf = self
+            .deaf
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if hears && deaf.is_none() {
             return Ok(());
         }
         let anew = self
@@ -193,19 +247,36 @@ impl Handing {
             .await
             .map_err(|e| format!("laye does not listen for what is answered: {e}"))?;
         *self.answers.lock().unwrap_or_else(PoisonError::into_inner) = anew;
-        Ok(())
+        deaf.map_or(Ok(()), Err)
     }
 
-    /// 「[Opus 5.6] Asks for each release that has not landed. `news` is all that stands in etcd now.」
-    /// 「[Opus 5.6] Why any could not be asked.」
-    pub async fn ask(&self, news: &[News], now: u64) -> Vec<String> {
+    /// 「[Opus 5.6] Asks for each release that has not landed. `news` is all that is on the row now, and」
+    /// 「[Opus 5.6] `stands` the id of each that etcd holds, also once its day is over: one that landed is held」
+    /// 「[Opus 5.6] until etcd has that. Why any could not be asked.」
+    pub async fn ask(&self, news: &[News], stands: &HashSet<String>, now: u64) -> Vec<String> {
         let unheard = self.listening().await.err();
         let state = self.client.connection_state();
         let mut asks = Vec::new();
         let mut failed: Vec<String> = unheard.iter().cloned().collect();
         {
             let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
-            asked.retain(|id, _| news.iter().any(|n| n.id == *id));
+            let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+            gone.retain(|_, one| one.until > now);
+            asked.retain(|id, one| {
+                let stays = news.iter().any(|n| n.id == *id) || (one.landed && stands.contains(id));
+                if !stays {
+                    gone.insert(
+                        id.clone(),
+                        Gone {
+                            to: one.news.to.clone(),
+                            did: one.news.did.clone(),
+                            until: one.news.until,
+                        },
+                    );
+                }
+                stays
+            });
+            drop(gone);
             for n in news {
                 let one = asked.entry(n.id.clone()).or_insert_with(|| Asked {
                     news: n.clone(),
@@ -269,8 +340,10 @@ impl Handing {
             .collect()
     }
 
-    /// 「[Opus 5.6] Each release that is not with its session, and why.」
+    /// 「[Opus 5.6] Each release that is not with its session, and why. What was answered is read first: laye」
+    /// 「[Opus 5.6] can have been reading the stream for many seconds since.」
     pub fn not(&self, now: u64) -> Vec<(News, Not)> {
+        self.hear();
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -321,7 +394,6 @@ mod tests {
             r#"{"id":"l2","landed":true}"#,
             r#"{"landed":true}"#,
             "landed",
-            "",
         ] {
             assert_eq!(
                 word_of("l1", &message(None, none)),
@@ -329,6 +401,10 @@ mod tests {
                 "{none}"
             );
         }
+        assert_eq!(
+            word_of("l1", &message(None, "")),
+            Some(Not::AnsweredNo("the answer is empty".into()))
+        );
     }
 
     #[test]

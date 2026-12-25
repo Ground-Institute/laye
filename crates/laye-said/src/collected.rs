@@ -2204,6 +2204,10 @@ impl<K: Store> Collections<'_, K> {
         };
         let mut news: News =
             serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
+        // 「[Opus 5.6] Two passes of this laye at once, its own and a press: the other said it meanwhile.」
+        if news.not_yet.get(self.laye).is_some_and(|n| n.why == why) {
+            return Ok(false);
+        }
         news.not_yet.insert(
             self.laye.into(),
             NotYet {
@@ -2216,13 +2220,16 @@ impl<K: Store> Collections<'_, K> {
             did: news.did.clone(),
             ..Collected::default()
         };
+        // 「[Opus 5.6] Who sent it reads what every laye found, as on the row: one that writes only its own」
+        // 「[Opus 5.6] would take the other's away.」
+        let says = news.not_with_its_agent().unwrap_or_else(|| why.into());
         let mut ops = vec![Op::Put(key.clone(), to_json(&news)?)];
         for task in &news.tasks {
             let one = Said {
                 task: task.clone(),
                 ..Said::default()
             };
-            ops.push(self.task_now(&one, &held, "TASK_STATE_WORKING", why).await?);
+            ops.push(self.task_now(&one, &held, "TASK_STATE_WORKING", &says).await?);
         }
         self.kept.txn(&[(&key, kv.mod_revision)], ops).await
     }

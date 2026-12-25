@@ -64,6 +64,11 @@ control {
 }
 
 control {
+  name: "handed-not-read"
+  msg: "laye could not read whether it is with ${agent} already: ${why}"
+}
+
+control {
   name: "not-handed-since"
   msg: "${why}, since ${since}"
 }

@@ -1297,21 +1297,19 @@ async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
         for why in carrier.carry(etcd, now()).await {
             eprintln!("laye-front: what was released is not on NATS yet: {why}");
         }
-        let (received, unsaid) = carrier.received().await;
-        for why in unsaid {
-            eprintln!("laye-front: NATS does not say it was received: {why}");
-        }
         let held = collected::Collections {
             kept: etcd,
             laye: &inner.did,
         };
-        for id in received {
-            match held.received(&id).await {
-                Ok(true) => eprintln!("laye-front: {id} is with its session"),
-                Ok(false) => {}
-                Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
-            }
+        // 「[Opus 5.6] What was answered goes to etcd first: reading the stream can take many seconds.」
+        let landed = carrier.landed();
+        are_received(&held, &landed).await;
+        let (received, unsaid) = carrier.received().await;
+        for why in unsaid {
+            eprintln!("laye-front: NATS does not say it was received: {why}");
         }
+        let since: Vec<String> = received.into_iter().filter(|id| !landed.contains(id)).collect();
+        are_received(&held, &since).await;
         for what in carrier.on_two_machines() {
             eprintln!("laye-front: {what}");
         }
@@ -1327,6 +1325,16 @@ async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
                     news.id, news.to
                 ),
             }
+        }
+    }
+}
+
+async fn are_received(held: &collected::Collections<'_, etcd::Etcd>, ids: &[String]) {
+    for id in ids {
+        match held.received(id).await {
+            Ok(true) => eprintln!("laye-front: {id} is with its session"),
+            Ok(false) => {}
+            Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
         }
     }
 }

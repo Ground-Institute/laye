@@ -593,9 +593,12 @@ async fn what_is_not_with_its_session_says_why_and_holds_up_no_other() {
         assert!(on_the_row.contains(&says.says), "{on_the_row}: {}", says.says);
         // 「[Opus 5.6] Each is said as itself: nobody listens for Nobody, Dark's machine is silent.」
         match called {
-            "Nobody" => assert_eq!(says.says, Not::Refused.says(called)),
-            "Dark" => assert_eq!(says.says, Not::NoAnswer.says(called)),
-            _ => assert_eq!(says.says, Not::AnsweredNo("ground's store did not take it".into()).says(called)),
+            "Nobody" => assert!(says.says.starts_with(&Not::Refused.says(called)), "{}", says.says),
+            "Dark" => assert!(says.says.starts_with(&Not::NoAnswer.says(called)), "{}", says.says),
+            _ => {
+                let no = Not::AnsweredNo("ground's store did not take it".into());
+                assert!(says.says.starts_with(&no.says(called)), "{}", says.says);
+            }
         }
         said.push(says.says);
     }
@@ -674,7 +677,7 @@ async fn what_laye_could_not_read_is_not_said_to_be_refused() {
     assert_eq!(this.news().await.len(), 1, "it stands until it is read that it was received");
     let says = held.task(tasks.first().unwrap()).await.unwrap().unwrap().says;
     for not in [Not::Refused, Not::NoAnswer] {
-        assert_ne!(says, not.says("Maria"));
+        assert!(!says.contains(&not.says("Maria")), "{says}");
     }
     assert!(says.contains("could not read"), "{says}");
 }
