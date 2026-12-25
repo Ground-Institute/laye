@@ -132,6 +132,8 @@ struct Answer {
     text: String,
     /// 「[Fable 5.2] Its WWW-Authenticate, when it carries one.」
     told: String,
+    /// 「[Fable 5.2] Where it sends the browser on to, when it does.」
+    sent: String,
 }
 
 async fn ask(
@@ -167,6 +169,12 @@ async fn ask(
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_string();
+    let sent = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
     let bytes = resp
         .into_body()
         .collect()
@@ -179,6 +187,7 @@ async fn ask(
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         told,
+        sent,
     })
 }
 
@@ -451,7 +460,8 @@ async fn a_connector_signs_a_person_in_at_laye_and_the_node_asks_laye_who_its_to
     )
     .await
     .unwrap();
-    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.status, 302, "{}", page.text);
+    assert_eq!(page.sent, format!("{AT_RP}/signin?{}", journey()));
 
     let code = signed_in(&at, &root)
         .await
@@ -653,7 +663,7 @@ async fn claude_arrives_as_itself_and_is_asked_for_no_secret() {
     )
     .await
     .unwrap();
-    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.status, 302, "{}", page.text);
 
     let code = signed_in_as(&at, &root, DOCUMENT)
         .await
@@ -981,7 +991,7 @@ async fn a_connector_added_at_layes_own_name_is_told_of_that_address_and_signs_i
     )
     .await
     .unwrap();
-    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.status, 302, "{}", page.text);
     let code = signed_in(&at, &root)
         .await
         .unwrap_or_else(|a| panic!("{}", a.text));
@@ -1060,7 +1070,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     )
     .await
     .unwrap();
-    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.status, 302, "{}", page.text);
 
     // 「[Fable 5.2] The person signs in on laye's screen, and Claude is sent back with a code.」
     let asked = ask(at.laye, RP, "GET", "/laye/challenge", "", "")
@@ -1152,7 +1162,7 @@ async fn claude_adds_laye_and_nobody_minted_or_kept_anything() {
     )
     .await
     .unwrap();
-    assert_eq!(by_its_id.status, 200, "{}", by_its_id.text);
+    assert_eq!(by_its_id.status, 302, "{}", by_its_id.text);
 
     // 「[Fable 5.2] It is sent back to Claude and nowhere else.」
     let elsewhere = ask(

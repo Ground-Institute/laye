@@ -31,6 +31,7 @@ pub mod itself;
 mod mail;
 pub mod mycelia_door;
 pub mod passkeys;
+pub mod reach;
 pub mod roots;
 pub mod users;
 pub mod watched;
@@ -213,6 +214,8 @@ struct Inner {
     config: Config,
     /// 「[Fable 5.2] Who is root at this laye (roots.rs): asked here, and nowhere of the settings.」
     roots: roots::Roots,
+    /// 「[Fable 5.2] laye's Tablet of Reach (reach.rs), read once as laye starts.」
+    tablet: reach::Tablet,
     key: Keypair,
     did: String,
     client: Client<HttpConnector, Full<Bytes>>,
@@ -304,9 +307,14 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         ),
         None => None,
     };
+    // "just give laye it's own tablet"
+    // 「[Fable 5.2] A tablet that does not read serves nothing: whoever starts laye is told the line.」
+    let tablet = reach::tablet()
+        .map_err(|why| laye_peer::error("reach", "laye's Tablet of Reach does not read", why))?;
     let inner = Arc::new(Inner {
         c,
         carrier,
+        tablet,
         roots: roots::Roots::governed(
             config.root_identities.clone(),
             config.governed.as_ref().map(|g| g.administrator.clone()),
@@ -2139,7 +2147,8 @@ fn as_laye(
         "/.well-known/oauth-authorization-server" if get => laye.metadata(),
         "/auth/authorize" if get => laye.authorize(parts.uri.query().unwrap_or_default()),
         "/laye/challenge" if get => laye.challenge(),
-        "/laye/back" if get => laye.back(),
+        "/laye/back" if get => laye.back(parts.uri.query().unwrap_or_default()),
+        "/laye/ceremony" if get => laye.proven_at(),
         "/laye/login" if post => laye.login(body),
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
@@ -2191,6 +2200,19 @@ fn at_laye(inner: &Inner, parts: &hyper::http::request::Parts) -> bool {
 
 /// An issuer's answer, as a response.
 fn answered((status, kind, text): issuer::Said) -> Response<Body> {
+    if kind == issuer::SENT_ON {
+        return match hyper::header::HeaderValue::from_str(&text) {
+            Ok(to) => {
+                let mut resp = said(StatusCode::FOUND, text);
+                resp.headers_mut().insert(hyper::header::LOCATION, to);
+                resp
+            }
+            Err(e) => said(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("laye did not send the browser on to {text}: {e}"),
+            ),
+        };
+    }
     let mut resp = said(
         StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         text,
@@ -2307,9 +2329,80 @@ async fn as_connectors(
     Some(answered(answer))
 }
 
+/// 「[Fable 5.2] The key the Tablet of Reach's floor found a request signed by, kept with the request.」
+#[derive(Clone)]
+struct Signer(String);
+
+// "just give laye it's own tablet"
+// "like what QNTX does"
+/// 「[Fable 5.2] The floor laye's Tablet of Reach puts under every path, at laye's own names, before」
+/// 「[Fable 5.2] anything answers. None is a request that goes on. What answers may ask more: whose」
+/// 「[Fable 5.2] agent it is, whose Task, which cookie.」
+fn refused_by_reach(
+    inner: &Inner,
+    parts: &mut hyper::http::request::Parts,
+) -> Option<Response<Body>> {
+    let host = host_of(parts);
+    let ours = named_by(&inner.config.issuer, host)
+        || inner
+            .passkeys
+            .as_ref()
+            .is_some_and(|keys| keys.at.origins.iter().any(|o| named_by(o, host)));
+    // 「[Fable 5.2] A browser's preflight carries no credential, and the node answers it (asked of the」
+    // 「[Fable 5.2] live laye 2026-12-25: OPTIONS /api/phones, 200, server-timing: node).」
+    if !ours || parts.method == hyper::Method::OPTIONS {
+        return None;
+    }
+    let unnamed = reach::Row::default();
+    let row = inner
+        .tablet
+        .of(parts.uri.path())
+        .map_or(&unnamed, |(_, row)| row);
+    if row.anyone {
+        return None;
+    }
+    let level = match signer_of(inner, parts) {
+        Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
+        Ok(Some(signer)) => {
+            let root = inner.roots.holds(&signer);
+            parts.extensions.insert(Signer(signer));
+            root.then(|| reach::ROOT.to_string())
+        }
+        Ok(None) => {
+            match session_asking(inner, parts).or_else(|_| collecting_for(inner, parts)) {
+                Ok(who) if who.level == issuer::ROOT || inner.roots.holds(&who.route) => {
+                    Some(reach::ROOT.to_string())
+                }
+                Ok(who) => Some(who.level),
+                Err(why) => {
+                    return Some(json(
+                        StatusCode::UNAUTHORIZED,
+                        serde_json::json!({ "error": why }).to_string(),
+                    ));
+                }
+            }
+        }
+    };
+    if row.admits(level.as_deref()) {
+        return None;
+    }
+    Some(json(
+        StatusCode::FORBIDDEN,
+        serde_json::json!({ "error": laye_said::governance::say(
+            "the-tablet-of-reach-does-not-hold-it-for-you",
+            &[("path", parts.uri.path())],
+        ) })
+        .to_string(),
+    ))
+}
+
 /// The key a request is signed by, when it carries a signature: checked as a
 /// session's is. None is a request that carries none.
 fn signer_of(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Option<String>, String> {
+    // 「[Fable 5.2] A signature is spent once: one the Tablet of Reach's floor read is not read again.」
+    if let Some(Signer(signer)) = parts.extensions.get::<Signer>() {
+        return Ok(Some(signer.clone()));
+    }
     match parts
         .headers
         .get(hyper::header::AUTHORIZATION)
@@ -2425,7 +2518,10 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         .headers()
         .contains_key(hyper::header::UPGRADE)
         .then(|| hyper::upgrade::on(&mut req));
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
+    if let Some(refused) = refused_by_reach(inner, &mut parts) {
+        return refused;
+    }
     if let Some(watching) = watch_collected(inner, &parts) {
         return watching;
     }
@@ -2495,18 +2591,9 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         return at_names(inner, names, &parts, body).await;
     }
 
-    let presented = parts
-        .headers
-        .get(hyper::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix(SIGNED))
-        .map(str::trim);
-    let subject = match presented {
-        Some(token) => match who_signed(inner, token) {
-            Ok(subject) => Some(subject),
-            Err(why) => return said(StatusCode::UNAUTHORIZED, why),
-        },
-        None => None,
+    let subject = match signer_of(inner, &parts) {
+        Ok(subject) => subject,
+        Err(why) => return said(StatusCode::UNAUTHORIZED, why),
     };
 
     let path = parts
