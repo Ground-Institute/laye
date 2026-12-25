@@ -1259,11 +1259,15 @@ fn a_turn_nobody_ends_runs_for_a_day() {
         }],
         ..Default::default()
     };
-    assert_eq!(held.stays(), Stays::For(DAY));
+    assert_eq!(held.stays(T0), Stays::For(DAY));
+    // 「[Opus 5.6] Held to a time with nothing in it, the hold is there until then.」
+    held.held_until = laye_front::collected::stamp(T0 + 3 * DAY);
+    assert_eq!(held.stays(T0), Stays::For(4 * DAY));
+    held.held_until = String::new();
     held.without_gone(T0 + DAY - 1);
     assert_eq!(held.turning.len(), 1);
     held.without_gone(T0 + DAY);
     assert!(held.turning.is_empty());
     held.waiting.push(laye_front::collected::Said::default());
-    assert_eq!(held.stays(), Stays::UntilTakenOut);
+    assert_eq!(held.stays(T0), Stays::UntilTakenOut);
 }

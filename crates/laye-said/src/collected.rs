@@ -440,10 +440,11 @@ impl Collected {
 
     // "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
     /// 「[Opus 5.6] What waits on a person stays until they let it go. With nothing waiting the row says」
-    /// 「[Opus 5.6] when its agent was last delivered to, and what turn runs: a day of that is enough.」
-    pub fn stays(&self) -> Stays {
+    /// 「[Opus 5.6] when its agent was last delivered to, and what turn runs: a day of that is enough. A」
+    /// 「[Opus 5.6] time a person held it to is theirs, and the row outlasts it by that day.」
+    pub fn stays(&self, now: u64) -> Stays {
         if self.waiting.is_empty() {
-            Stays::For(A_DAY)
+            Stays::until(secs(&self.held_until).max(now) + A_DAY, now)
         } else {
             Stays::UntilTakenOut
         }
@@ -1022,7 +1023,9 @@ impl<K: Store> Collections<'_, K> {
         let mut ops = vec![Op::Delete(one.clone())];
         for part in &mut parts {
             part.settle();
-            ops.push(Op::Put(self.key(did, &part.id), to_json(part)?, part.stays()));
+            // 「[Opus 5.6] Counted from its last delivery, which was before now: it never goes too soon.」
+            let stays = part.stays(secs(&part.delivered));
+            ops.push(Op::Put(self.key(did, &part.id), to_json(part)?, stays));
         }
         // Taken apart by another laye in between: it is apart either way.
         self.kept.txn(&[(&one, kv.mod_revision)], ops).await?;
@@ -1159,7 +1162,7 @@ impl<K: Store> Collections<'_, K> {
                 did: did.into(),
             };
             let ops = vec![
-                Op::Put(key.clone(), to_json(&held)?, held.stays()),
+                Op::Put(key.clone(), to_json(&held)?, held.stays(now)),
                 Op::Put(format!("{TASKS}{task}"), to_json(&tasked)?, tasked.stays()),
             ];
             if self.kept.txn(&[(&key, revision)], ops).await? {
@@ -1239,7 +1242,7 @@ impl<K: Store> Collections<'_, K> {
                 .kept
                 .txn(
                     &[(&key, revision)],
-                    vec![Op::Put(key.clone(), to_json(&held)?, held.stays())],
+                    vec![Op::Put(key.clone(), to_json(&held)?, held.stays(now))],
                 )
                 .await?
             {
@@ -1451,7 +1454,7 @@ impl<K: Store> Collections<'_, K> {
                             ops.push(Op::Put(
                                 other.key.clone(),
                                 to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
-                                other.c.stays(),
+                                other.c.stays(now),
                             ));
                             unchanged.push((other.key, other.revision));
                         }
@@ -1462,7 +1465,7 @@ impl<K: Store> Collections<'_, K> {
             ops.push(Op::Put(
                 key.clone(),
                 to_json(&held).map_err(|why| not_written(&held.to, why))?,
-                held.stays(),
+                held.stays(now),
             ));
             let unchanged: Vec<(&str, i64)> =
                 unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
@@ -1596,7 +1599,7 @@ impl<K: Store> Collections<'_, K> {
         let key = self.key(did, &held.id);
         if self
             .kept
-            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), to_json(&held)?, held.stays())])
+            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), to_json(&held)?, held.stays(now))])
             .await?
         {
             return Ok(said);
@@ -1675,7 +1678,7 @@ impl<K: Store> Collections<'_, K> {
             ops.push(if k.c.waiting.is_empty() && k.c.turning.is_empty() {
                 Op::Delete(k.key.clone())
             } else {
-                Op::Put(k.key.clone(), to_json(&k.c)?, k.c.stays())
+                Op::Put(k.key.clone(), to_json(&k.c)?, k.c.stays(now))
             });
             if self.kept.txn(&[(&k.key, k.revision)], ops).await? {
                 return Ok(true);
@@ -1935,7 +1938,7 @@ impl<K: Store> Collections<'_, K> {
             waiting.append(&mut held.waiting);
             held.waiting = waiting;
             held.settle();
-            ops.push(Op::Put(key.clone(), to_json(&held)?, held.stays()));
+            ops.push(Op::Put(key.clone(), to_json(&held)?, held.stays(news.until)));
             if self.kept.txn(&[(at, read), (&key, revision)], ops).await? {
                 return Ok(());
             }
@@ -2022,7 +2025,7 @@ impl<K: Store> Collections<'_, K> {
             if let Ok(value) = to_json(&held)
                 && let Err(e) = self
                     .kept
-                    .txn(&[(&key, revision)], vec![Op::Put(key.clone(), value, held.stays())])
+                    .txn(&[(&key, revision)], vec![Op::Put(key.clone(), value, held.stays(now))])
                     .await
             {
                 eprintln!("laye-front: that delivering to {did} failed was not kept: {e}");
@@ -2075,7 +2078,7 @@ impl<K: Store> Collections<'_, K> {
                     .kept
                     .txn(
                         &[(&kept.key, kept.revision)],
-                        vec![Op::Put(kept.key.clone(), to_json(&kept.c)?, kept.c.stays())],
+                        vec![Op::Put(kept.key.clone(), to_json(&kept.c)?, kept.c.stays(now))],
                     )
                     .await?
                 {
