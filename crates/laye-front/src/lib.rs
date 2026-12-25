@@ -1294,48 +1294,11 @@ async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<Strin
 /// 「[Fable 5.2] What a session took from NATS is received.」
 async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
     if let Some(carrier) = &inner.carrier {
-        for why in carrier.carry(etcd, now()).await {
-            eprintln!("laye-front: what was released is not on NATS yet: {why}");
-        }
         let held = collected::Collections {
             kept: etcd,
             laye: &inner.did,
         };
-        // 「[Opus 5.6] What was answered goes to etcd first: reading the stream can take many seconds.」
-        let landed = carrier.landed();
-        are_received(&held, &landed).await;
-        let (received, unsaid) = carrier.received().await;
-        for why in unsaid {
-            eprintln!("laye-front: NATS does not say it was received: {why}");
-        }
-        let since: Vec<String> = received.into_iter().filter(|id| !landed.contains(id)).collect();
-        are_received(&held, &since).await;
-        for what in carrier.on_two_machines() {
-            eprintln!("laye-front: {what}");
-        }
-        // 「[Opus 5.6] What is not with its session a minute after its release says why, on its person's」
-        // 「[Opus 5.6] row and to who said it.」
-        for (news, not) in carrier.not(now()) {
-            let why = not.says(&news.to);
-            match held.not_yet(&news, &why, now()).await {
-                Ok(true) => eprintln!("laye-front: {} for {} is not handed on: {why}", news.id, news.to),
-                Ok(false) => {}
-                Err(e) => eprintln!(
-                    "laye-front: {} for {} is not handed on: {why}; that is not kept: {e}",
-                    news.id, news.to
-                ),
-            }
-        }
-    }
-}
-
-async fn are_received(held: &collected::Collections<'_, etcd::Etcd>, ids: &[String]) {
-    for id in ids {
-        match held.received(id).await {
-            Ok(true) => eprintln!("laye-front: {id} is with its session"),
-            Ok(false) => {}
-            Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
-        }
+        carrier.pass(&held, now, |what| eprintln!("laye-front: {what}")).await;
     }
 }
 

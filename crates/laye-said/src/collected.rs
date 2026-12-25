@@ -2192,7 +2192,7 @@ impl<K: Store> Collections<'_, K> {
     /// 「[Opus 5.6] Why `news`, as it was last read, is not with its agent: kept on it, so it goes from the」
     /// 「[Opus 5.6] row as the news does, and said by each Task of it to who sent it. False when nothing is」
     /// 「[Opus 5.6] written: its minute is not over, this laye said the same before, or it changed since.」
-    pub async fn not_yet(&self, news: &News, why: &str, now: u64) -> Result<bool, String> {
+    pub async fn not_yet(&self, news: &News, why: &str, since: u64, now: u64) -> Result<bool, String> {
         let released = news.until.saturating_sub(ON_THE_ROW);
         if now < released + SAID_AFTER || news.not_yet.get(self.laye).is_some_and(|n| n.why == why)
         {
@@ -2212,7 +2212,7 @@ impl<K: Store> Collections<'_, K> {
             self.laye.into(),
             NotYet {
                 why: why.into(),
-                since: stamp(now),
+                since: stamp(since),
             },
         );
         let held = Collected {

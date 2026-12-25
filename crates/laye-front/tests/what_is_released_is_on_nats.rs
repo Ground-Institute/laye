@@ -436,31 +436,19 @@ impl Released {
     }
 }
 
-/// 「[Opus 5.6] One pass, as laye-front does it each five seconds (lib.rs, carry), at `now`: what it」
-/// 「[Opus 5.6] wrote of what is not with its session.」
+/// 「[Opus 5.6] One pass of laye-front's own (carried.rs, pass), at `now`: what it wrote of what is not with」
+/// 「[Opus 5.6] its session.」
 async fn passes(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> usize {
     let (wrote, failed) = passes_and_says(carrier, held, now).await;
     assert_eq!(failed, Vec::<String>::new());
     wrote
 }
 
-/// 「[Opus 5.6] With what laye could not do or read in it.」
+/// 「[Opus 5.6] With what laye could not do or read in it. What is answered at once is here before the next.」
 async fn passes_and_says(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> (usize, Vec<String>) {
-    let mut failed = carrier.carry(held.kept, now).await;
-    // 「[Opus 5.6] What is answered at once is here before the pass is over.」
+    let passed = carrier.pass(held, || now, |_| {}).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let (received, unread) = carrier.received().await;
-    failed.extend(unread);
-    for id in received {
-        held.received(&id).await.unwrap();
-    }
-    let mut wrote = 0;
-    for (news, not) in carrier.not(now) {
-        if held.not_yet(&news, &not.says(&news.to), now).await.unwrap() {
-            wrote += 1;
-        }
-    }
-    (wrote, failed)
+    (passed.wrote, passed.failed)
 }
 
 // 「[Opus 5.6] The change-over: a new laye and a new mycelia.」
@@ -747,10 +735,10 @@ async fn who_sent_it_is_told_what_each_laye_found() {
         serde_json::from_slice::<laye_said::collected::News>(&news.first().unwrap().1.value).unwrap()
     };
     let first = read().await;
-    assert!(on_l.not_yet(&first, "ground's store did not take it", NOW + 60).await.unwrap());
+    assert!(on_l.not_yet(&first, "ground's store did not take it", NOW + 60, NOW + 60).await.unwrap());
     // 「[Opus 5.6] Two passes of one laye at once, a press and its own: the second read it before the first wrote.」
-    assert!(!on_l.not_yet(&first, "ground's store did not take it", NOW + 70).await.unwrap(), "written twice");
-    assert!(on_q.not_yet(&read().await, "NATS is disconnected", NOW + 65).await.unwrap());
+    assert!(!on_l.not_yet(&first, "ground's store did not take it", NOW + 70, NOW + 70).await.unwrap(), "written twice");
+    assert!(on_q.not_yet(&read().await, "NATS is disconnected", NOW + 65, NOW + 65).await.unwrap());
     let says = on_l.task(tasks.first().unwrap()).await.unwrap().unwrap().says;
     for one in ["ground's store did not take it", "NATS is disconnected"] {
         assert!(says.contains(one), "{one} is not in: {says}");

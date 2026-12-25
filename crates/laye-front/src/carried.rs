@@ -13,7 +13,7 @@ use async_nats::jetstream::stream::RawMessageErrorKind;
 use async_nats::jetstream::{self, stream};
 use laye_me::Keypair;
 use laye_said::Store;
-use laye_said::collected::{NEWS, News, ON_THE_ROW};
+use laye_said::collected::{Collections, NEWS, News, ON_THE_ROW};
 use serde::Deserialize;
 
 use crate::handed::{Handing, Not, Refusals};
@@ -357,6 +357,55 @@ impl Carrier {
         (received, failed)
     }
 
+    /// 「[Opus 5.6] One pass, as laye-front does it every five seconds and at each press: asks, reads what」
+    /// 「[Opus 5.6] was received, and says of the rest why it is not with its session. `log` is told each」
+    /// 「[Opus 5.6] thing as it happens.」
+    pub async fn pass<S: Store>(
+        &self,
+        held: &Collections<'_, S>,
+        now: impl Fn() -> u64 + Send + Sync,
+        log: impl Fn(&str) + Send + Sync,
+    ) -> Passed {
+        let mut passed = Passed::default();
+        for why in self.carry(held.kept, now()).await {
+            let why = format!("what was released is not on NATS yet: {why}");
+            log(&why);
+            passed.failed.push(why);
+        }
+        // 「[Opus 5.6] What was answered goes to etcd first: reading the stream can take many seconds.」
+        let landed = self.landed();
+        passed.failed.extend(marks(held, &landed, &log).await);
+        let (received, unsaid) = self.received().await;
+        for why in unsaid {
+            let why = format!("NATS does not say it was received: {why}");
+            log(&why);
+            passed.failed.push(why);
+        }
+        let since: Vec<String> = received.into_iter().filter(|id| !landed.contains(id)).collect();
+        passed.failed.extend(marks(held, &since, &log).await);
+        for what in self.on_two_machines() {
+            log(&what);
+        }
+        // 「[Opus 5.6] What is not with its session a minute after its release says why, on its person's」
+        // 「[Opus 5.6] row and to who said it.」
+        for (news, not) in self.not(now()) {
+            let why = not.says(&news.to);
+            match held.not_yet(&news, &why, now(), now()).await {
+                Ok(true) => {
+                    log(&format!("{} for {} is not handed on: {why}", news.id, news.to));
+                    passed.wrote += 1;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    let why = format!("{} for {} is not handed on: {why}; that is not kept: {e}", news.id, news.to);
+                    log(&why);
+                    passed.failed.push(why);
+                }
+            }
+        }
+        passed
+    }
+
     pub fn on_two_machines(&self) -> Vec<String> {
         self.handing.on_two_machines()
     }
@@ -379,6 +428,36 @@ impl Carrier {
             })
             .collect()
     }
+}
+
+/// 「[Opus 5.6] What came of one pass: of how many it was said anew why they are not with their session,」
+/// 「[Opus 5.6] and what laye could not do or read.」
+#[derive(Debug, Default)]
+pub struct Passed {
+    pub wrote: usize,
+    pub failed: Vec<String>,
+}
+
+/// 「[Opus 5.6] Each of `ids` is with its session: off the row, and said to who sent it. Why any is not」
+/// 「[Opus 5.6] marked so.」
+async fn marks<S: Store>(
+    held: &Collections<'_, S>,
+    ids: &[String],
+    log: &(impl Fn(&str) + Send + Sync),
+) -> Vec<String> {
+    let mut failed = Vec::new();
+    for id in ids {
+        match held.received(id).await {
+            Ok(true) => log(&format!("{id} is with its session")),
+            Ok(false) => {}
+            Err(why) => {
+                let why = format!("{id} is received, and is not marked so: {why}");
+                log(&why);
+                failed.push(why);
+            }
+        }
+    }
+    failed
 }
 
 #[cfg(test)]
