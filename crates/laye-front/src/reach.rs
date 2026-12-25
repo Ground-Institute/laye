@@ -9,6 +9,12 @@
 // 「[Fable 5.2] The model is QNTX's server/reach. The tablet is compiled in, written in the notation」
 // 「[Fable 5.2] QNTX's is written in. A line that does not read is an error and no skipped line. A path」
 // 「[Fable 5.2] no line names is ROOT's and nobody else's.」
+//
+// "but the tablet would be per deployer, not something we decide for everyone here"
+// "It should be private, owned by the node's deployment repository"
+//
+// 「[Fable 5.2] The tablet compiled in is the deployment's: its repository builds laye with its own」
+// 「[Fable 5.2] where laye's stands (flake.nix, withTablet). laye's own is for its tests and development.」
 
 use std::collections::BTreeMap;
 
@@ -28,7 +34,7 @@ pub const USER: &str = "USER";
 /// 「[Fable 5.2] widen or narrow a path without anybody deciding it.」
 pub const LEVELS: [&str; 3] = [ANYONE, ROOT, USER];
 
-/// 「[Fable 5.2] laye's tablet, compiled in.」
+/// 「[Fable 5.2] The tablet this laye was built with.」
 static TABLET: &str = include_str!("../tablet-of-reach");
 
 /// 「[Fable 5.2] What one line says of one path.」
@@ -55,8 +61,8 @@ pub struct Tablet {
     rows: BTreeMap<String, Row>,
 }
 
-/// 「[Fable 5.2] laye's own tablet, read. A tablet that does not read serves nothing: whoever」
-/// 「[Fable 5.2] starts laye is told the line.」
+/// 「[Fable 5.2] The tablet this laye was built with, read. A tablet that does not read serves」
+/// 「[Fable 5.2] nothing: whoever starts laye is told the line.」
 pub fn tablet() -> Result<Tablet, String> {
     read(TABLET)
 }
@@ -187,45 +193,6 @@ mod tests {
     }
 
     #[test]
-    fn layes_own_tablet_reads() {
-        assert_eq!(tablet().err(), None);
-    }
-
-    // 「[Fable 5.2] laye's router is written by hand, so nothing builds it from the tablet. This holds」
-    // 「[Fable 5.2] the two together from the router's side: every path under /laye/ that laye's」
-    // 「[Fable 5.2] source writes out is named by a line of its own, and not left to the line that」
-    // 「[Fable 5.2] holds the rest of /laye/ for ROOT.」
-    #[test]
-    fn every_path_under_laye_the_source_writes_out_has_its_own_line() {
-        let tablet = tablet().unwrap_or_default();
-        let sources = [
-            include_str!("lib.rs"),
-            include_str!("issuer.rs"),
-            include_str!("connectors.rs"),
-            include_str!("passkeys.rs"),
-            include_str!("mycelia_door.rs"),
-            include_str!("invitations.rs"),
-            include_str!("island.rs"),
-            include_str!("mail.rs"),
-        ];
-        let mut written = Vec::new();
-        for source in sources {
-            let mut rest = source;
-            while let Some((_, from)) = rest.split_once("\"/laye/") {
-                let Some((literal, after)) = from.split_once('"') else { break };
-                let path = format!("/laye/{}", literal.split('?').next().unwrap_or_default());
-                // 「[Fable 5.2] One that ends in a slash is the start of a path: asked with what follows.」
-                written.push(if path.ends_with('/') { format!("{path}x") } else { path });
-                rest = after;
-            }
-        }
-        assert!(written.len() > 20, "the source's paths were read: {written:?}");
-        for path in written {
-            assert_ne!(line_of(&tablet, &path), Some("/laye/"), "{path} has no line of its own");
-        }
-    }
-
-    #[test]
     fn a_line_says_who_reaches_each_path_it_names() {
         let read = read(
             "# a comment\n\nREACH is '/laye/a' '/laye/b'   of ROOT USER\nREACH is '/laye/c' of ANYONE\n",
@@ -283,5 +250,52 @@ mod tests {
         }
         let twice = read("REACH is '/laye/a' of ROOT\nREACH is '/laye/a' of USER\n");
         assert_eq!(twice.err(), Some(say("a-path-is-in-the-tablet-twice", &[("path", "/laye/a")])));
+    }
+}
+
+// "but the tablet would be per deployer, not something we decide for everyone here"
+/// 「[Fable 5.2] What holds of the tablet laye is built with, whoever wrote it. A deployment's build」
+/// 「[Fable 5.2] runs these on its own tablet and nothing else (flake.nix, withTablet).」
+#[cfg(test)]
+mod any_tablet {
+    use super::*;
+
+    #[test]
+    fn it_reads() {
+        assert_eq!(tablet().err(), None);
+    }
+
+    // 「[Fable 5.2] laye's router is written by hand, so nothing builds it from the tablet. This holds」
+    // 「[Fable 5.2] the two together from the router's side: every path under /laye/ that laye's」
+    // 「[Fable 5.2] source writes out is named by a line of its own, and not left to the line that」
+    // 「[Fable 5.2] holds the rest of /laye/ for ROOT.」
+    #[test]
+    fn every_path_under_laye_the_source_writes_out_has_its_own_line() {
+        let tablet = tablet().unwrap_or_default();
+        let sources = [
+            include_str!("lib.rs"),
+            include_str!("issuer.rs"),
+            include_str!("connectors.rs"),
+            include_str!("passkeys.rs"),
+            include_str!("mycelia_door.rs"),
+            include_str!("invitations.rs"),
+            include_str!("island.rs"),
+            include_str!("mail.rs"),
+        ];
+        let mut written = Vec::new();
+        for source in sources {
+            let mut rest = source;
+            while let Some((_, from)) = rest.split_once("\"/laye/") {
+                let Some((literal, after)) = from.split_once('"') else { break };
+                let path = format!("/laye/{}", literal.split('?').next().unwrap_or_default());
+                // 「[Fable 5.2] One that ends in a slash is the start of a path: asked with what follows.」
+                written.push(if path.ends_with('/') { format!("{path}x") } else { path });
+                rest = after;
+            }
+        }
+        assert!(written.len() > 20, "the source's paths were read: {written:?}");
+        for path in written {
+            assert_ne!(tablet.of(&path).map(|(named, _)| named), Some("/laye/"), "{path} has no line of its own");
+        }
     }
 }

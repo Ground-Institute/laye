@@ -236,23 +236,6 @@ mod tests {
         }
     }
 
-    // 「[Fable 5.2] A sigil whose path no line names would be ROOT's by the rest of /laye/, and absent」
-    // 「[Fable 5.2] from the document. Each has a line of its own.」
-    #[test]
-    fn the_tablet_names_every_path_a_sigil_answers_at() {
-        let tablet = tablet();
-        for signum in signa() {
-            for sigil in &signum.sigils {
-                assert_eq!(
-                    tablet.of(sigil.http.path).map(|(named, _)| named),
-                    Some(sigil.http.path),
-                    "{}",
-                    named(signum.name, sigil.name)
-                );
-            }
-        }
-    }
-
     #[test]
     fn a_sigil_is_found_by_its_method_and_its_path_alone() {
         assert_eq!(at("GET", "/laye/invitations/joined"), Some((INVITATIONS, JOINED)));
@@ -288,5 +271,29 @@ mod tests {
         assert_eq!(paths.len(), tablet.paths().len());
         assert_eq!(paths["/laye/challenge"]["x-laye-reach"], json!(["ANYONE"]));
         assert_eq!(paths["/laye/openapi.json"]["x-laye-reach"], json!(["ROOT"]));
+    }
+}
+
+// "but the tablet would be per deployer, not something we decide for everyone here"
+/// 「[Fable 5.2] What holds of the tablet laye is built with, whoever wrote it (flake.nix, withTablet).」
+#[cfg(test)]
+mod any_tablet {
+    use super::*;
+
+    // 「[Fable 5.2] A sigil whose path no line names would be ROOT's by the rest of /laye/, and absent」
+    // 「[Fable 5.2] from the document. Each has a line of its own.」
+    #[test]
+    fn the_tablet_names_every_path_a_sigil_answers_at() {
+        let tablet = crate::reach::tablet().unwrap_or_default();
+        for signum in signa() {
+            for sigil in &signum.sigils {
+                assert_eq!(
+                    tablet.of(sigil.http.path).map(|(named, _)| named),
+                    Some(sigil.http.path),
+                    "{}",
+                    named(signum.name, sigil.name)
+                );
+            }
+        }
     }
 }

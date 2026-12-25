@@ -1,4 +1,11 @@
-# TABLET OF REACH — laye's own.
+# TABLET OF REACH — laye's own, for its tests and development. NOT FOR A REAL DEPLOYMENT.
+#
+# "but the tablet would be per deployer, not something we decide for everyone here"
+# "It should be private, owned by the node's deployment repository"
+#
+# 「[Fable 5.2] A laye's Tablet of Reach is its deployment repository's: that repository builds laye」
+# 「[Fable 5.2] with its own tablet at this path, compiled in (flake.nix, withTablet), as a QNTX」
+# 「[Fable 5.2] node's deployment builds QNTX with its own.」
 #
 # "just give laye it's own tablet"
 # "like what QNTX does"
