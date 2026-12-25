@@ -4,7 +4,7 @@
 # "make it so i get to see a screenshot of the screen"
 # "make sure it has serious ci. ilike QNTX app does"
 let
-  inherit (import ./shared/page.nix) bindgen bun;
+  inherit (import ./shared/page.nix) bun;
   rust = targets: components: {
     id = "rust";
     uses = "dtolnay/rust-toolchain@stable";
@@ -27,8 +27,7 @@ in
     workflow_dispatch = { };
   };
   jobs = {
-    # 「[Fable 5.2] The workspace answers for itself, the scene builds for the browser, and」
-    # 「[Fable 5.2] every workflow is what its nix says.」
+    # 「[Fable 5.2] The workspace answers for itself, and every workflow is what its nix says.」
     checks = {
       runs-on = "ubuntu-latest";
       steps = [
@@ -64,12 +63,7 @@ in
         }
         {
           name = "Every crate's tests";
-          run = "cargo test --workspace --exclude laye-scene";
-        }
-        {
-          name = "The scene answers for every warning";
-          env.RUSTFLAGS = ''--cfg getrandom_backend="wasm_js"'';
-          run = "cargo clippy --target wasm32-unknown-unknown -p laye-scene -- -D warnings";
+          run = "cargo test --workspace";
         }
         { uses = "cachix/install-nix-action@v31"; }
         {
@@ -83,19 +77,15 @@ in
       ];
     };
 
-    # 「[Fable 5.2] The page as a phone shows it, photographed: the stranger screen, the light」
-    # 「[Fable 5.2] becoming the symbol, and the symbol locked.」
+    # 「[Fable 5.2] The page as a phone shows it, photographed: the stranger screen, and a question asked.」
     screens = {
       runs-on = "ubuntu-latest";
       steps = [
         { uses = "actions/checkout@v5"; }
-        (rust "wasm32-unknown-unknown" null)
-        (cache "scene")
-        (bindgen "x86_64-unknown-linux-musl")
         (bun "linux-x64")
         {
-          name = "The scene, into the page";
-          run = "app/scene.sh";
+          name = "The page";
+          run = "app/page.sh";
         }
         {
           name = "Photograph the screen";
@@ -106,7 +96,6 @@ in
             until curl -s 127.0.0.1:9333/json/version >/dev/null; do sleep 0.5; done
             mkdir -p screens
             node app/ci/screens.mjs 9333 http://127.0.0.1:8932/web/index.html 8000:screens/laye.png
-            node app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/known.html 4000:screens/becoming.png 30000:screens/known.png
             node app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/asked.html 3000:screens/asked.png
           '';
         }

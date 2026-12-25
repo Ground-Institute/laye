@@ -32,13 +32,3 @@ string_slice = "deny"
 [workspace.dependencies]
 sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "48ee52675b92a404386d4deec7dfe933e336ea2c" }
 thiserror = "2"
-
-# The scene a phone downloads before it shows anything: small over fast.
-[profile.scene]
-inherits = "release"
-opt-level = "z"
-lto = true
-codegen-units = 1
-strip = true
-debug = false
-panic = "abort"
