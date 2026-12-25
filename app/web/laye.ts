@@ -324,7 +324,7 @@ function press(words: string, quiet: boolean, then: () => Promise<void>) {
   return button;
 }
 
-// One drawing at a time.
+// 「[Fable 5.2] One drawing at a time.」
 let drawing: Promise<void> = Promise.resolve();
 const drawn = () => (drawing = drawing.then(draw, draw));
 
