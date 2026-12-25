@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::{Op, Store};
+use crate::{Op, Stays, Store};
 
 /// Whose a key is: `/keys/<did>`.
 pub const KEYS: &str = "/keys/";
@@ -154,7 +154,10 @@ impl<K: Store> Devices<'_, K> {
             .kept
             .txn(
                 &[(&at_user, 0)],
-                vec![Op::Put(at_user.clone(), record), Op::Put(at_code, pointer)],
+                vec![
+                    Op::Put(at_user.clone(), record, Stays::For(WAITS)),
+                    Op::Put(at_code, pointer, Stays::For(WAITS)),
+                ],
             )
             .await
         {
@@ -250,7 +253,11 @@ impl<K: Store> Devices<'_, K> {
             .kept
             .txn(
                 &[(&at, revision)],
-                vec![Op::Put(at.clone(), record), Op::Put(key, kept)],
+                vec![
+                    Op::Put(at.clone(), record, Stays::For(WAITS)),
+                    // 「[Opus 5.6] A person said this key is theirs: that stands until they say it is not.」
+                    Op::Put(key, kept, Stays::UntilTakenOut),
+                ],
             )
             .await
         {

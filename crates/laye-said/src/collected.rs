@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::governance::{say, together};
-use crate::{Op, Store};
+use crate::{A_DAY, A_WEEK, Op, Stays, Store};
 use crate::{devices, people};
 use sacred_error::Error;
 
@@ -416,14 +416,38 @@ pub struct Turning {
 // "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
 pub const STANDS_ANSWERED: u64 = 25 * 60;
 
+/// 「[Opus 5.6] How long a turn is taken to run without its node saying that it ended.」
+pub const RUNS: u64 = A_DAY;
+
 /// 「[Fable 5.2] How much of an answer is kept with the collection: the island shows its first sentence.」
 const ANSWER_KEPT: usize = 600;
 
 impl Collected {
     /// 「[Fable 5.2] Without the turns that ended longer ago than STANDS_ANSWERED.」
+    ///
+    /// "from 13 December, which has hung for 12 days."
+    /// 「[Opus 5.6] Nor one that was let go longer ago than RUNS and never said to have ended: the node」
+    /// 「[Opus 5.6] that ran it ended first.」
     pub fn without_gone(&mut self, now: u64) {
-        self.turning
-            .retain(|t| t.ended.is_empty() || secs(&t.ended) + STANDS_ANSWERED > now);
+        self.turning.retain(|t| {
+            if t.ended.is_empty() {
+                secs(&t.since) + RUNS > now
+            } else {
+                secs(&t.ended) + STANDS_ANSWERED > now
+            }
+        });
+    }
+
+    // "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
+    /// 「[Opus 5.6] What waits on a person stays until they let it go. With nothing waiting the row says」
+    /// 「[Opus 5.6] when its agent was last delivered to, and what turn runs: a day of that is enough. A」
+    /// 「[Opus 5.6] time a person held it to is theirs, and the row outlasts it by that day.」
+    pub fn stays(&self, now: u64) -> Stays {
+        if self.waiting.is_empty() {
+            Stays::until(secs(&self.held_until).max(now) + A_DAY, now)
+        } else {
+            Stays::UntilTakenOut
+        }
     }
 }
 
@@ -441,6 +465,15 @@ pub struct Tasked {
 }
 
 impl Tasked {
+    /// 「[Opus 5.6] As long as what it is of waits on a person; past that, a week to be asked after.」
+    pub fn stays(&self) -> Stays {
+        if self.state == "TASK_STATE_INPUT_REQUIRED" {
+            Stays::UntilTakenOut
+        } else {
+            Stays::For(A_WEEK)
+        }
+    }
+
     /// 「[Opus 5.5] The Task, in A2A 1.0's ProtoJSON, as laye answers with it.」
     pub fn a2a(&self) -> Value {
         json!({
@@ -519,6 +552,12 @@ const STANDS_BY: u64 = 600;
 const STANDS_FOR: u64 = 2 * STANDS_BY + 60;
 
 impl News {
+    /// 「[Opus 5.6] Past its time it waits again (waits_again), so it outlasts that by a week: a laye」
+    /// 「[Opus 5.6] that is down that long loses nothing of it.」
+    fn stays(&self, now: u64) -> Stays {
+        Stays::until(self.until + A_WEEK, now)
+    }
+
     /// 「[Opus 5.6] Why it is not with its agent, each reason once, with the first it was found.」
     fn not_with_its_agent(&self, now: u64) -> Option<String> {
         let mut since: BTreeMap<&str, &str> = BTreeMap::new();
@@ -984,7 +1023,9 @@ impl<K: Store> Collections<'_, K> {
         let mut ops = vec![Op::Delete(one.clone())];
         for part in &mut parts {
             part.settle();
-            ops.push(Op::Put(self.key(did, &part.id), to_json(part)?));
+            // 「[Opus 5.6] Counted from its last delivery, which was before now: it never goes too soon.」
+            let stays = part.stays(secs(&part.delivered));
+            ops.push(Op::Put(self.key(did, &part.id), to_json(part)?, stays));
         }
         // Taken apart by another laye in between: it is apart either way.
         self.kept.txn(&[(&one, kv.mod_revision)], ops).await?;
@@ -1121,8 +1162,8 @@ impl<K: Store> Collections<'_, K> {
                 did: did.into(),
             };
             let ops = vec![
-                Op::Put(key.clone(), to_json(&held)?),
-                Op::Put(format!("{TASKS}{task}"), to_json(&tasked)?),
+                Op::Put(key.clone(), to_json(&held)?, held.stays(now)),
+                Op::Put(format!("{TASKS}{task}"), to_json(&tasked)?, tasked.stays()),
             ];
             if self.kept.txn(&[(&key, revision)], ops).await? {
                 return Ok(tasked);
@@ -1201,7 +1242,7 @@ impl<K: Store> Collections<'_, K> {
                 .kept
                 .txn(
                     &[(&key, revision)],
-                    vec![Op::Put(key.clone(), to_json(&held)?)],
+                    vec![Op::Put(key.clone(), to_json(&held)?, held.stays(now))],
                 )
                 .await?
             {
@@ -1413,6 +1454,7 @@ impl<K: Store> Collections<'_, K> {
                             ops.push(Op::Put(
                                 other.key.clone(),
                                 to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
+                                other.c.stays(now),
                             ));
                             unchanged.push((other.key, other.revision));
                         }
@@ -1423,6 +1465,7 @@ impl<K: Store> Collections<'_, K> {
             ops.push(Op::Put(
                 key.clone(),
                 to_json(&held).map_err(|why| not_written(&held.to, why))?,
+                held.stays(now),
             ));
             let unchanged: Vec<(&str, i64)> =
                 unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
@@ -1515,6 +1558,7 @@ impl<K: Store> Collections<'_, K> {
         Ok(vec![Op::Put(
             format!("{ASKED}{id}"),
             to_json(&answered).map_err(|why| not_written(&to, why))?,
+            Stays::For(A_WEEK),
         )])
     }
 
@@ -1555,7 +1599,7 @@ impl<K: Store> Collections<'_, K> {
         let key = self.key(did, &held.id);
         if self
             .kept
-            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), to_json(&held)?)])
+            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), to_json(&held)?, held.stays(now))])
             .await?
         {
             return Ok(said);
@@ -1630,11 +1674,11 @@ impl<K: Store> Collections<'_, K> {
                 by: "its terminal".into(),
                 at: stamp(now),
             };
-            let mut ops = vec![Op::Put(format!("{ASKED}{id}"), to_json(&answered)?)];
+            let mut ops = vec![Op::Put(format!("{ASKED}{id}"), to_json(&answered)?, Stays::For(A_WEEK))];
             ops.push(if k.c.waiting.is_empty() && k.c.turning.is_empty() {
                 Op::Delete(k.key.clone())
             } else {
-                Op::Put(k.key.clone(), to_json(&k.c)?)
+                Op::Put(k.key.clone(), to_json(&k.c)?, k.c.stays(now))
             });
             if self.kept.txn(&[(&k.key, k.revision)], ops).await? {
                 return Ok(true);
@@ -1702,7 +1746,11 @@ impl<K: Store> Collections<'_, K> {
                 ..Turning::default()
             });
         }
-        let mut ops = vec![Op::Put(format!("{NEWS}{id}"), to_json(&news)?)];
+        let mut ops = vec![Op::Put(
+            format!("{NEWS}{id}"),
+            to_json(&news)?,
+            news.stays(now),
+        )];
         // 「[Opus 5.6] What a node asks has no Task. Two of them wrote the same key in one」
         // 「[Opus 5.6] transaction, which etcd refuses.」
         for one in going.iter().filter(|s| !s.task.is_empty()) {
@@ -1789,7 +1837,8 @@ impl<K: Store> Collections<'_, K> {
         });
         tasked.state = state.into();
         tasked.says = says.into();
-        Ok(Op::Put(format!("{TASKS}{}", one.task), to_json(&tasked)?))
+        let stays = tasked.stays();
+        Ok(Op::Put(format!("{TASKS}{}", one.task), to_json(&tasked)?, stays))
     }
 
     // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
@@ -1889,7 +1938,7 @@ impl<K: Store> Collections<'_, K> {
             waiting.append(&mut held.waiting);
             held.waiting = waiting;
             held.settle();
-            ops.push(Op::Put(key.clone(), to_json(&held)?));
+            ops.push(Op::Put(key.clone(), to_json(&held)?, held.stays(news.until)));
             if self.kept.txn(&[(at, read), (&key, revision)], ops).await? {
                 return Ok(());
             }
@@ -1976,7 +2025,7 @@ impl<K: Store> Collections<'_, K> {
             if let Ok(value) = to_json(&held)
                 && let Err(e) = self
                     .kept
-                    .txn(&[(&key, revision)], vec![Op::Put(key.clone(), value)])
+                    .txn(&[(&key, revision)], vec![Op::Put(key.clone(), value, held.stays(now))])
                     .await
             {
                 eprintln!("laye-front: that delivering to {did} failed was not kept: {e}");
@@ -2004,7 +2053,7 @@ impl<K: Store> Collections<'_, K> {
         self.kept
             .txn(
                 &[],
-                vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?)],
+                vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?, tasked.stays())],
             )
             .await?;
         // 「[Fable 5.2] The release this Task was part of ended here: it stands with what the agent answered.」
@@ -2029,7 +2078,7 @@ impl<K: Store> Collections<'_, K> {
                     .kept
                     .txn(
                         &[(&kept.key, kept.revision)],
-                        vec![Op::Put(kept.key.clone(), to_json(&kept.c)?)],
+                        vec![Op::Put(kept.key.clone(), to_json(&kept.c)?, kept.c.stays(now))],
                     )
                     .await?
                 {
@@ -2310,7 +2359,7 @@ impl<K: Store> Collections<'_, K> {
             .not_with_its_agent(now)
             .unwrap_or_else(|| say("delivered", &[("agent", &news.to)]));
         let key = format!("{NEWS}{}", news.id);
-        let mut ops = vec![Op::Put(key.clone(), to_json(&news)?)];
+        let mut ops = vec![Op::Put(key.clone(), to_json(&news)?, news.stays(now))];
         for task in &news.tasks {
             let one = Said {
                 task: task.clone(),

@@ -13,7 +13,7 @@ use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::etcd::{Etcd, Op};
+use crate::etcd::{Etcd, Op, Stays};
 use crate::issuer::{self, Laye, Said, form, hash, json, random_hex, refused};
 
 /// A connector, by its client id: its did:key.
@@ -337,7 +337,7 @@ pub async fn login(
         return refused(500, "server_error", laye_said::governance::say("the-code-was-not-written", &[]));
     };
     match etcd
-        .txn(&[], vec![Op::Put(format!("{CODES}{}", hash(&code)), value)])
+        .txn(&[], vec![Op::Put(format!("{CODES}{}", hash(&code)), value, Stays::For(CODE_LIFE))])
         .await
     {
         Ok(true) => {}
@@ -511,7 +511,7 @@ async fn by_code(
         person: held.person.clone(),
         until: laye.now + CAME_LIFE,
     }) {
-        ops.push(Op::Put(format!("{CAME}{}", hash(code)), came));
+        ops.push(Op::Put(format!("{CAME}{}", hash(code)), came, Stays::For(CAME_LIFE)));
     }
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
@@ -595,7 +595,7 @@ async fn by_refresh(
             laye_said::governance::say("the-spent-refresh-token-was-not-written", &[]),
         ));
     };
-    ops.push(Op::Put(key.clone(), value));
+    ops.push(Op::Put(key.clone(), value, Stays::until(held.until, laye.now)));
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
             eprintln!(
@@ -647,8 +647,8 @@ fn issue(
     let refresh_hash = hash(&refresh);
     let mut ops = Vec::new();
     if let (Ok(a), Ok(r)) = (serde_json::to_vec(&access), serde_json::to_vec(&renewed)) {
-        ops.push(Op::Put(format!("{TOKENS}{}", hash(&token)), a));
-        ops.push(Op::Put(format!("{REFRESH}{refresh_hash}"), r));
+        ops.push(Op::Put(format!("{TOKENS}{}", hash(&token)), a, Stays::For(TOKEN_LIFE)));
+        ops.push(Op::Put(format!("{REFRESH}{refresh_hash}"), r, Stays::For(REFRESH_LIFE)));
     }
     let answer = serde_json::json!({
         "access_token": token,
@@ -690,7 +690,7 @@ async fn revoke_after(etcd: &Etcd, mut next: Option<String>, now: u64) -> usize 
             break;
         };
         let ops = vec![
-            Op::Put(key.clone(), value),
+            Op::Put(key.clone(), value, Stays::until(held.until, now)),
             Op::Delete(format!("{TOKENS}{}", held.access)),
         ];
         if let Err(why) = etcd.txn(&[], ops).await {

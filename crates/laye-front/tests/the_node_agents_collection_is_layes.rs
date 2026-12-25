@@ -663,7 +663,8 @@ async fn what_was_kept_as_one_is_taken_apart_and_nothing_that_waited_is_lost() {
             &[],
             vec![laye_front::etcd::Op::Put(
                 key.clone(),
-                one.to_string().into_bytes()
+                one.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
             )]
         )
         .await
@@ -803,7 +804,7 @@ async fn what_waits_is_a_persons_by_any_route_of_their_user() {
         laye: LAYE,
     };
     let put =
-        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec());
+        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec(), laye_front::etcd::Stays::UntilTakenOut);
     kv.txn(
         &[],
         vec![
@@ -1116,7 +1117,7 @@ async fn what_more_waits_for_an_agent_asks_etcd_nothing_more_of_who_it_waits_on(
         laye: LAYE,
     };
     let put =
-        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec());
+        |key: &str, id: &str| laye_front::etcd::Op::Put(key.to_string(), id.as_bytes().to_vec(), laye_front::etcd::Stays::UntilTakenOut);
     kv.txn(
         &[],
         vec![
@@ -1244,4 +1245,103 @@ async fn an_activity_pressed_off_the_phone_is_kept_as_off() {
     assert_eq!(key, &format!("{OVER}{}", "bb".repeat(32)));
     let kept: Over = serde_json::from_slice(&kept.value).unwrap();
     assert_eq!((kept.phone, kept.at), (phone, 200));
+}
+
+// "from 13 December, which has hung for 12 days."
+// "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
+/// 「[Opus 5.6] What was let go to a node that never says its turn ended is on no phone a day later, and」
+/// 「[Opus 5.6] etcd itself takes out a row whose time is over, with nobody asking it to.」
+#[tokio::test]
+async fn a_row_goes_by_itself_once_its_time_is_over() {
+    use laye_front::etcd::{Op, Stays};
+    let etcd = etcd("over").await;
+    let kv = store(&etcd.at);
+    let one = |key: &str, stays| Op::Put(key.to_string(), b"1".to_vec(), stays);
+    assert!(
+        kv.txn(
+            &[],
+            vec![
+                one("/asked/short", Stays::For(2)),
+                one("/asked/long", Stays::For(3600)),
+                one("/keys/kept", Stays::UntilTakenOut),
+            ],
+        )
+        .await
+        .unwrap()
+    );
+    assert!(kv.get("/asked/short").await.unwrap().is_some());
+    let mut left = 60;
+    while kv.get("/asked/short").await.unwrap().is_some() && left > 0 {
+        left -= 1;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert!(kv.get("/asked/short").await.unwrap().is_none(), "etcd holds it 30 seconds past its 2");
+    assert!(kv.get("/asked/long").await.unwrap().is_some());
+    assert!(kv.get("/keys/kept").await.unwrap().is_some());
+    // 「[Opus 5.6] One that is not done puts nothing.」
+    assert!(!kv.txn(&[("/keys/kept", 0)], vec![one("/asked/none", Stays::For(3600))]).await.unwrap());
+    assert!(kv.get("/asked/none").await.unwrap().is_none());
+}
+
+/// 「[Opus 5.6] A turn runs for a day at the most, and what waits on a person has no end.」
+#[test]
+fn a_turn_nobody_ends_runs_for_a_day() {
+    use laye_front::etcd::Stays;
+    const DAY: u64 = 24 * 3600;
+    let mut held = laye_front::collected::Collected {
+        turning: vec![laye_front::collected::Turning {
+            since: laye_front::collected::stamp(T0),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(held.stays(T0), Stays::For(DAY));
+    // 「[Opus 5.6] Held to a time with nothing in it, the hold is there until then.」
+    held.held_until = laye_front::collected::stamp(T0 + 3 * DAY);
+    assert_eq!(held.stays(T0), Stays::For(4 * DAY));
+    held.held_until = String::new();
+    held.without_gone(T0 + DAY - 1);
+    assert_eq!(held.turning.len(), 1);
+    held.without_gone(T0 + DAY);
+    assert!(held.turning.is_empty());
+    held.waiting.push(laye_front::collected::Said::default());
+    assert_eq!(held.stays(T0), Stays::UntilTakenOut);
+}
+
+// "but why does etcd think we need to keep it there for so long?"
+/// 「[Opus 5.6] The rows from before are given an end once, and one that waits on a person none.」
+#[tokio::test]
+async fn an_old_row_is_given_its_end_and_what_waits_none() {
+    use laye_front::etcd::{Op, Stays};
+    let etcd = etcd("old").await;
+    let kv = store(&etcd.at);
+    let old = |key: String, value: serde_json::Value| Op::Put(key, value.to_string().into_bytes(), Stays::UntilTakenOut);
+    let empty = laye_front::collected::Collected::default();
+    let waits = laye_front::collected::Collected {
+        waiting: vec![laye_front::collected::Said::default()],
+        ..Default::default()
+    };
+    // 「[Opus 5.6] More of them than one page holds, each with nothing in it.」
+    for some in (0..150).collect::<Vec<_>>().chunks(50) {
+        let rows = some.iter().map(|n| old(format!("/collected/{LAYE}/{LAMPLIGHTER}/{n:03}"), serde_json::json!(empty)));
+        assert!(kv.txn(&[], rows.collect()).await.unwrap());
+    }
+    let waiting = format!("/collected/{LAYE}/{LAMPLIGHTER}/waits");
+    let nodes = "/collected/did:key:z6MkANode/did:key:z6MkAnAgent".to_string();
+    let rows = vec![
+        old(waiting.clone(), serde_json::json!(waits)),
+        old(nodes.clone(), serde_json::json!({ "a node's own": "row" })),
+        old("/asked/one".into(), serde_json::json!({})),
+    ];
+    assert!(kv.txn(&[], rows).await.unwrap());
+    let before = kv.get(&waiting).await.unwrap().unwrap().mod_revision;
+
+    let (given, failed) = laye_front::old_rows::end(&kv, LAYE, T0).await;
+    assert_eq!((given, failed), (151, vec![]));
+    let left: Vec<String> = kv.without_end("/").await.unwrap().into_iter().map(|(key, _)| key).collect();
+    assert_eq!(left, [nodes, waiting.clone()], "what waits stays, and a node's row is the node's");
+    assert_eq!(kv.get(&waiting).await.unwrap().unwrap().mod_revision, before, "what waits was not touched");
+    let one = kv.get(&format!("/collected/{LAYE}/{LAMPLIGHTER}/000")).await.unwrap().unwrap();
+    assert_eq!(serde_json::from_slice::<laye_front::collected::Collected>(&one.value).unwrap(), empty);
+    assert_eq!(laye_front::old_rows::end(&kv, LAYE, T0).await, (0, vec![]), "and it is done once");
 }

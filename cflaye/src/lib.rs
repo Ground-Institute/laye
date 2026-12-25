@@ -276,7 +276,7 @@ impl Peer {
         // 「[Opus 5.5] behind C, and C writes nothing of it.」
         // 「[Opus 5.5] What C did not do is not taken either: it is asked again as it was.」
         if matches!(answer, said::Answer::Said(..))
-            && let Err(refused) = said::took(&kept, &signed).await
+            && let Err(refused) = said::took(&kept, &signed, now).await
         {
             return answered(refused);
         }
@@ -453,6 +453,18 @@ impl DurableObject for Peer {
             state,
             env,
             held: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    // "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
+    /// 「[Opus 5.6] C wakes to take out what is over. What it could not is said, and Cloudflare asks again.」
+    async fn alarm(&self) -> Result<Response> {
+        match kept::InStorage(self.state.storage()).take_out_over().await {
+            Ok(out) => Response::ok(format!("{out} taken out")),
+            Err(why) => {
+                worker::console_error!("cflaye: what is over was not all taken out: {why}");
+                Err(worker::Error::RustError(why))
+            }
         }
     }
 

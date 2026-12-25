@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::etcd::{Etcd, Op};
+use crate::etcd::{Etcd, Op, Stays};
 use crate::jwt;
 
 /// Where a passkey is kept, by its credential id in base64url: `/passkeys/<id>`.
@@ -523,10 +523,10 @@ impl Passkeys {
         };
         let at = format!("{PASSKEYS}{}", B64URL.encode(id));
         let value = serde_json::to_vec(&kept).map_err(|e| (500, e.to_string()))?;
-        let mut ops = vec![Op::Put(at.clone(), value)];
+        let mut ops = vec![Op::Put(at.clone(), value, Stays::UntilTakenOut)];
         if let Some(shown) = shown {
             let shown = serde_json::to_vec(&*shown).map_err(|e| (500, e.to_string()))?;
-            ops.push(Op::Put(format!("{PEOPLE}{}", kept.person), shown));
+            ops.push(Op::Put(format!("{PEOPLE}{}", kept.person), shown, Stays::UntilTakenOut));
         }
         match self.etcd.txn(&[(&at, 0)], ops).await {
             Ok(true) => Ok(kept),
@@ -670,7 +670,7 @@ impl Passkeys {
                 .etcd
                 .txn(
                     &[(&at, held.mod_revision)],
-                    vec![Op::Put(at.clone(), value)],
+                    vec![Op::Put(at.clone(), value, Stays::UntilTakenOut)],
                 )
                 .await
             {

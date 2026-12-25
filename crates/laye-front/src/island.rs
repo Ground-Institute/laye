@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 
 use crate::apns::{Apns, Said};
 use crate::collected::{Collected, Collections, STANDS_ANSWERED, Turning};
-use crate::etcd::{Etcd, Op};
+use crate::etcd::{Etcd, Op, Stays};
+use laye_said::A_DAY;
 use laye_said::people;
 
 /// The tokens a person's phones start Live Activities by: `/island/phones/<person>/<token>`.
@@ -123,6 +124,7 @@ pub async fn pressed_off(
         ops.push(Op::Put(
             format!("{OVER}{token}"),
             serde_json::to_vec(&over).map_err(|e| e.to_string())?,
+            Stays::For(OVER_FOR),
         ));
     }
     if ops.is_empty() {
@@ -167,7 +169,8 @@ pub async fn keep(
         if handed.gone {
             Op::Delete(key)
         } else {
-            Op::Put(key, b"{}".to_vec())
+            // 「[Opus 5.6] Until the app or Apple says the phone is gone.」
+            Op::Put(key, b"{}".to_vec(), Stays::UntilTakenOut)
         }
     } else {
         let key = format!("{STANDS}{token}");
@@ -195,7 +198,11 @@ pub async fn keep(
                 shows,
                 since,
             };
-            Op::Put(key, serde_json::to_vec(&stands).map_err(|e| e.to_string())?)
+            Op::Put(
+                key,
+                serde_json::to_vec(&stands).map_err(|e| e.to_string())?,
+                Stays::For(A_DAY),
+            )
         }
     };
     held.kept.txn(&[], vec![op]).await.map(|_| ())
@@ -1155,7 +1162,7 @@ pub async fn show(
                 Ok(_) => {
                     if let Err(why) = held
                         .kept
-                        .txn(&[], vec![Op::Put(started, now.to_string().into_bytes())])
+                        .txn(&[], vec![Op::Put(started, now.to_string().into_bytes(), Stays::For(ANSWERED))])
                         .await
                     {
                         failed.push(why);
@@ -1244,7 +1251,7 @@ pub async fn show(
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
                     Ok(v) => {
-                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v)]).await {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v, Stays::For(A_DAY))]).await {
                             failed.push(why);
                         }
                     }
