@@ -1120,3 +1120,39 @@ async fn what_a_person_approved_does_not_ask_them_again() {
     assert!(for_keeper(&held).await[0].waiting.is_empty());
     assert!(kv.under(NEWS).await.unwrap().is_empty());
 }
+
+// "right, but i dont see it as a live activity, which is what i expect to see."
+//
+// 「[Opus 5.6] A cancel takes the activity off the phone, and laye keeps that it did: the token the app hands」
+// 「[Opus 5.6] once more as it is pressed stands for nothing, and another person's activity is left as it is.」
+#[tokio::test]
+async fn an_activity_pressed_off_the_phone_is_kept_as_off() {
+    use laye_front::island::{Handed, OVER, Over, keep, pressed_off, waits_on};
+    let etcd = etcd("pressed-off").await;
+    let kv = store(&etcd.at);
+    let held = Collections {
+        kept: &kv,
+        laye: LAYE,
+    };
+    let phone = "aa".repeat(32);
+    let handed = |token: &str, person: &str| Handed {
+        token: token.repeat(32),
+        waits: waits_on(person),
+        phone: phone.clone(),
+        gone: false,
+    };
+    keep(&held, "one", &handed("bb", "one"), 100).await.unwrap();
+    keep(&held, "another", &handed("cc", "another"), 100)
+        .await
+        .unwrap();
+
+    pressed_off(&held, "one", 200).await.unwrap();
+    keep(&held, "one", &handed("bb", "one"), 201).await.unwrap();
+
+    let over = kv.under(OVER).await.unwrap();
+    assert_eq!(over.len(), 1, "one was pressed off, and one alone");
+    let (key, kept) = &over[0];
+    assert_eq!(key, &format!("{OVER}{}", "bb".repeat(32)));
+    let kept: Over = serde_json::from_slice(&kept.value).unwrap();
+    assert_eq!((kept.phone, kept.at), (phone, 200));
+}

@@ -1093,6 +1093,16 @@ async fn as_person(
             )
             .await;
             if (200..300).contains(&status) {
+                // 「[Opus 5.6] Done, whatever becomes of this: what is not kept here is said, and the press stands.」
+                if pressed_in == "the island"
+                    && island::leaves(act)
+                    && let Err(why) = island::pressed_off(&held, &who.person, now()).await
+                {
+                    eprintln!(
+                        "laye-front: {} pressed {act}, and that their activity is off the phone was not kept: {why}",
+                        who.route
+                    );
+                }
                 return Some(json(code(status), answered.to_string()));
             }
             let failure = received_and_passed(
