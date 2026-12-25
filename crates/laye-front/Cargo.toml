@@ -38,6 +38,14 @@ p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "st
 rustls = { version = "=0.23.42", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "=1.0.9"
+# 「[Opus 5.5] remote-notification-service's contract, spoken as Connect (rns.rs).」
+prost = "=0.14.4"
+prost-types = "=0.14.4"
+
+[build-dependencies]
+prost-build = "=0.14.4"
+# 「[Opus 5.5] The contract compiled in Rust, with the google/protobuf files it imports: no builder needs protoc.」
+protox = "=0.10.0"
 
 [dev-dependencies]
 futures = "=0.3.32"

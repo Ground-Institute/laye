@@ -228,6 +228,7 @@ async fn laye(name: &str, etcd: &str, roots: Vec<String>, signers: Vec<String>) 
             provenance: None,
             c: None,
             nats: None,
+            rns: None,
         },
         laye_me::fresh(),
     )

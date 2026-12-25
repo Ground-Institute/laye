@@ -31,6 +31,7 @@ pub mod itself;
 mod mail;
 pub mod mycelia_door;
 pub mod passkeys;
+pub mod rns;
 pub mod roots;
 pub mod users;
 pub mod watched;
@@ -131,6 +132,10 @@ pub struct Config {
     /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents」
     /// 「[Fable 5.2] (carried.rs). None leaves it on the row.」
     pub nats: Option<carried::NatsAt>,
+    // "utlimately it needs to be remote notification service"
+    /// 「[Opus 5.5] remote-notification-service, which starts an activity on the person's phone for what a」
+    /// 「[Opus 5.5] session asks them, and ends it (rns.rs). None starts nothing through it.」
+    pub rns: Option<rns::RnsAt>,
 }
 
 /// "yes, i want the live activity, its the point, an agent could know this"
@@ -234,6 +239,8 @@ struct Inner {
     c: Option<c_first::C>,
     /// 「[Fable 5.2] The person's NATS, handed what is released.」
     carrier: Option<carried::Carrier>,
+    /// 「[Opus 5.5] remote-notification-service, by its contract.」
+    rns: Option<rns::Rns>,
 }
 
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
@@ -296,6 +303,16 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         ),
         None => None,
     };
+    let rns = match config.rns.as_ref() {
+        Some(at) => Some(rns::Rns::new(at).map_err(|why| {
+            laye_peer::error(
+                "rns",
+                "laye does not reach remote-notification-service",
+                why,
+            )
+        })?),
+        None => None,
+    };
     let carrier = match config.nats.as_ref() {
         Some(at) => Some(
             carried::Carrier::new(at, &key)
@@ -307,6 +324,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     let inner = Arc::new(Inner {
         c,
         carrier,
+        rns,
         roots: roots::Roots::governed(
             config.root_identities.clone(),
             config.governed.as_ref().map(|g| g.administrator.clone()),
@@ -368,6 +386,13 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 && let Some(keys) = &inner.passkeys
             {
                 carry(&inner, &keys.etcd).await;
+            }
+            // "if it expires, its gone, and you would need to do activity start again"
+            // 「[Opus 5.5] A start laye made is ended once its question is answered, wherever that was.」
+            if ticks.is_multiple_of(15)
+                && let Some(keys) = &inner.passkeys
+            {
+                ended_through_rns(&inner, &keys.etcd).await;
             }
             // "laye should get it's own island as well"
             if ticks.is_multiple_of(15)
@@ -3226,6 +3251,7 @@ async fn asked(
         Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
     };
     eprintln!("laye-front: {called} asks {person} {of} question(s), as {id}: {first}");
+    started_through_rns(inner, &keys.etcd, &id, &called).await;
     shown_now(inner, &held).await;
     json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
 }
@@ -3233,6 +3259,7 @@ async fn asked(
 /// 「[Opus 5.5] What waits is made what stands on the phones now, not at the next tick: a question」
 /// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
 async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
+    ended_through_rns(inner, held.kept).await;
     let Some(apns) = &inner.apns else {
         eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
         return;
@@ -3243,6 +3270,172 @@ async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>)
     }
     for why in tell_provenance(inner, &done).await {
         eprintln!("laye-front: what was done to a Live Activity was not told to Provenance: {why}");
+    }
+}
+
+// "i am saying it sthe agent name"
+/// 「[Opus 5.5] The question id the agent called asked starts its activity through remote-notification-service, and」
+/// 「[Opus 5.5] the start is kept by the question's id for its end. The question waits on laye's own island either」
+/// 「[Opus 5.5] way: a start not made is reported, as the Error the service made of it.」
+async fn started_through_rns(inner: &Inner, etcd: &etcd::Etcd, id: &str, called: &str) {
+    let Some(rns) = &inner.rns else {
+        return;
+    };
+    let signed = match signed_for(inner, rns.origin()) {
+        Ok(signed) => signed,
+        Err(why) => {
+            sacred_error::report::shown(&made(
+                500,
+                format!("{called}'s activity was not started"),
+                format!("laye's signature for {} was not made: {why}", rns.origin()),
+            ));
+            return;
+        }
+    };
+    let kept = match rns.start(signed, called, now()).await {
+        Ok(kept) => kept,
+        Err(refused) => {
+            eprintln!(
+                "laye-front: {called}'s activity for {id} was not started: {}",
+                refused.title()
+            );
+            sacred_error::report::shown(&refused);
+            return;
+        }
+    };
+    eprintln!(
+        "laye-front: {called}'s activity for {id} was started as {}, until {}",
+        kept.start, kept.ends
+    );
+    let written = match serde_json::to_vec(&kept) {
+        Ok(value) => etcd
+            .txn(
+                &[],
+                vec![etcd::Op::Put(format!("{}{id}", rns::STARTED), value)],
+            )
+            .await
+            .map(|_| ()),
+        Err(e) => Err(e.to_string()),
+    };
+    if let Err(why) = written {
+        sacred_error::report::shown(&made(
+            503,
+            format!("{called}'s activity was started, and laye did not keep it for its end"),
+            format!("{}{id}: {why}", rns::STARTED),
+        ));
+    }
+}
+
+// "if it expires, its gone, and you would need to do activity start again"
+/// 「[Opus 5.5] Each start laye made whose question was answered or denied is ended, as `activity end` ends」
+/// 「[Opus 5.5] one. One past its time the service ended itself, and it is only let go here. The laye that」
+/// 「[Opus 5.5] takes a start's key out of etcd is the one that ends it, as q, k and l share that etcd; a」
+/// 「[Opus 5.5] start the service may be asked to end again is put back.」
+async fn ended_through_rns(inner: &Inner, etcd: &etcd::Etcd) {
+    let Some(rns) = &inner.rns else {
+        return;
+    };
+    let kept = match etcd.under(rns::STARTED).await {
+        Ok(kept) => kept,
+        Err(why) => {
+            sacred_error::report::shown(&made(
+                503,
+                "laye did not read the activities it started, so none was ended".into(),
+                format!("{}: {why}", rns::STARTED),
+            ));
+            return;
+        }
+    };
+    let at = now();
+    for (key, kv) in kept {
+        let id = key.trim_start_matches(rns::STARTED).to_string();
+        let started: rns::Started = match serde_json::from_slice(&kv.value) {
+            Ok(started) => started,
+            Err(e) => {
+                sacred_error::report::shown(&made(
+                    500,
+                    format!("the activity laye started for {id} was not ended"),
+                    format!("{key} is no start laye kept: {e}"),
+                ));
+                continue;
+            }
+        };
+        if started.ends > at {
+            match etcd.get(&format!("{}{id}", collected::ASKED)).await {
+                Ok(Some(_)) => {}
+                Ok(None) => continue,
+                Err(why) => {
+                    sacred_error::report::shown(&made(
+                        503,
+                        format!("{}'s activity was not ended", started.activity),
+                        format!("what became of {id} was not read: {why}"),
+                    ));
+                    continue;
+                }
+            }
+        }
+        match etcd
+            .txn(
+                &[(&key, kv.mod_revision)],
+                vec![etcd::Op::Delete(key.clone())],
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(why) => {
+                sacred_error::report::shown(&made(
+                    503,
+                    format!("{}'s activity was not ended", started.activity),
+                    format!("{key} was not taken: {why}"),
+                ));
+                continue;
+            }
+        }
+        if started.ends <= at {
+            eprintln!(
+                "laye-front: {}'s activity for {id} is past its time, {}, and the service ended it",
+                started.activity, started.ends
+            );
+            continue;
+        }
+        let ended = match signed_for(inner, rns.origin()) {
+            Ok(signed) => rns.end(signed, &started, at).await,
+            Err(why) => Err(made(
+                500,
+                format!("{}'s activity was not ended", started.activity),
+                format!("laye's signature for {} was not made: {why}", rns.origin()),
+            )),
+        };
+        match ended {
+            Ok(()) => eprintln!(
+                "laye-front: {}'s activity for {id} was ended, {}",
+                started.activity, started.start
+            ),
+            Err(refused) => {
+                eprintln!(
+                    "laye-front: {}'s activity for {id} was not ended: {}",
+                    started.activity,
+                    refused.title()
+                );
+                if rns::again(&refused)
+                    && let Ok(value) = serde_json::to_vec(&started)
+                    && let Err(why) = etcd
+                        .txn(&[(&key, 0)], vec![etcd::Op::Put(key.clone(), value)])
+                        .await
+                {
+                    sacred_error::report::shown(&made(
+                        503,
+                        format!(
+                            "{}'s activity was not ended, and is not asked to be again",
+                            started.activity
+                        ),
+                        format!("{key} was not put back: {why}"),
+                    ));
+                }
+                sacred_error::report::shown(&refused);
+            }
+        }
     }
 }
 

@@ -1,0 +1,323 @@
+syntax = "proto3";
+
+// "here is the shape, the contract of what is on the boundary and people will care about when using the rns"
+//
+// 「[Fable 5.2] remote-notification-service, spoken as Connect: https://connectrpc.com」
+// 「[Fable 5.2] A call that did what it was asked answers with its response. A call that」
+// 「[Fable 5.2] was refused answers with Connect's error. Its details are the ones」
+// 「[Fable 5.2] sacred-error writes an Error as for A2A: a google.rpc.ErrorInfo whose reason」
+// 「[Fable 5.2] is the name of a Reason, and the Error whole as a google.protobuf.Struct.」
+
+package rns.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/teranos/ios-common/rns/v1;rnsv1";
+
+// 「[Fable 5.2] ActivityService is what a caller asks. A caller is known by its signature.」
+// 「[Fable 5.2] An activity belongs to the caller that started it; callers never meet.」
+service ActivityService {
+  // 「[Fable 5.2] Start puts a Live Activity on a phone.」
+  // "when a start happens, perhaps you can give it one single word, less than 8 characters,"
+  // "and the island shows it when its in the smallest state."
+  rpc Start(StartRequest) returns (StartResponse);
+
+  // 「[Fable 5.2] Feed displays one thing the activity says, in place of what it displayed.」
+  // 「[Fable 5.2] Displayed, here and in every call, is that Apple took it: the service」
+  // 「[Fable 5.2] does not see the phone's screen.」
+  // "you need to give it at least 6 seconds, before you decide to start the 1st feed"
+  // "and another 6 sec before you put something else on it,"
+  // "and a feed has a queue of 1"
+  // 「[Fable 5.2] The 6 seconds are a setting, counted from the last thing displayed, the」
+  // 「[Fable 5.2] start included. A feed that comes early waits; a newer feed takes its」
+  // 「[Fable 5.2] place. The call is held until the feed is displayed or will never be.」
+  // "feed after approval is allowed to happen immediately after. and continues with 6s cadence"
+  rpc Feed(FeedRequest) returns (FeedResponse);
+
+  // 「[Fable 5.2] Ask displays a proposal the person answers with a press.」
+  // "same rule for approval, but for an approval a feed needs to have been displayed first."
+  // 「[Fable 5.2] It asks of the feed displayed: a feed was displayed since the last」
+  // 「[Fable 5.2] proposal, and it is the one this names. A feed waiting or on its way is」
+  // 「[Fable 5.2] displayed first, and the ask waits for it. One proposal is asked at a time.」
+  // "during the 5m after, there is an opportunity to break the 5m timer each time you get an approve,"
+  // "max 6x stall break"
+  // "a deny can be followed up by a different proposal"
+  // 「[Fable 5.2] A proposal asked after an answer follows it up, while the activity still」
+  // 「[Fable 5.2] stays; how often is a setting. The same proposal asked again is the same」
+  // 「[Fable 5.2] asking: nothing is sent twice.」
+  rpc Ask(AskRequest) returns (AskResponse);
+
+  // 「[Fable 5.2] Answer says what was pressed. The caller asks; the service never calls back.」
+  rpc Answer(AnswerRequest) returns (AnswerResponse);
+
+  // 「[Fable 5.2] End takes the activity off the phone. An update on its way is displayed」
+  // 「[Fable 5.2] first. From the end on, no press is taken.」
+  // 「[Fable 5.2] The service ends an activity itself: at the time its start gave, when it」
+  // 「[Fable 5.2] has stayed its time after an answer, and at its most hours, a setting.」
+  rpc End(EndRequest) returns (EndResponse);
+}
+
+// 「[Fable 5.2] PhoneService is what the phone says. A phone is known by the key it holds,」
+// 「[Fable 5.2] which speaks for that phone only.」
+service PhoneService {
+  // 「[Fable 5.2] RegisterPhone says the token Apple gave the phone to start activities on it.」
+  rpc RegisterPhone(RegisterPhoneRequest) returns (RegisterPhoneResponse);
+
+  // 「[Fable 5.2] RegisterActivity says the token Apple gave one started activity.」
+  // 「[Fable 5.2] Until it is said, the activity cannot be fed, asked or ended.」
+  rpc RegisterActivity(RegisterActivityRequest) returns (RegisterActivityResponse);
+
+  // 「[Fable 5.2] Press is the person's answer. The first press on the proposal asked is its」
+  // 「[Fable 5.2] answer. The same option pressed again is the same answer.」
+  // "it would be way more interesting if it kept streaming for like 5 minutes, so you actually see what happened."
+  // 「[Fable 5.2] From the answer the activity stays that long, a setting, and is fed; then」
+  // 「[Fable 5.2] the service ends it. The answer to a follow-up starts that time anew.」
+  // 「[Fable 5.2] On an activity of A2A2HService every press is kept, not only the first, and a press ends nothing.」
+  rpc Press(PressRequest) returns (PressResponse);
+}
+
+// "Agent to agent messages get their own contract in remote notification service."
+// "i dont think ios-common should hold opinions on things outside of it,"
+//
+// 「[Fable 5.2] The caller says what the phone shows. An activity stays until End.」
+service A2A2HService {
+  // 「[Fable 5.2] Alerts. One of the same name that is going is ended first.」
+  rpc Start(A2A2HServiceStartRequest) returns (A2A2HServiceStartResponse);
+
+  // 「[Fable 5.2] Alerts only with a title.」
+  rpc Feed(A2A2HServiceFeedRequest) returns (A2A2HServiceFeedResponse);
+
+  // 「[Fable 5.2] Every press after the one named.」
+  rpc Answer(A2A2HServiceAnswerRequest) returns (A2A2HServiceAnswerResponse);
+
+  rpc End(A2A2HServiceEndRequest) returns (A2A2HServiceEndResponse);
+}
+
+message StartRequest {
+  // "oh, right, name of agent does go in 1B"
+  // 「[Fable 5.2] The caller's name for it. The island shows it beside what it displays.」
+  string activity = 1;
+  // 「[Fable 5.2] The phone it starts on.」
+  string phone = 2;
+  // 「[Fable 5.2] One single word, fewer than 8 characters.」
+  string word = 3;
+  // 「[Fable 5.2] What the person is alerted with.」
+  string title = 4;
+  // 「[Fable 5.2] The alert's second line. May be empty.」
+  string body = 5;
+  // 「[Fable 5.2] What it displays first: A2UI v1.0 messages, in order.」
+  repeated google.protobuf.Struct a2ui = 6;
+  // 「[Fable 5.2] When the service ends it, if nothing else has. May be unset.」
+  google.protobuf.Timestamp ends = 7;
+}
+
+message StartResponse {
+  // 「[Fable 5.2] The service's name of this start. The island carries it, and the phone」
+  // 「[Fable 5.2] says it back.」
+  string start = 1;
+  // 「[Fable 5.2] The first feed's 6 seconds count from here.」
+  google.protobuf.Timestamp at = 2;
+}
+
+message FeedRequest {
+  string activity = 1;
+  // 「[Fable 5.2] This feed's own name within the activity. An ask points at it.」
+  string name = 2;
+  // 「[Fable 5.2] What it displays.」
+  repeated google.protobuf.Struct a2ui = 3;
+}
+
+message FeedResponse {
+  // 「[Fable 5.2] When Apple took it. The next 6 seconds count from here.」
+  google.protobuf.Timestamp at = 1;
+}
+
+message AskRequest {
+  string activity = 1;
+  // 「[Fable 5.2] The caller's name for what is asked. A press answers this one alone.」
+  string proposal = 2;
+  // 「[Fable 5.2] The feed it asks of.」
+  string of = 3;
+  // 「[Fable 5.2] The question and its options.」
+  repeated google.protobuf.Struct a2ui = 4;
+}
+
+message AskResponse {
+  // 「[Fable 5.2] When Apple took it.」
+  google.protobuf.Timestamp at = 1;
+}
+
+message AnswerRequest {
+  string activity = 1;
+}
+
+message AnswerResponse {
+  // 「[Fable 5.2] The start that is going.」
+  string start = 1;
+  // 「[Fable 5.2] The proposal asked last. Empty where none was.」
+  string proposal = 2;
+  // 「[Fable 5.2] Its answer. Unset while nothing was pressed.」
+  Answer answer = 3;
+}
+
+message Answer {
+  // 「[Fable 5.2] The option pressed.」
+  string option = 1;
+  // 「[Fable 5.2] The press whole, as A2UI's action.」
+  google.protobuf.Struct action = 2;
+  // 「[Fable 5.2] When the service ends the activity.」
+  google.protobuf.Timestamp closes = 3;
+}
+
+message EndRequest {
+  string activity = 1;
+  // 「[Fable 5.2] What it displays last.」
+  repeated google.protobuf.Struct a2ui = 2;
+  // 「[Fable 5.2] Where this names a proposal, the activity is ended only while that」
+  // 「[Fable 5.2] proposal has no answer.」
+  string unanswered = 3;
+  // 「[Fable 5.2] Where this names a start, the activity is ended only while it is that」
+  // 「[Fable 5.2] start, as StartResponse and AnswerResponse gave it.」
+  string start = 4;
+}
+
+message EndResponse {
+  // 「[Fable 5.2] When Apple took it.」
+  google.protobuf.Timestamp at = 1;
+}
+
+message RegisterPhoneRequest {
+  string phone = 1;
+  string token = 2;
+}
+
+message RegisterPhoneResponse {}
+
+message RegisterActivityRequest {
+  string phone = 1;
+  // 「[Fable 5.2] The service's name of the start, as StartResponse gave it.」
+  string start = 2;
+  string token = 3;
+}
+
+message RegisterActivityResponse {}
+
+message PressRequest {
+  string phone = 1;
+  string start = 2;
+  // 「[Fable 5.2] The proposal pressed on.」
+  string proposal = 3;
+  // 「[Fable 5.2] The option pressed.」
+  string option = 4;
+  // 「[Fable 5.2] The press whole, as A2UI's action.」
+  google.protobuf.Struct action = 5;
+}
+
+message PressResponse {
+  // 「[Fable 5.2] When the service ends the activity.」
+  google.protobuf.Timestamp closes = 1;
+}
+
+message A2A2HServiceStartRequest {
+  // 「[Fable 5.2] The agent that wants to speak.」
+  string activity = 1;
+  // 「[Fable 5.2] The agent it wants to speak to.」
+  string to = 2;
+  string phone = 3;
+  string word = 4;
+  string title = 5;
+  string body = 6;
+  repeated google.protobuf.Struct a2ui = 7;
+}
+
+message A2A2HServiceStartResponse {
+  string start = 1;
+  google.protobuf.Timestamp at = 2;
+}
+
+message A2A2HServiceFeedRequest {
+  string activity = 1;
+  repeated google.protobuf.Struct a2ui = 2;
+  string title = 3;
+  string body = 4;
+}
+
+message A2A2HServiceFeedResponse {
+  google.protobuf.Timestamp at = 1;
+}
+
+message A2A2HServiceAnswerRequest {
+  string activity = 1;
+  int64 after = 2;
+}
+
+message A2A2HServiceAnswerResponse {
+  string start = 1;
+  repeated Pressed presses = 2;
+}
+
+message Pressed {
+  int64 number = 1;
+  string option = 2;
+  google.protobuf.Struct action = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+message A2A2HServiceEndRequest {
+  string activity = 1;
+}
+
+message A2A2HServiceEndResponse {
+  google.protobuf.Timestamp at = 1;
+}
+
+// 「[Fable 5.2] Reason is why a call was refused. Each is refused with the Connect code」
+// 「[Fable 5.2] named first on its line.」
+enum Reason {
+  REASON_UNSPECIFIED = 0;
+  // 「[Fable 5.2] unauthenticated: the caller or the phone is not known.」
+  REASON_UNKNOWN = 1;
+  // 「[Fable 5.2] invalid_argument: what was said is not what this call takes.」
+  REASON_INVALID = 2;
+  // 「[Fable 5.2] already_exists: an activity of this name is going already.」
+  REASON_NAME_TAKEN = 3;
+  // 「[Fable 5.2] resource_exhausted: the phone has as many activities going as it may, a setting.」
+  REASON_TOO_MANY = 4;
+  // 「[Fable 5.2] failed_precondition: the phone has registered no token here.」
+  REASON_NO_PHONE = 5;
+  // 「[Fable 5.2] aborted: a newer feed took this feed's place. It was never displayed.」
+  REASON_REPLACED = 6;
+  // 「[Fable 5.2] failed_precondition: the activity asks a proposal that has no answer.」
+  REASON_ASKING = 7;
+  // 「[Fable 5.2] failed_precondition: no feed was displayed since the last proposal.」
+  REASON_NO_FEED = 8;
+  // 「[Fable 5.2] failed_precondition: the feed displayed is not the one this asks of.」
+  REASON_ANOTHER_FEED = 9;
+  // 「[Fable 5.2] resource_exhausted: it was followed up as often as it may be, a setting.」
+  REASON_FOLLOWED_UP = 10;
+  // 「[Fable 5.2] failed_precondition: the proposal has its answer, so the activity was not ended.」
+  REASON_ANSWERED = 11;
+  // 「[Fable 5.2] failed_precondition: another option was pressed after the answer.」
+  REASON_ANSWERED_ALREADY = 12;
+  // 「[Fable 5.2] not_found: this is not the start going on this phone.」
+  REASON_NOT_GOING = 13;
+  // 「[Fable 5.2] not_found: no activity of this name was started.」
+  REASON_NEVER_STARTED = 14;
+  // 「[Fable 5.2] not_found: the activity was ended.」
+  REASON_ENDED = 15;
+  // 「[Fable 5.2] not_found: the activity is past its time.」
+  REASON_PAST_ITS_TIME = 16;
+  // 「[Fable 5.2] not_found: the activity was started anew since.」
+  REASON_STARTED_ANEW = 17;
+  // 「[Fable 5.2] unavailable: nothing was done, and the same call may be made again.」
+  REASON_AGAIN = 18;
+  // 「[Fable 5.2] unavailable: Apple refused it. The Error's chain has Apple's words.」
+  REASON_APPLE_REFUSED = 19;
+  // 「[Fable 5.2] internal: the service broke.」
+  REASON_FAILED = 20;
+  // "one single word, less than 8 characters"
+  // "why not with MAX8CHAR"
+  // 「[Opus 5.5] invalid_argument: the start's word is 8 characters or more.」
+  REASON_MAX8CHAR = 21;
+}
