@@ -9,6 +9,8 @@
 //! The app hands laye the tokens Apple gives it: the phone's, to start one by,
 //! and each activity's own, to move and end it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -902,6 +904,72 @@ pub fn people_shown(roots: &[String], person: Option<String>) -> Vec<String> {
     people
 }
 
+/// 「[Fable 5.2] A person by their one id, the routes that reached them, and what waits on them.」
+pub type WaitsOn<'c> = (String, Vec<String>, Vec<&'c Collected>);
+
+// "laye decides who a person is, by one id"
+// 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
+// 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
+//
+/// 「[Fable 5.2] Beside it, each thing etcd did not answer.」
+pub async fn waits_on_whom<'c>(
+    held: &Collections<'_, Etcd>,
+    all: &'c [Collected],
+    roots: &[String],
+) -> (Vec<WaitsOn<'c>>, Vec<String>) {
+    let mut failed = Vec::new();
+    let mut on: Vec<WaitsOn<'c>> = Vec::new();
+    // "regardless of policy, we are being terribly inefficient"
+    // 「[Fable 5.2] Within one showing an agent's person and a route's human are each asked of etcd」
+    // 「[Fable 5.2] once: asked for every thing that waits, the same few routes were 77 of the 179」
+    // 「[Fable 5.2] reads laye-front made of q's etcd in 40 s with nobody at work (2026-12-24). What」
+    // 「[Fable 5.2] etcd did not answer is not remembered, and is asked again.」
+    let mut persons: BTreeMap<&str, String> = BTreeMap::new();
+    let mut humans: BTreeMap<String, String> = BTreeMap::new();
+    for c in all
+        .iter()
+        .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
+    {
+        let person = match persons.get(c.did.as_str()) {
+            Some(person) => Some(person.clone()),
+            None => {
+                let person = held.person_of_agent(&c.did).await.ok();
+                if let Some(person) = &person {
+                    persons.insert(c.did.as_str(), person.clone());
+                }
+                person
+            }
+        };
+        for route in people_shown(roots, person) {
+            let person = match humans.get(&route) {
+                Some(id) => id.clone(),
+                None => match people::human(held.kept, &route).await {
+                    Ok(id) => {
+                        humans.insert(route.clone(), id.clone());
+                        id
+                    }
+                    Err(why) => {
+                        failed.push(why);
+                        route.clone()
+                    }
+                },
+            };
+            match on.iter_mut().find(|(p, _, _)| *p == person) {
+                Some((_, routes, waiting)) => {
+                    if !routes.contains(&route) {
+                        routes.push(route);
+                    }
+                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
+                        waiting.push(c);
+                    }
+                }
+                None => on.push((person, vec![route], vec![c])),
+            }
+        }
+    }
+    (on, failed)
+}
+
 /// `roots` are laye's root identities: a ROOT sees whatever waits, in ag as
 /// here (lib.rs, theirs), so what waits stands on every root's phone too.
 ///
@@ -936,35 +1004,8 @@ pub async fn show(
         Err(why) => return (vec![why], done),
     };
 
-    // "laye decides who a person is, by one id"
-    // 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
-    // 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
-    let mut on: Vec<(String, Vec<String>, Vec<&Collected>)> = Vec::new();
-    for c in all
-        .iter()
-        .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
-    {
-        for route in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
-            let person = match people::human(held.kept, &route).await {
-                Ok(id) => id,
-                Err(why) => {
-                    failed.push(why);
-                    route.clone()
-                }
-            };
-            match on.iter_mut().find(|(p, _, _)| *p == person) {
-                Some((_, routes, waiting)) => {
-                    if !routes.contains(&route) {
-                        routes.push(route);
-                    }
-                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
-                        waiting.push(c);
-                    }
-                }
-                None => on.push((person, vec![route], vec![c])),
-            }
-        }
-    }
+    let (on, mut not_asked) = waits_on_whom(held, &all, roots).await;
+    failed.append(&mut not_asked);
 
     // 「[Opus 5.5] Started on each of a person's phones where something waits on them and」
     // 「[Opus 5.5] their one activity does not stand.」
