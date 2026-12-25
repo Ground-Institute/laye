@@ -753,6 +753,33 @@ async fn what_nats_does_not_let_laye_do_is_said_with_its_words() {
     }
 }
 
+// 「[Opus 5.6] A machine that may answer and no more, as T may on K's NATS: one answer to each address it was」
+// 「[Opus 5.6] asked from. Asked twice before it looks, it says no to the first and that it landed to the second.」
+#[tokio::test]
+async fn a_machine_that_may_only_answer_is_heard_at_each_ask() {
+    let (mut this, _) = Released::to(&[(MARIA, "Maria")]).await;
+    let laye = this.laye().await;
+    let there = laye_me::Keypair::generate_ed25519();
+    let public = there.public().try_into_ed25519().unwrap().to_bytes();
+    let may = format!(
+        "}}, {{ nkey: {}, permissions: {{ publish: \"$JS.ACK.SAID.>\", subscribe: [\"_INBOX.>\", \"handed.*\"], allow_responses: true }}",
+        as_nats_writes_it(&public)
+    );
+    this.nats_again(&laye, "", &may).await;
+    let held = this.held(LAYE);
+    let mut maria = Listens::under(&this.at, &there, MARIA).await;
+    for at in [0, 5] {
+        passes_and_says(&laye, &held, NOW + at).await;
+    }
+    let ((id, first), (_, second)) = (maria.next().await, maria.next().await);
+    let no = serde_json::json!({ "id": id, "landed": false, "why": "ground's store did not take it" });
+    maria.answers(&first, no.to_string()).await;
+    maria.answers(&second, landed(&id)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    passes_and_says(&laye, &held, NOW + 10).await;
+    assert_eq!(this.news().await.len(), 0, "NATS let the machine answer once, and laye asked twice");
+}
+
 // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
 // 「[Opus 5.6] Two layes find two things. Who sent it reads both, as its person does on the row, and one」
 // 「[Opus 5.6] that changes takes nothing of the other away.」
