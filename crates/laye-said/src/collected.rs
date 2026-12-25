@@ -551,6 +551,12 @@ const STANDS_BY: u64 = 600;
 const STANDS_FOR: u64 = 2 * STANDS_BY + 60;
 
 impl News {
+    /// 「[Opus 5.6] Past its time it waits again (waits_again), so it outlasts that by a week: a laye」
+    /// 「[Opus 5.6] that is down that long loses nothing of it.」
+    fn stays(&self, now: u64) -> Stays {
+        Stays::until(self.until + A_WEEK, now)
+    }
+
     /// 「[Opus 5.6] Why it is not with its agent, each reason once, with the first it was found.」
     fn not_with_its_agent(&self, now: u64) -> Option<String> {
         let mut since: BTreeMap<&str, &str> = BTreeMap::new();
@@ -1740,9 +1746,7 @@ impl<K: Store> Collections<'_, K> {
         let mut ops = vec![Op::Put(
             format!("{NEWS}{id}"),
             to_json(&news)?,
-            // 「[Opus 5.6] Past its time it waits again (waits_again), so it outlasts that by a week: a」
-            // 「[Opus 5.6] laye that is down that long loses nothing of it.」
-            Stays::until(news.until + A_WEEK, now),
+            news.stays(now),
         )];
         // 「[Opus 5.6] What a node asks has no Task. Two of them wrote the same key in one」
         // 「[Opus 5.6] transaction, which etcd refuses.」
@@ -2352,7 +2356,7 @@ impl<K: Store> Collections<'_, K> {
             .not_with_its_agent(now)
             .unwrap_or_else(|| say("delivered", &[("agent", &news.to)]));
         let key = format!("{NEWS}{}", news.id);
-        let mut ops = vec![Op::Put(key.clone(), to_json(&news)?)];
+        let mut ops = vec![Op::Put(key.clone(), to_json(&news)?, news.stays(now))];
         for task in &news.tasks {
             let one = Said {
                 task: task.clone(),

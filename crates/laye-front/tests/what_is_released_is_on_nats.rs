@@ -619,7 +619,7 @@ async fn a_release_that_does_not_read_is_said_and_holds_up_no_other() {
     let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
     let laye = this.laye().await;
     let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
-    let broken = laye_said::Op::Put(format!("{NEWS}broken"), b"{\"id\":".to_vec());
+    let broken = laye_said::Op::Put(format!("{NEWS}broken"), b"{\"id\":".to_vec(), laye_said::Stays::UntilTakenOut);
     assert!(laye_said::Store::txn(&this.kept, &[], vec![broken]).await.unwrap());
 
     let failed = laye.carry(&this.kept, NOW).await;
@@ -1061,7 +1061,7 @@ async fn what_laye_could_not_do_is_reported_once_while_it_lasts() {
     let mut one = Listens::under(&this.at, &this.key, MARIA).await;
     let mut other = Listens::under(&this.at, &this.key, MARIA).await;
     let writes = async |what: &[u8]| {
-        let op = laye_said::Op::Put(format!("{NEWS}broken"), what.to_vec());
+        let op = laye_said::Op::Put(format!("{NEWS}broken"), what.to_vec(), laye_said::Stays::UntilTakenOut);
         assert!(laye_said::Store::txn(&this.kept, &[], vec![op]).await.unwrap());
     };
     let reported = async |now: u64| laye.pass(&held, || now, |_| {}).await.anew;
