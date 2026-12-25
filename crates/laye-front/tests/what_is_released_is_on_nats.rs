@@ -717,8 +717,8 @@ async fn more_answers_than_one_poll_reads_are_all_read() {
 #[tokio::test]
 async fn what_nats_does_not_let_laye_do_is_said_with_its_words() {
     for may in [
-        "permissions: { publish: { deny: \"handed.>\" } }",
-        "permissions: { subscribe: { deny: \"_INBOX.>\" } }",
+        ", permissions: { publish: { deny: \"handed.>\" } }",
+        ", permissions: { subscribe: { deny: \"_INBOX.>\" } }",
     ] {
         let (mut this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
         let laye = this.laye().await;
