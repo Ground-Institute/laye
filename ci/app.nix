@@ -32,7 +32,7 @@ in
     workflow_dispatch = { };
   };
   jobs = {
-    # The app for a phone: teranos/ios-common's job, with laye's page.
+    # 「[Fable 5.2] The app for a phone: teranos/ios-common's job, with laye's page.」
     ios = ios {
       dir = "app";
       inherit tag;
