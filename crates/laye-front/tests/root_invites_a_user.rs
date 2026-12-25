@@ -533,7 +533,7 @@ async fn a_session_that_is_not_a_root_invites_nobody() {
 async fn a_link_lets_in_as_many_as_may_claim_it_and_nobody_after() {
     let w = world("link").await;
     let (inv, code) = links(&w, 2).await;
-    assert_eq!(inv["link"], format!("{ISSUER}/?invite={code}"));
+    assert_eq!(inv["link"], format!("{ISSUER}/invite?invite={code}"));
     assert_eq!(inv["seats_left"], 2);
 
     let (first, hers) = friend_holding(&w, "github", "github:1");

@@ -54,7 +54,7 @@ pub(crate) fn invited(inv: &Invitation, laye: &str) -> Option<serde_json::Value>
                 "values": {
                     "subject": "You are invited to laye",
                     "body": format!("{} invites you to laye.", inv.invited_by),
-                    "link": format!("{laye}/?invite={}", crate::issuer::encode(code)),
+                    "link": format!("{laye}/invite?invite={}", crate::issuer::encode(code)),
                     "link_label": "Accept the invitation",
                 },
             },

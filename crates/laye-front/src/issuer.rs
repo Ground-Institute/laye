@@ -591,7 +591,7 @@ impl Laye<'_> {
     pub(crate) fn link_of(&self, inv: &Invitation) -> Option<String> {
         inv.code
             .as_deref()
-            .map(|code| format!("{}/?invite={}", self.issuer, encode(code)))
+            .map(|code| format!("{}/invite?invite={}", self.issuer, encode(code)))
     }
 
     /// 「[Fable 5.2] An invitation as a root is told it: its state, and its link when it is one.」
