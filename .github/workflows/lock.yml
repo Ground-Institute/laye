@@ -1,0 +1,12 @@
+name: lock
+on: { push: { branches: [look-at-the-lock] } }
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          curl -sSL -o bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.3.9/bun-linux-x64.zip && unzip -q bun.zip
+          cd app && ../bun-linux-x64/bun install && ../bun-linux-x64/bun x tsc --version
+          echo "PICTURE lock"; base64 -w 4000 bun.lock | sed 's/^/B64 /'; echo "END lock"
+          (cd node_modules/@teranos/elements && ls && cat package.json | head -40)
