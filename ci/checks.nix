@@ -77,7 +77,7 @@ in
       ];
     };
 
-    # 「[Fable 5.2] The page as a phone shows it, photographed: the stranger screen, and a question asked.」
+    # 「[Fable 5.2] The page as a phone shows it, photographed: the stranger screen, a question asked, and the root's.」
     screens = {
       runs-on = "ubuntu-latest";
       steps = [
@@ -97,6 +97,8 @@ in
             mkdir -p screens
             node app/ci/screens.mjs 9333 http://127.0.0.1:8932/web/index.html 8000:screens/laye.png
             node app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/asked.html 3000:screens/asked.png
+            node app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/root.html 4000:screens/root.png
+            node app/ci/screens.mjs 9333 'http://127.0.0.1:8932/ci/root.html?open' 4000:screens/invitations.png
           '';
         }
         {

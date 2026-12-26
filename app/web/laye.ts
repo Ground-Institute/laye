@@ -15,6 +15,8 @@ import { from, pass, type SacredError } from 'sacred-error';
 import { define, type SacredErrorElement } from 'sacred-error/element';
 import { shown } from 'sacred-error/report';
 import { drawAsked, type Json } from './asked';
+import type { Invitation } from './invitations';
+import { rootStands } from './root';
 
 // 「[Opus 5.6] Said when the page is built (app/page.sh).」
 declare const LAYE_AT: string;
@@ -220,10 +222,12 @@ async function hold() {
   // plain text, and parsing that as JSON says only that it is not JSON.
   const text = await answer.text();
   if (!answer.ok) { refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status); return; }
-  localStorage.setItem(SESSION, JSON.parse(text).session);
+  const { session, level } = JSON.parse(text) as { session: string; level: string };
+  localStorage.setItem(SESSION, session);
   localStorage.removeItem(INVITE);
   inside = true;
-  await step('drawing the invitations', drawInvitation);
+  drawInvitation();
+  if (level === 'ROOT') await stands(held);
 }
 
 // 「[Opus 5.6] An invitation link is laye's page with its code: https://laye.ground.institute/?invite=<code>.」
@@ -249,61 +253,51 @@ function field(label: string, type: string): HTMLInputElement {
   return input;
 }
 
-type Link = { id: string; link?: string; state: string; seats?: number; seats_left?: number };
-
-// 「[Opus 5.6] Before laye let the person in: where their invitation link goes. Once in, and a root: the links」
-// 「[Opus 5.6] they made that may still be claimed, and one more to make.」
-async function drawInvitation() {
+// 「[Opus 5.6] Where an invitation link goes, until laye lets the person in. A root's invitations are the root's screens'.」
+function drawInvitation() {
   const place = document.getElementById('invitation')!;
-  if (!inside) {
-    const link = field('paste your invitation link', 'url');
-    place.replaceChildren(link, press('take the invitation', false, async () => {
-      await invitedBy(link.value);
-    }));
-    return;
-  }
-  const by = { Authorization: 'Bearer ' + localStorage.getItem(SESSION) };
-  const answer = await ask(LAYE + '/laye/invitations', { headers: by });
-  const text = await answer.text();
-  // 「[Opus 5.6] Only a root is shown invitations: laye saying so is no failure of the page.」
-  if (answer.status === 403) { place.replaceChildren(); return; }
-  if (!answer.ok) { refused('laye /laye/invitations', text, 'the app asked laye for the invitations and was answered ' + answer.status); return; }
-  const links = (JSON.parse(text) as { invitations: Link[] }).invitations.filter((i) => i.link && i.state === 'open');
-  const rows = links.flatMap((i) => {
-    const link = field('the invitation link', 'text');
-    link.readOnly = true;
-    link.value = i.link!;
-    const left = document.createElement('p');
-    left.className = 'quiet';
-    left.textContent = `${i.seats_left} of ${i.seats} left`;
-    const copy = press('copy the link', false, async () => { await navigator.clipboard.writeText(i.link!); said('copied'); });
-    const qr = press('show the QR code', true, async () => {
-      const drawnBy = await ask(LAYE + '/laye/invitations/qr?id=' + encodeURIComponent(i.id), { headers: by });
-      const svg = await drawnBy.text();
-      if (!drawnBy.ok) { refused('laye /laye/invitations/qr', svg, 'the app asked laye for the QR code and was answered ' + drawnBy.status); return; }
-      const img = document.createElement('img');
-      img.alt = 'The invitation link as a QR code';
-      img.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
-      qr.replaceWith(img);
-    });
-    return [left, link, copy, qr];
-  });
-  const seats = field('how many may claim a link', 'number');
-  seats.min = '1';
-  seats.inputMode = 'numeric';
-  place.replaceChildren(...rows, seats, press('make an invitation link', false, async () => {
-    const many = Number(seats.value);
-    if (!Number.isInteger(many) || many < 1) { said('how many may claim the link?', true); return; }
-    const made = await ask(LAYE + '/laye/invitations', {
-      method: 'POST',
-      headers: { ...by, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ seats: many }),
-    });
-    const back = await made.text();
-    if (!made.ok) { refused('laye /laye/invitations', back, 'the app asked laye for an invitation link and was answered ' + made.status); return; }
-    said('');
-    await drawInvitation();
+  if (inside) { place.replaceChildren(); return; }
+  const link = field('paste your invitation link', 'url');
+  place.replaceChildren(link, press('take the invitation', false, async () => {
+    await invitedBy(link.value);
   }));
+}
+
+// "for the Laye root console, I did check it out. And I think it gets a go."
+// 「[Opus 5.6] The root's screens stand once laye let a root in. laye is asked for its invitations in the session it just gave: it gives it」
+// 「[Opus 5.6] as its page's cookie too, and the app's http keeps that and says it back (laye-front the_app_holds_a_laye_session.rs).」
+let standing = false;
+
+async function invitations(what: string, how: { method: string; headers?: Record<string, string>; body?: string }): Promise<string | undefined> {
+  const answer = await ask(LAYE + '/laye/invitations', how);
+  const text = await answer.text();
+  if (answer.ok) return text;
+  refused('laye /laye/invitations', text, `the app asked laye ${what} and was answered ${answer.status}`);
+  return undefined;
+}
+
+async function stands(held: Held) {
+  if (standing) return;
+  standing = true;
+  try {
+    standing = await rootStands({
+      picture: held.picture,
+      failed,
+      async all() {
+        const text = await invitations('for its invitations', { method: 'GET' });
+        return text === undefined ? undefined : (JSON.parse(text) as { invitations: Invitation[] }).invitations;
+      },
+      async make() {
+        const text = await invitations('for an invitation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seats: 1 }) });
+        return text === undefined ? undefined : JSON.parse(text) as Invitation;
+      },
+    });
+  } catch (e) {
+    standing = false;
+    throw e;
+  }
+  // 「[Opus 5.6] What was said over the root's screens goes at the next touch.」
+  if (standing) document.addEventListener('pointerdown', () => said(''));
 }
 
 async function cameBack(url: string) {
@@ -440,7 +434,7 @@ async function draw(): Promise<void> {
     pressed.push(press('forget this account', true, async () => {
       await write('held', 'binding', undefined);
       await hold();
-      await drawInvitation();
+      drawInvitation();
       await drawn();
     }));
     presses.replaceChildren(...pressed);
@@ -463,11 +457,13 @@ async function draw(): Promise<void> {
 // 「[Opus 5.5] Each step named, so what fails as the app opens says which step it was.」
 async function begin() {
   if (!('subtle' in crypto)) { failed('making the key this app is', new Error('this web view has no crypto.subtle')); return; }
+  const opening = document.documentElement.classList;
+  if (await step('reading the account this app holds', proven)) opening.add('is-opening');
   await step('drawing the page', drawn);
   step('holding a laye session', async () => {
     await hold();
-    if (!inside) await drawInvitation();
-  });
+    if (!inside) drawInvitation();
+  }).finally(() => opening.remove('is-opening'));
   setInterval(() => step('holding a laye session again', hold), SESSION_AGAIN);
   const deepLink = tauri?.deepLink;
   if (!deepLink) return;

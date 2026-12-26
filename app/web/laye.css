@@ -38,7 +38,7 @@ main {
   text-align: center;
   transition: opacity 1.2s ease;
 }
-h1 {
+main h1 {
   margin: 0 0 0.5em;
   font-weight: 400;
   letter-spacing: 0.4em;
@@ -47,7 +47,7 @@ h1 {
 #you p { margin: 0.3em 0; overflow-wrap: anywhere; }
 .quiet { color: var(--quiet); font-size: 12px; }
 #presses { display: grid; gap: 0.6em; margin: 1em 0 0.6em; }
-button {
+main button {
   padding: 0.7em 1em;
   background: var(--press);
   color: var(--press-ink);
@@ -55,8 +55,8 @@ button {
   font: inherit;
   cursor: pointer;
 }
-button:hover { background: var(--press-hover); }
-button.quiet { background: none; border: none; padding: 0.3em; }
+main button:hover { background: var(--press-hover); }
+main button.quiet { background: none; border: none; padding: 0.3em; }
 #said { min-height: 1.5em; margin: 0; }
 #invitation { display: grid; gap: 0.6em; }
 #invitation p { margin: 0.4em 0 0; }
