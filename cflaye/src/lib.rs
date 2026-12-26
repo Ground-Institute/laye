@@ -247,6 +247,7 @@ impl Peer {
             said::Asked::Send { .. }
                 | said::Asked::SendAlone { .. }
                 | said::Asked::Received { .. }
+                | said::Asked::TakeBack { .. }
                 | said::Asked::Import
         );
         // "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
@@ -313,10 +314,7 @@ impl Peer {
             person: person.to_string(),
             level: level.to_string(),
         })?;
-        if let Ok(seen) = held.shown_to(person, level).await {
-            pair.server
-                .send_with_str(serde_json::json!({ "collected": seen }).to_string())?;
-        }
+        pair.server.send_with_str(waits_on(held, person, level).await)?;
         Response::from_websocket(pair.client)
     }
 
@@ -326,17 +324,24 @@ impl Peer {
             let Ok(Some(who)) = ws.deserialize_attachment::<Watcher>() else {
                 continue;
             };
-            match held.shown_to(&who.person, &who.level).await {
-                Ok(seen) => {
-                    let said = serde_json::json!({ "collected": seen }).to_string();
-                    if let Err(e) = ws.send_with_str(said) {
-                        console_error!("what waits on {} was not handed to its watch: {e}", who.person);
-                    }
-                }
-                Err(why) => console_error!("what waits on {} was not read: {why}", who.person),
+            let said = waits_on(held, &who.person, &who.level).await;
+            if let Err(e) = ws.send_with_str(said) {
+                console_error!("what waits on {} was not handed to its watch: {e}", who.person);
             }
         }
     }
+}
+
+/// 「[Opus 5.6] What waits on a person as their watch is handed it, or why it was not read.」
+async fn waits_on(held: &Held_<'_>, person: &str, level: &str) -> String {
+    match held.shown_to(person, level).await {
+        Ok(seen) => serde_json::json!({ "collected": seen }),
+        Err(why) => {
+            console_error!("what waits on {person} was not read: {why}");
+            serde_json::json!({ "error": why })
+        }
+    }
+    .to_string()
 }
 
 /// 「[Opus 5.5] What C keeps of what is said, as Peer::said holds it.」

@@ -47,8 +47,12 @@ pub fn asked_of_c(method: &Method, path: &str) -> bool {
             return false;
         }
         let tail: Vec<&str> = parts.collect();
-        if *method == Method::POST && tail == ["message:send"] {
-            return true;
+        if *method == Method::POST {
+            return match tail.as_slice() {
+                ["message:send"] => true,
+                ["tasks", taken] => laye_said::at_c::taken_back(taken).is_some(),
+                _ => false,
+            };
         }
         return *method == Method::GET
             && matches!(tail.as_slice(), ["tasks", id] if !id.is_empty());
@@ -275,6 +279,8 @@ mod tests {
         assert!(asked_of_c(&post, "/i/name"));
         assert!(asked_of_c(&post, "/a2a/Slate/message:send"));
         assert!(asked_of_c(&get, "/a2a/Ada%20Lovelace/tasks/01a1"));
+        assert!(asked_of_c(&post, "/a2a/Slate/tasks/01a1:cancel"));
+        assert!(!asked_of_c(&post, "/a2a/Slate/tasks/01a1"));
         assert!(asked_of_c(&get, "/am/statusline/n-1"));
         assert!(!asked_of_c(&get, "/i/name"));
         assert!(!asked_of_c(&get, "/a2a/Slate/message:send"));
