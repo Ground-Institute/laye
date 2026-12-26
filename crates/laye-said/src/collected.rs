@@ -942,6 +942,15 @@ pub enum Act {
     Next,
 }
 
+// "So, actually, I do think it would be better if agents could like retract something of theirs in a waking collection"
+/// 「[Opus 5.6] What became of an agent's taking back what it said.」
+pub enum TakenBack {
+    /// 「[Opus 5.6] It waits no more: the Task as it is now.」
+    Yes(Tasked),
+    /// 「[Opus 5.6] The status it is refused with, and why.」
+    No(u16, String),
+}
+
 /// One collection as laye keeps it: itself, where, and as it was when read.
 struct Kept {
     c: Collected,
@@ -1089,6 +1098,76 @@ impl<K: Store> Collections<'_, K> {
                 .map_err(|e| crate::governance::say("task-does-not-read", &[("id", id), ("error", &e.to_string())])),
             None => Ok(None),
         }
+    }
+
+    /// 「[Opus 5.6] The Task `id`, taken back by the agent that said it, as long as it waits. What was let」
+    /// 「[Opus 5.6] go is with the agent it was said to, and stays there. None is no Task of laye's.」
+    pub async fn takes_back(
+        &self,
+        id: &str,
+        from_did: &str,
+        now: u64,
+    ) -> Result<Option<TakenBack>, String> {
+        for _ in 0..TRIES {
+            let Some(tasked) = self.task(id).await? else {
+                return Ok(None);
+            };
+            let is_it = |s: &Said| s.task == id;
+            // 「[Opus 5.6] Let go into a fork that did not take it, it waits for the fork, not for whom the Task names.」
+            let waits_for = self
+                .all()
+                .await?
+                .into_iter()
+                .find(|c| c.waiting.iter().any(is_it))
+                .map(|c| c.did);
+            let Some(did) = waits_for else {
+                let says = self.task(id).await?.map_or(tasked.says, |t| t.says);
+                return Ok(Some(TakenBack::No(
+                    400,
+                    crate::governance::say("it-waits-no-more-to-take-back", &[("says", &says)]),
+                )));
+            };
+            // 「[Opus 5.6] Let go as this was read: it is read again.」
+            let Some(Kept {
+                c: mut held,
+                key,
+                revision,
+            }) = self
+                .of(&did)
+                .await?
+                .into_iter()
+                .find(|k| k.c.waiting.iter().any(is_it))
+            else {
+                continue;
+            };
+            let Some(one) = held.waiting.iter().find(|s| is_it(s)).cloned() else {
+                continue;
+            };
+            if one.from_did != from_did {
+                return Ok(Some(TakenBack::No(
+                    403,
+                    crate::governance::say("only-who-said-it-takes-it-back", &[("from", &one.from)]),
+                )));
+            }
+            held.waiting.retain(|s| !is_it(s));
+            held.settle();
+            let back = Tasked {
+                state: "TASK_STATE_CANCELED".into(),
+                says: say("taken-back", &[("from", &one.from)]),
+                ..tasked
+            };
+            let ops = vec![
+                Op::Put(key.clone(), to_json(&held)?, held.stays(now)),
+                Op::Put(format!("{TASKS}{id}"), to_json(&back)?, back.stays()),
+            ];
+            if self.kept.txn(&[(&key, revision)], ops).await? {
+                return Ok(Some(TakenBack::Yes(back)));
+            }
+        }
+        Err(crate::governance::say(
+            "tried-times-and-another-write-came-between",
+            &[("tries", &TRIES.to_string())],
+        ))
     }
 
     /// What `from` said to the agent `did`, called `called`, collected for it
