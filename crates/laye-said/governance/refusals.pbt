@@ -694,6 +694,16 @@ control {
 }
 
 control {
+  name: "it-waits-no-more-to-take-back"
+  msg: "it waits no more, so it is not taken back: ${says}"
+}
+
+control {
+  name: "only-who-said-it-takes-it-back"
+  msg: "${from} said it, and only ${from} takes it back"
+}
+
+control {
   name: "nothing-that-waits-for-is-that"
   msg: "nothing that waits for ${did} is that"
 }

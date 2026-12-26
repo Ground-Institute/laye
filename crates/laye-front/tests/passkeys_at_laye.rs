@@ -1135,6 +1135,24 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
     let row = signed_get(front, "/am/statusline?format=json", &qntx_key).await;
     assert_eq!(row.body["items"], json!([]), "{}", row.text);
 
+    // "So, actually, I do think it would be better if agents could like retract something of theirs in a waking collection"
+    // 「[Opus 5.6] Alder takes back its second. Birch, to whom it was said, does not take it back.」
+    let second = format!(
+        "/a2a/Birch/tasks/{}:cancel",
+        waits.body["collected"][0]["waiting"][1]["task"].as_str().unwrap()
+    );
+    let by_birch = signed_ask(front, "POST", &second, &birch, "{}").await;
+    assert_eq!(by_birch.status, 403, "{}", by_birch.text);
+    let back = signed_ask(front, "POST", &second, &alder, "{}").await;
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(back.body["status"]["state"], "TASK_STATE_CANCELED", "{}", back.text);
+    let waits = ask(front, RP, "GET", "/laye/collected", &session, "")
+        .await
+        .unwrap();
+    let left = waits.body["collected"][0]["waiting"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "{}", waits.text);
+    assert_eq!(left[0]["says"], "the tide is in", "{}", waits.text);
+
     // A key never releases: only the person's passkey session.
     let by_key = signed_ask(
         front,
@@ -1193,6 +1211,12 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
         "{}",
         heard.text
     );
+
+    // 「[Opus 5.6] Let go, it is Birch's: Alder does not take it back any more.」
+    let late = signed_ask(front, "POST", &format!("/a2a/Birch/tasks/{task}:cancel"), &alder, "{}").await;
+    assert_eq!(late.status, 400, "{}", late.text);
+    let heard = signed_get(front, &format!("/a2a/Birch/tasks/{task}"), &alder).await;
+    assert_eq!(heard.body["status"]["state"], "TASK_STATE_WORKING", "{}", heard.text);
 
     // Alder is the same person's, not Birch: it is answered the whole, as a
     // ground taking it off the row is (QNTX a2a_named.go), and that is not

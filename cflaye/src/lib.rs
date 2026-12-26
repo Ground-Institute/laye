@@ -247,6 +247,7 @@ impl Peer {
             said::Asked::Send { .. }
                 | said::Asked::SendAlone { .. }
                 | said::Asked::Received { .. }
+                | said::Asked::TakeBack { .. }
                 | said::Asked::Import
         );
         // "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
