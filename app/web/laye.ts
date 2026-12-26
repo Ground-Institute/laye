@@ -15,6 +15,8 @@ import { from, pass, type SacredError } from 'sacred-error';
 import { define, type SacredErrorElement } from 'sacred-error/element';
 import { shown } from 'sacred-error/report';
 import { drawAsked, type Json } from './asked';
+import type { Invitation } from './invitations';
+import { rootStands } from './root';
 
 const LAYE = 'https://laye.ground.institute';
 const CEREMONY = 'https://api.q.sbvh.nl';
@@ -208,7 +210,46 @@ async function hold() {
   // plain text, and parsing that as JSON says only that it is not JSON.
   const text = await answer.text();
   if (!answer.ok) { refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status); return; }
-  localStorage.setItem(SESSION, JSON.parse(text).session);
+  const { session, level } = JSON.parse(text) as { session: string; level: string };
+  localStorage.setItem(SESSION, session);
+  if (level === 'ROOT') await stands(held);
+}
+
+// "for the Laye root console, I did check it out. And I think it gets a go."
+// 「[Opus 5.6] The root's screens stand once laye let a root in. laye is asked for its invitations in the session it just gave: it gives it」
+// 「[Opus 5.6] as its page's cookie too, and the app's http keeps that and says it back (laye-front the_app_holds_a_laye_session.rs).」
+let standing = false;
+
+async function invitations(what: string, how: { method: string; headers?: Record<string, string>; body?: string }): Promise<string | undefined> {
+  const answer = await ask(LAYE + '/laye/invitations', how);
+  const text = await answer.text();
+  if (answer.ok) return text;
+  refused('laye /laye/invitations', text, `the app asked laye ${what} and was answered ${answer.status}`);
+  return undefined;
+}
+
+async function stands(held: Held) {
+  if (standing) return;
+  standing = true;
+  try {
+    standing = await rootStands({
+      picture: held.picture,
+      failed,
+      async all() {
+        const text = await invitations('for its invitations', { method: 'GET' });
+        return text === undefined ? undefined : (JSON.parse(text) as { invitations: Invitation[] }).invitations;
+      },
+      async make() {
+        const text = await invitations('for an invitation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seats: 1 }) });
+        return text === undefined ? undefined : JSON.parse(text) as Invitation;
+      },
+    });
+  } catch (e) {
+    standing = false;
+    throw e;
+  }
+  // 「[Opus 5.6] What was said over the root's screens goes at the next touch.」
+  if (standing) document.addEventListener('pointerdown', () => said(''));
 }
 
 async function cameBack(url: string) {
@@ -365,8 +406,10 @@ async function draw(): Promise<void> {
 // 「[Opus 5.5] Each step named, so what fails as the app opens says which step it was.」
 async function begin() {
   if (!('subtle' in crypto)) { failed('making the key this app is', new Error('this web view has no crypto.subtle')); return; }
+  const opening = document.documentElement.classList;
+  if (await step('reading the account this app holds', proven)) opening.add('is-opening');
   await step('drawing the page', drawn);
-  step('holding a laye session', hold);
+  step('holding a laye session', hold).finally(() => opening.remove('is-opening'));
   setInterval(() => step('holding a laye session again', hold), SESSION_AGAIN);
   const deepLink = tauri?.deepLink;
   if (!deepLink) return;
