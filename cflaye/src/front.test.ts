@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -36,6 +36,32 @@ test("what the laye behind C says on its watch is read event by event", () => {
 });
 
 // 「[Opus 5.5] News reaches a session off the row: the laye behind C's row, C's items after.」
+test("a watch the laye behind C did not answer is not held on C's half alone", async () => {
+  let woken = 0;
+  const atC = async () => ++woken;
+  const down = await halves(async () => new Response("", { status: 502 }), atC);
+  assert.equal(down.behind.status, 502, "the asker is not told it did not answer");
+  assert.equal(down.atC, null);
+  assert.equal(woken, 0, "C was woken for half a watch");
+  const up = await halves(async () => new Response("", { status: 200 }), atC);
+  assert.equal(up.atC, 1);
+});
+
+test("what did not answer of what waits is named, and a refusal is an answer", async () => {
+  const at = (name: string, status: number) => ({ at: name, answered: new Response("no", { status }) });
+  assert.deepEqual(await notAnswered([at("c", 200), at(BEHIND, 502)]), { not_answered: [{ at: BEHIND, status: 502, why: "no" }] });
+  assert.deepEqual(await notAnswered([at("c", 404), at(BEHIND, 200)]), {});
+});
+
+test("a watch refused holds what was answered whole, and no line mycelia takes for still being there", async () => {
+  const page = "<html>\n\n<h1>502</h1>\n\n</html>\n\n";
+  const answered = await refused(BEHIND, new Response(page, { status: 502 }));
+  assert.equal(answered.status, 503);
+  const said = await answered.text();
+  assert.deepEqual(events(said).events, [], "mycelia reads an event in a refusal");
+  assert.deepEqual(JSON.parse(said), { not_answered: [{ at: BEHIND, status: 502, why: page }] });
+});
+
 test("what C left on the row stands after the row's own", () => {
   const behind = { items: [{ name: "QNTX" }], deploys: [{ plugin: "p" }] };
   assert.deepEqual(onTheRow(behind, { items: [{ id: "n-1" }] }), {
