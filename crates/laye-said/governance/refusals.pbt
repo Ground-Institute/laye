@@ -839,6 +839,16 @@ control {
 }
 
 control {
+  name: "this-sign-in-was-denied"
+  msg: "this sign-in was denied"
+}
+
+control {
+  name: "the-no-was-not-written-down"
+  msg: "the no was not written down"
+}
+
+control {
   name: "the-yes-was-not-written-down"
   msg: "the yes was not written down"
 }
@@ -892,6 +902,36 @@ control {
 control {
   name: "the-signatures-jti-is-not-16-bytes"
   msg: "the signature's jti ${jti} is not 16 bytes in hex"
+}
+
+control {
+  name: "is-not-a-key-that-asks-the-phone"
+  msg: "${signer} is no key of the person whose phone this is, and asks nothing on it"
+}
+
+control {
+  name: "a-question-on-the-phone-is-signed"
+  msg: "a question reaches a phone only signed, and this is not"
+}
+
+control {
+  name: "this-laye-reaches-no-phone"
+  msg: "this laye's settings name no phone to ask on"
+}
+
+control {
+  name: "nobody-administers-this-laye"
+  msg: "nobody administers this laye, so there is nobody to ask"
+}
+
+control {
+  name: "nobody-answered-on-the-phone"
+  msg: "nobody answered on the phone in time"
+}
+
+control {
+  name: "the-phone-was-not-asked"
+  msg: "the phone was not asked: ${error}"
 }
 
 control {

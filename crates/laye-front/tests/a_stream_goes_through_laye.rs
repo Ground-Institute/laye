@@ -86,6 +86,7 @@ async fn the_first_part_of_a_stream_arrives_while_qntx_still_streams() {
             provenance: None,
             c: None,
             nats: None,
+            rns: None,
         },
         laye_me::fresh(),
     )

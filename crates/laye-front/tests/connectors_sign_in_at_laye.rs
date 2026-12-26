@@ -269,6 +269,7 @@ async fn laye_in_front_of(name: &str, store: &Etcd, roots: Vec<String>, qntx: So
             provenance: None,
             c: None,
             nats: None,
+            rns: None,
         },
         laye_me::fresh(),
     )
