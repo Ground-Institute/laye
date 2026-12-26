@@ -2194,9 +2194,10 @@ fn as_laye(
 /// 「[Fable 5.2] Where a connector reads of the address it was added by (RFC 9728).」
 const ADDRESS_OF: &str = "/.well-known/oauth-protected-resource";
 
-/// 「[Fable 5.2] An address a connector is added by: the node's MCP server, or a namespace's.」
+/// 「[Opus 5.6] An address a connector is added by: the node's MCP server, a signum's, or ROOT's own of laye's.」
 fn an_mcp_address(path: &str) -> bool {
     path == "/mcp"
+        || path == connectors::ROOTS_ADDRESS
         || path
             .strip_prefix("/mcp/")
             .is_some_and(|namespace| !namespace.is_empty() && !namespace.contains('/'))
@@ -2276,7 +2277,10 @@ async fn as_connectors(
             let asked = issuer::form(query);
             let id = asked.get("client_id").cloned().unwrap_or_default();
             match known(connectors::client(&laye, etcd, &id).await)? {
-                Ok(client) => connectors::authorize(&laye, &client, query),
+                Ok(client) => {
+                    let client = connectors::added_by(&laye, client, &asked);
+                    connectors::authorize(&laye, &client, query)
+                }
                 Err(refused) => return Some(refused),
             }
         }
@@ -2290,6 +2294,7 @@ async fn as_connectors(
             let id = asked.get("client_id").cloned().unwrap_or_default();
             match known(connectors::client(&laye, etcd, &id).await)? {
                 Ok(client) => {
+                    let client = connectors::added_by(&laye, client, &asked);
                     connectors::login(&laye, etcd, &client, &journey.authorize, body).await
                 }
                 Err(refused) => return Some(refused),
