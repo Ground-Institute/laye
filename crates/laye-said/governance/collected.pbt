@@ -64,16 +64,6 @@ control {
 }
 
 control {
-  name: "handed-not-read"
-  msg: "laye could not read whether it is with ${agent} already: ${why}; and ${not}"
-}
-
-control {
-  name: "handed-not-put"
-  msg: "laye could not put it on NATS's stream for ${agent}, nor see whether another laye did: ${why}; and ${not}"
-}
-
-control {
   name: "received-not-kept"
   msg: "its session has it, and laye could not keep that: ${why}"
 }
