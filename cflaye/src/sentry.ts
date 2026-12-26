@@ -49,7 +49,7 @@ function sentAs(dsn: string | undefined, key: string): string | undefined {
 }
 
 class HeldPeer extends DurableObject<Env> {
-  private peer: { fetch(request: Request): Promise<Response> };
+  private peer: { fetch(request: Request): Promise<Response>; alarm(): Promise<unknown> };
   // 「[Opus 5.5] C, as the layer that receives what its peer answered (src/said.rs C).」
   private here: ReturnType<typeof from>;
 
@@ -66,6 +66,13 @@ class HeldPeer extends DurableObject<Env> {
     const own = await ownFailure(answered);
     if (own !== null) shown(this.here.receive(`${this.env.NAME}'s peer`, own));
     return answered;
+  }
+
+  // "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
+  // 「[Opus 5.6] C wakes to take out what is over (src/kept.rs). What fails is thrown on: it is」
+  // 「[Opus 5.6] reported, and Cloudflare wakes C for it again.」
+  async alarm(): Promise<void> {
+    await this.peer.alarm();
   }
 
   // 「[Opus 5.5] A watch of what waits on a person is a WebSocket C keeps while it sleeps」

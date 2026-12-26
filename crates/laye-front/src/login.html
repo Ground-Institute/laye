@@ -6,8 +6,7 @@
 <title>laye</title>
 <link rel="stylesheet" href="/laye/web/vitreous/vitreous.css">
 <style>
-  /* laye's face, as laye's page has it (me.html): vitreous's glass over
-     laye's own stage. Nobody is signed in here yet, so the glass is opaque. */
+  /* laye's face: vitreous's glass over laye's own stage. Nobody is signed in here yet, so the glass is opaque. */
   :root {
     color-scheme: dark;
     --ink-rgb: 0 0 0;
@@ -127,6 +126,13 @@ async function me() {
   return { pair, hex: hex(raw), did: 'did:key:z' + base58(new Uint8Array([0xed, 0x01, ...raw])) };
 }
 
+// "invitation link with max x who can claim"
+// The code of the invitation link laye's page was opened by, kept by that page
+// in this browser. Signing in holding it takes a seat of the link.
+function invite() {
+  try { return localStorage.getItem('laye.invite') || undefined; } catch { return undefined; }
+}
+
 async function signIn(binding) {
   const self = await me();
   const { challenge } = await (await fetch('/laye/challenge')).json();
@@ -134,11 +140,13 @@ async function signIn(binding) {
   const answer = await fetch('/laye/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ did: self.did, signature: b64url(signature), challenge, bindings: binding ? [binding] : [], authorize: journey }),
+    body: JSON.stringify({ did: self.did, signature: b64url(signature), challenge, bindings: binding ? [binding] : [], authorize: journey, invite: invite() }),
   });
   const body = await answer.json();
   if (!answer.ok) { said(body.error_description || 'laye did not let you in', true); return; }
   sessionStorage.removeItem('laye.journey');
+  // The seat is taken: from here the account alone comes in.
+  try { localStorage.removeItem('laye.invite'); } catch (e) { said('The invitation link stays kept in this browser: ' + e, true); }
   // "and green when it knows its connected"
   // What laye's page, open in this browser, asks laye by: whether the connector came for its token.
   if (body.sent) localStorage.setItem('laye.sent', JSON.stringify({ sent: body.sent, at: Date.now() }));

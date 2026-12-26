@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 
 use crate::apns::{Apns, Said};
 use crate::collected::{Collected, Collections, STANDS_ANSWERED, Turning};
-use crate::etcd::{Etcd, Op};
+use crate::etcd::{Etcd, Op, Stays};
+use laye_said::A_DAY;
 use laye_said::people;
 
 /// The tokens a person's phones start Live Activities by: `/island/phones/<person>/<token>`.
@@ -117,7 +118,8 @@ pub async fn keep(
         if handed.gone {
             Op::Delete(key)
         } else {
-            Op::Put(key, b"{}".to_vec())
+            // 「[Opus 5.6] Until the app or Apple says the phone is gone.」
+            Op::Put(key, b"{}".to_vec(), Stays::UntilTakenOut)
         }
     } else {
         let key = format!("{STANDS}{token}");
@@ -145,7 +147,11 @@ pub async fn keep(
                 shows,
                 since,
             };
-            Op::Put(key, serde_json::to_vec(&stands).map_err(|e| e.to_string())?)
+            Op::Put(
+                key,
+                serde_json::to_vec(&stands).map_err(|e| e.to_string())?,
+                Stays::For(A_DAY),
+            )
         }
     };
     held.kept.txn(&[], vec![op]).await.map(|_| ())
@@ -485,14 +491,11 @@ fn turn_title(c: &Collected, t: &Turning) -> String {
 fn turn(id: &str, c: &Collected, t: &Turning, more: usize) -> serde_json::Value {
     let to = goes_to(c);
     let at = |stamped: &str| stamped.get(11..16).unwrap_or_default().to_string();
-    let (mut lines, options) = if t.ended.is_empty() {
-        (
-            vec![format!(
-                "released to {to} · its turn runs since {} UTC",
-                at(&t.since)
-            )],
-            serde_json::json!([]),
-        )
+    let mut lines = if t.ended.is_empty() {
+        vec![format!(
+            "released to {to} · its turn runs since {} UTC",
+            at(&t.since)
+        )]
     } else {
         let goes = crate::collected::stamp(crate::collected::secs(&t.ended) + STANDS_ANSWERED);
         let mut lines = vec![format!(
@@ -503,13 +506,13 @@ fn turn(id: &str, c: &Collected, t: &Turning, more: usize) -> serde_json::Value 
         if t.state != "TASK_STATE_COMPLETED" && !t.answered.is_empty() {
             lines.push(line(&first_sentence(&t.answered), 90));
         }
-        (
-            lines,
-            serde_json::json!([
-                { "label": DISMISS, "means": "yes", "steps": [{ "says": "dismissed" }] },
-            ]),
-        )
+        lines
     };
+    // "im seeing the room wake one"
+    // "and i cant get rid of it"
+    let options = serde_json::json!([
+        { "label": DISMISS, "means": "yes", "steps": [{ "says": "dismissed" }] },
+    ]);
     if more > 0 {
         lines.push(format!("and {more} more waiting"));
     }
@@ -1079,7 +1082,7 @@ pub async fn show(
                 Ok(_) => {
                     if let Err(why) = held
                         .kept
-                        .txn(&[], vec![Op::Put(started, now.to_string().into_bytes())])
+                        .txn(&[], vec![Op::Put(started, now.to_string().into_bytes(), Stays::For(ANSWERED))])
                         .await
                     {
                         failed.push(why);
@@ -1166,7 +1169,7 @@ pub async fn show(
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
                     Ok(v) => {
-                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v)]).await {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v, Stays::For(A_DAY))]).await {
                             failed.push(why);
                         }
                     }
@@ -1640,7 +1643,9 @@ mod cases {
             one["says"],
             "released to Node Agent on t.localhost · its turn runs since 09:56 UTC"
         );
-        assert_eq!(one["options"], serde_json::json!([]));
+        // "im seeing the room wake one"
+        // "and i cant get rid of it"
+        assert_eq!(one["options"][0]["label"], DISMISS);
     }
 
     // "and i see the first sentence of the last message of an agent in the live activity as the last thing"

@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use laye_said::collected::{Collections, Whose};
 use laye_said::names::Names;
 use laye_said::sessions::Who;
-use laye_said::{Op, Store, jwt};
+use laye_said::{Op, Stays, Store, jwt};
 use sacred_error::{Code, Error, Origin, Severity, What};
 use serde_json::{Value, json};
 
@@ -227,6 +227,8 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
 
 /// 「[Opus 5.5] Where C keeps the jti of each signature it took, until it ends.」
 const SEEN: &str = "/seen/";
+/// 「[Opus 5.6] Seconds past its end that a signature is still known as presented: clocks differ.」
+const SEEN_PAST: u64 = 300;
 
 // "the receiver should be able to deal with not nice callers"
 /// 「[Opus 5.5] A request's signature, read and not yet taken: who signed it, and where C keeps」
@@ -275,8 +277,8 @@ pub async fn signer<S: Store>(
 }
 
 /// 「[Opus 5.5] The signature of a request C answered, taken: presented once at C.」
-pub async fn took<S: Store>(kept: &S, signed: &Signed) -> Result<(), Answer> {
-    let put = Op::Put(signed.key.clone(), signed.until.to_string().into_bytes());
+pub async fn took<S: Store>(kept: &S, signed: &Signed, now: u64) -> Result<(), Answer> {
+    let put = Op::Put(signed.key.clone(), signed.until.to_string().into_bytes(), Stays::until(signed.until + SEEN_PAST, now));
     match kept.txn(&[(&signed.key, signed.at)], vec![put]).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(presented(signed.key.trim_start_matches(SEEN))),
@@ -533,7 +535,7 @@ pub async fn answer<S: Store, N: Store>(
                 if !IMPORTED.iter().any(|prefix| key.starts_with(prefix) && key.len() > prefix.len()) {
                     return Answer::failed(400, made(400, format!("{key} is not one of {IMPORTED:?}"), ""));
                 }
-                let put = Op::Put(key.clone(), value.clone().into_bytes());
+                let put = Op::Put(key.clone(), value.clone().into_bytes(), Stays::UntilTakenOut);
                 match held.kept.txn(&[(key, 0)], vec![put]).await {
                     Ok(true) => kept += 1,
                     Ok(false) => already += 1,
@@ -749,7 +751,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(signed.subject, did_of(&alder));
-        took(&kept, &signed).await.unwrap();
+        took(&kept, &signed, NOW).await.unwrap();
         assert!(
             signer(&kept, Some(&authorization), &origins, NOW).await.is_err(),
             "a signature is taken once"
@@ -839,12 +841,12 @@ mod tests {
         let again = signer(&kept, Some(&authorization), &origins, NOW).await.unwrap().unwrap();
         assert_eq!(again.subject, did_of(&alder));
         assert!(kept.under("/seen/").await.unwrap().is_empty(), "C wrote what it only read");
-        took(&kept, &again).await.unwrap();
+        took(&kept, &again, NOW).await.unwrap();
         assert!(
             signer(&kept, Some(&authorization), &origins, NOW).await.is_err(),
             "a signature C answered is taken once"
         );
-        assert!(took(&kept, &first).await.is_err(), "the same signature is not taken twice");
+        assert!(took(&kept, &first, NOW).await.is_err(), "the same signature is not taken twice");
     }
 
     // "ok, i agree with the plan"
@@ -968,7 +970,7 @@ mod tests {
         .to_string();
         kept.txn(
             &[],
-            vec![laye_said::Op::Put(format!("/keys/{}", did_of(&yes)), said_yes.into_bytes())],
+            vec![laye_said::Op::Put(format!("/keys/{}", did_of(&yes)), said_yes.into_bytes(), laye_said::Stays::UntilTakenOut)],
         )
         .await
         .unwrap();
@@ -1168,6 +1170,49 @@ mod tests {
             };
             assert_eq!(shown.contains(&did_of(&slate)), theirs, "{person}: {shown}");
         }
+    }
+
+    // "yes, i want to reach any agent from anywhere"
+    // 「[Opus 5.6] A machine C's settings do not name lets its sessions in once its person said yes to it at laye,」
+    // 「[Opus 5.6] and laye brought that yes. Before it, it is refused.」
+    #[wasm_bindgen_test]
+    async fn a_yes_said_at_laye_and_brought_lets_a_machines_sessions_in() {
+        let kept = Kept(Held::default());
+        let (laye, machine, slate) = (laye_me::fresh(), laye_me::fresh(), laye_me::fresh());
+        let held = Collections {
+            kept: &kept,
+            laye: "did:key:c",
+        };
+        let names = Names {
+            kept: &kept,
+            admitters: vec![did_of(&laye)],
+        };
+        let form = format!("did={}&label=Slate", did_of(&slate).replace(':', "%3A"));
+        let before =
+            answer(&held, &names, Asked::Admit, &did_of(&machine), form.as_bytes(), NOW).await;
+        assert!(matches!(before, Answer::Failed(403, _)), "{before:?}");
+
+        let said_yes = laye_said::devices::Yes {
+            person: "alice".into(),
+            level: "ROOT".into(),
+            label: "Claude sessions on T BCDF-GHJK".into(),
+            at: 1,
+            by: did_of(&laye),
+            route: "github:1".into(),
+        };
+        let brought = serde_json::json!({
+            format!("{}{}", laye_said::devices::KEYS, did_of(&machine)):
+                serde_json::to_string(&said_yes).unwrap(),
+        })
+        .to_string();
+        let Answer::Said(200, _) =
+            answer(&held, &names, Asked::Import, &did_of(&laye), brought.as_bytes(), NOW).await
+        else {
+            panic!("the yes was not brought to C");
+        };
+        let after =
+            answer(&held, &names, Asked::Admit, &did_of(&machine), form.as_bytes(), NOW).await;
+        assert!(matches!(after, Answer::Said(200, _)), "{after:?}");
     }
 
     // 「[Opus 5.5] What C takes itself is A2A's send and Task to a name, and the receiver's」
