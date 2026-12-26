@@ -47,11 +47,6 @@ pub enum Not {
     AnsweredNo(String),
     /// 「[Opus 5.6] laye did not ask: why.」
     NotAsked(String),
-    /// 「[Opus 5.6] It can be with its session by the stream, and laye could not read there: why. And what is」
-    /// 「[Opus 5.6] known beside that.」
-    NotRead(String, Box<Not>),
-    /// 「[Opus 5.6] laye could not put it on the stream, where another laye can have: why. And the same.」
-    NotPut(String, Box<Not>),
 }
 
 impl Not {
@@ -63,12 +58,6 @@ impl Not {
                 say("handed-answered-no", &[("agent", agent), ("why", why)])
             }
             Self::NotAsked(why) => say("handed-not-asked", &[("agent", agent), ("why", why)]),
-            Self::NotRead(why, not) => {
-                say("handed-not-read", &[("agent", agent), ("why", why), ("not", &not.says(agent))])
-            }
-            Self::NotPut(why, not) => {
-                say("handed-not-put", &[("agent", agent), ("why", why), ("not", &not.says(agent))])
-            }
         }
     }
 }
@@ -409,9 +398,8 @@ impl Handing {
         asked.get(id).is_some_and(|one| one.landed)
     }
 
-    /// 「[Opus 5.6] Each release that is not with its session, and why. What was answered is read first: laye」
-    /// 「[Opus 5.6] can have been reading the stream for many seconds since. Nothing of one whose day is over:」
-    /// 「[Opus 5.6] it waits for its person again.」
+    /// 「[Opus 5.6] Each release that is not with its session, and why. What was answered is read first. Nothing」
+    /// 「[Opus 5.6] of one whose day is over: it waits for its person again.」
     pub fn not(&self, now: u64) -> Vec<(News, Not)> {
         self.hear();
         self.asked
@@ -480,6 +468,7 @@ mod tests {
     fn it_is_not_asked_where_the_stream_answers() {
         let under = handed_to("did:key:z6MkA").unwrap_or_default();
         assert_eq!(under, "handed.z6MkA");
+        assert_eq!(handed_to("did:key:z6.*"), None, "a key names one agent");
         assert_eq!(handed_to("Maria"), None, "a name is not a key");
     }
 }

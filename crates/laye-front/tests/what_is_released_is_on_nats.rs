@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use laye_front::carried::{Carrier, NatsAt, STREAM, as_nats_writes_it, said_to};
+use laye_front::carried::{Carrier, NatsAt, as_nats_writes_it};
 use laye_front::collected::{Act, By, Collections, Whose};
 use laye_front::handed::{Not, handed_to};
 use laye_said::collected::NEWS;
@@ -115,198 +115,6 @@ const MARIA: &str = "did:key:z6MkMaria";
 const FIA: &str = "did:key:z6MkFia";
 const NOW: u64 = 1_796_000_000;
 
-async fn on_nats(at: &NatsAt, laye: &laye_me::Keypair) -> Vec<(String, serde_json::Value)> {
-    let carrier = Carrier::new(at, laye).await.unwrap();
-    let stream = carrier.jetstream().get_stream(STREAM).await.unwrap();
-    let consumer = stream
-        .create_consumer(async_nats::jetstream::consumer::pull::Config::default())
-        .await
-        .unwrap();
-    let mut batch = consumer
-        .fetch()
-        .max_messages(10)
-        .messages()
-        .await
-        .unwrap();
-    let mut got = Vec::new();
-    while let Some(message) = batch.next().await {
-        let message = message.unwrap();
-        got.push((
-            message.subject.to_string(),
-            serde_json::from_slice(&message.payload).unwrap(),
-        ));
-        message.double_ack().await.unwrap();
-    }
-    got
-}
-
-#[tokio::test]
-async fn a_release_stands_on_nats_once_under_the_agents_key() {
-    let (_etcd, kept) = etcd().await;
-    let held = Collections {
-        kept: &kept,
-        laye: LAYE,
-    };
-    let whose = Whose {
-        person: "google:1".into(),
-        ..Whose::default()
-    };
-    held.collect(MARIA, "Maria", FIA, "Fia", "send the export", &[], "c", &whose, NOW)
-        .await
-        .unwrap();
-    let key = laye_me::fresh();
-    let addr = free_addr().await;
-    let at = NatsAt {
-        at: format!("nats://{addr}"),
-        replicas: 1,
-    };
-    let carrier = Carrier::new(&at, &key).await.unwrap();
-
-    assert!(carrier.carry(&kept, NOW).await.is_empty(), "nothing is released yet");
-    let release = Act::Release {
-        ids: Vec::new(),
-        says: None,
-        into: None,
-    };
-    held.act(MARIA, None, &release, By::due(), NOW).await.unwrap();
-
-    let not = carrier.carry(&kept, NOW).await;
-    assert_eq!(not.len(), 1, "NATS is off, and that is said: {not:?}");
-
-    let data = scratch("nats");
-    let _nats = nats(addr, data, &key).await;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let left = carrier.carry(&kept, NOW).await;
-        if left.is_empty() {
-            break;
-        }
-        assert!(Instant::now() < deadline, "{left:?}");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    // 「[Fable 5.2] Another laye, or this one started again, holds nothing of what was put.」
-    let another = Carrier::new(&at, &key).await.unwrap();
-    assert_eq!(another.carry(&kept, NOW).await, Vec::<String>::new());
-
-    let got = on_nats(&at, &key).await;
-    assert_eq!(got.len(), 1, "{got:?}");
-    let (under, said) = got.first().unwrap();
-    assert_eq!(Some(under.clone()), said_to(MARIA));
-    assert_eq!(said.get("to").unwrap(), "Maria");
-    assert!(said.get("note").unwrap().as_str().unwrap().contains("send the export"));
-
-    // 「[Fable 5.2] It left NATS, and no session asks under Maria's key: that is not received, and」
-    // 「[Fable 5.2] is said once.」
-    let (received, unsaid) = carrier.received().await;
-    assert_eq!(received, Vec::<String>::new());
-    assert_eq!(unsaid.len(), 1, "{unsaid:?}");
-    assert!(unsaid.first().unwrap().contains("nothing asks under its key"), "{unsaid:?}");
-    assert_eq!(carrier.received().await, (Vec::new(), Vec::new()));
-    assert_eq!(laye_said::Store::under(&kept, NEWS).await.unwrap().len(), 1, "it stays on the row");
-}
-
-/// 「[Fable 5.2] What mycelia does for a session that runs (carry.c): asks NATS under the agent's」
-/// 「[Fable 5.2] key, by that key, and says of each thing that it has it.」
-async fn its_session_takes(at: &NatsAt, laye: &laye_me::Keypair, did: &str) -> usize {
-    use async_nats::jetstream::consumer::pull;
-    let carrier = Carrier::new(at, laye).await.unwrap();
-    let stream = carrier.jetstream().get_stream(STREAM).await.unwrap();
-    let consumer = stream
-        .create_consumer(pull::Config {
-            durable_name: Some(did.trim_start_matches("did:key:").into()),
-            filter_subject: said_to(did).unwrap(),
-            ..pull::Config::default()
-        })
-        .await
-        .unwrap();
-    let mut batch = consumer
-        .fetch()
-        .max_messages(10)
-        .messages()
-        .await
-        .unwrap();
-    let mut took = 0;
-    while let Some(message) = batch.next().await {
-        message.unwrap().double_ack().await.unwrap();
-        took += 1;
-    }
-    took
-}
-
-#[tokio::test]
-async fn what_its_session_took_from_nats_is_received() {
-    let (_etcd, kept) = etcd().await;
-    let held = Collections {
-        kept: &kept,
-        laye: LAYE,
-    };
-    let whose = Whose {
-        person: "google:1".into(),
-        ..Whose::default()
-    };
-    let tasked = held
-        .collect(MARIA, "Maria", FIA, "Fia", "send the export", &[], "c", &whose, NOW)
-        .await
-        .unwrap();
-    let key = laye_me::fresh();
-    let addr = free_addr().await;
-    let at = NatsAt {
-        at: format!("nats://{addr}"),
-        replicas: 1,
-    };
-    let _nats = nats(addr, scratch("nats-received"), &key).await;
-    let carrier = Carrier::new(&at, &key).await.unwrap();
-    let release = Act::Release {
-        ids: Vec::new(),
-        says: None,
-        into: None,
-    };
-    held.act(MARIA, None, &release, By::due(), NOW).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let left = carrier.carry(&kept, NOW).await;
-        if left.is_empty() {
-            break;
-        }
-        assert!(Instant::now() < deadline, "{left:?}");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-
-    // "we need to move on to completely using NATS"
-    // 「[Fable 5.2] The row says it comes over NATS where this laye puts it there, and not otherwise.」
-    let row = held.row("google:1", NOW, true).await.unwrap();
-    assert_eq!(row.len(), 1, "{row:?}");
-    assert_eq!(row.first().unwrap().get("over").unwrap(), "nats");
-    let row = held.row("google:1", NOW, false).await.unwrap();
-    assert!(row.first().unwrap().get("over").is_none(), "{row:?}");
-
-    // 「[Fable 5.2] On NATS and taken by nobody: it is not received.」
-    assert_eq!(carrier.received().await, (Vec::new(), Vec::new()));
-    let task = held.task(&tasked.id).await.unwrap().unwrap();
-    assert_ne!(task.state, "TASK_STATE_COMPLETED", "{}", task.says);
-
-    assert_eq!(its_session_takes(&at, &key, MARIA).await, 1);
-
-    // 「[Fable 5.2] A laye that started again since it was put there hears it as well.」
-    let again = Carrier::new(&at, &key).await.unwrap();
-    assert_eq!(again.carry(&kept, NOW).await, Vec::<String>::new());
-    for carrier in [&carrier, &again] {
-        let (received, unsaid) = carrier.received().await;
-        assert_eq!(unsaid, Vec::<String>::new());
-        assert_eq!(received.len(), 1, "{received:?}");
-    }
-    let (received, _) = carrier.received().await;
-    assert!(held.received(received.first().unwrap()).await.unwrap());
-    assert!(!held.received(received.first().unwrap()).await.unwrap(), "once");
-
-    assert_eq!(laye_said::Store::under(&kept, NEWS).await.unwrap().len(), 0, "it is off the row");
-    let task = held.task(&tasked.id).await.unwrap().unwrap();
-    assert_eq!(task.state, "TASK_STATE_COMPLETED");
-    assert_eq!(task.says, "Maria received it");
-    assert_eq!(carrier.carry(&kept, NOW).await, Vec::<String>::new());
-    assert_eq!(carrier.received().await, (Vec::new(), Vec::new()));
-}
-
 // "is the issue we were using NATS as a database in a sense?"
 
 /// 「[Opus 5.6] A mycelia that answers (carried.d), for one agent: what it was asked, and the answer to」
@@ -319,7 +127,7 @@ struct Listens {
 impl Listens {
     async fn under(at: &NatsAt, laye: &laye_me::Keypair, did: &str) -> Self {
         let carrier = Carrier::new(at, laye).await.unwrap();
-        let client = carrier.jetstream().client();
+        let client = carrier.client().clone();
         let asked = client.subscribe(handed_to(did).unwrap()).await.unwrap();
         client.flush().await.unwrap();
         Self { client, asked }
@@ -364,7 +172,6 @@ impl Released {
         let addr = free_addr().await;
         let at = NatsAt {
             at: format!("nats://{addr}"),
-            replicas: 1,
         };
         let nats = Some(nats(addr, scratch("nats-asked"), &key).await);
         let this = Self {
@@ -407,9 +214,9 @@ impl Released {
     async fn laye(&self) -> Carrier {
         let carrier = Carrier::new(&self.at, &self.key).await.unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
-        while let Err(e) = carrier.jetstream().query_account().await {
-            assert!(Instant::now() < deadline, "NATS never answered: {e}");
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        while carrier.client().connection_state() != async_nats::connection::State::Connected {
+            assert!(Instant::now() < deadline, "laye never came onto NATS");
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
         carrier
     }
@@ -419,7 +226,7 @@ impl Released {
         use async_nats::connection::State;
         self.nats = None;
         let deadline = Instant::now() + Duration::from_secs(30);
-        while carrier.jetstream().client().connection_state() == State::Connected {
+        while carrier.client().clone().connection_state() == State::Connected {
             assert!(Instant::now() < deadline, "laye did not see that NATS went");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -429,7 +236,7 @@ impl Released {
     async fn nats_again(&mut self, carrier: &Carrier, keeps: &str, may: &str) {
         use async_nats::connection::State;
         self.nats_gone(carrier).await;
-        let client = carrier.jetstream().client();
+        let client = carrier.client().clone();
         let deadline = Instant::now() + Duration::from_secs(30);
         self.nats = Some(nats_that(self.addr, scratch("nats-again"), &self.key, keeps, may).await);
         while client.connection_state() != State::Connected {
@@ -491,23 +298,42 @@ async fn a_session_that_answers_has_received_it() {
     assert_eq!(task.says, "Maria received it");
 }
 
-// 「[Opus 5.6] The change-over: a new laye and an old mycelia, which listens nowhere and pulls.」
+// "is the issue we were using NATS as a database in a sense?"
+// 「[Opus 5.6] A release stands in etcd until its session has it, and NATS keeps nothing of it at any time.」
 #[tokio::test]
-async fn a_mycelia_that_only_pulls_is_received_from() {
-    let (this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
+async fn nothing_that_is_said_is_kept_in_nats() {
+    let (this, _) = Released::to(&[(MARIA, "Maria"), ("did:key:z6MkNobody", "Nobody")]).await;
     let held = this.held(LAYE);
     let laye = this.laye().await;
+    let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
+    let nats = maria.client.clone();
+    passes(&laye, &held, NOW).await;
+    assert_eq!(kept_in(&nats).await, Vec::<String>::new());
 
-    passes(&laye, &held, NOW).await;
-    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1, "it is on the stream at the first pass");
-    passes(&laye, &held, NOW).await;
-    assert_eq!(this.news().await.len(), 0);
-    let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
-    assert_eq!(task.state, "TASK_STATE_COMPLETED");
+    // "we need to move on to completely using NATS"
+    // 「[Fable 5.2] The row says it comes over NATS where this laye puts it there, and not otherwise.」
+    for (carries, over) in [(true, Some("nats")), (false, None)] {
+        let row = held.row("google:1", NOW, carries).await.unwrap();
+        assert_eq!(row.len(), 2, "{row:?}");
+        assert!(row.iter().all(|i| i.get("over").and_then(|o| o.as_str()) == over), "{row:?}");
+    }
+
+    let (id, reply) = maria.next().await;
+    maria.answers(&reply, landed(&id)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    passes(&laye, &held, NOW + 5).await;
+    let left = this.news().await;
+    assert_eq!(left.len(), 1, "Maria has hers, and what nobody took stands in etcd");
+    assert_eq!(kept_in(&nats).await, Vec::<String>::new());
 }
 
-// 「[Opus 5.6] Two layes that both ask. One older than the asking is run as it was built, beside this one,」
-// 「[Opus 5.6] and not here.」
+/// 「[Opus 5.6] The name of each stream there is.」
+async fn kept_in(nats: &async_nats::Client) -> Vec<String> {
+    let streams = async_nats::jetstream::new(nats.clone()).stream_names();
+    streams.map(|name| name.unwrap()).collect().await
+}
+
+// 「[Opus 5.6] Two layes that both ask.」
 #[tokio::test]
 async fn two_layes_ask_and_one_thing_is_received_once() {
     let (this, _) = Released::to(&[(MARIA, "Maria")]).await;
@@ -524,14 +350,10 @@ async fn two_layes_ask_and_one_thing_is_received_once() {
     maria.answers(&to_q, landed(&first)).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let (said_to_l, said_to_q) = (l.received().await, q.received().await);
-    assert_eq!((said_to_l.0.len(), said_to_q.0.len()), (1, 1));
+    assert_eq!((l.landed().len(), q.landed().len()), (1, 1));
     assert!(on_l.received(&first).await.unwrap());
     assert!(!on_q.received(&first).await.unwrap(), "once");
 
-    // 「[Opus 5.6] What two layes put on the stream is one message there, and what takes it from there」
-    // 「[Opus 5.6] now, or a laye that only reads the stream, changes nothing any more.」
-    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1);
     assert_eq!(passes(&l, &on_l, NOW).await, 0);
     assert_eq!(passes(&q, &on_q, NOW).await, 0);
     assert_eq!(this.news().await.len(), 0);
@@ -646,63 +468,16 @@ async fn a_key_that_two_machines_answer_for_is_said_once_and_the_first_counts() 
     other.answers(&to_other, by(&id, false, "did:key:z6MkOther")).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    assert_eq!(laye.received().await.0, [id], "a no after it landed takes nothing back");
+    assert_eq!(laye.landed(), [id], "a no after it landed takes nothing back");
     let said = laye.on_two_machines();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said.iter().all(|s| s.contains("z6MkOne") && s.contains("z6MkOther")), "{said:?}");
     assert!(laye.on_two_machines().is_empty(), "once");
 }
 
-// 「[Opus 5.6] The change-over, and JetStream does not answer while NATS does: the session took it from the」
-// 「[Opus 5.6] stream, laye cannot read that, and nobody listens. That laye could not read is what is said.」
+// 「[Opus 5.6] What is answered after laye looked for what landed was answered, and is not taken for silence.」
 #[tokio::test]
-async fn what_laye_could_not_read_is_not_said_to_be_refused() {
-    let (mut this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
-    let laye = this.laye().await;
-    assert_eq!(passes(&laye, &this.held(LAYE), NOW).await, 0);
-    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1);
-    this.nats_again(&laye, "", "").await;
-
-    let held = this.held(LAYE);
-    let mut unread = Vec::new();
-    for at in [60, 65, 90] {
-        unread.extend(passes_and_says(&laye, &held, NOW + at).await.1);
-    }
-    assert!(!unread.is_empty(), "JetStream is not there, and nothing was said of it");
-    assert_eq!(this.news().await.len(), 1, "it stands until it is read that it was received");
-    let says = held.task(tasks.first().unwrap()).await.unwrap().unwrap().says;
-    // 「[Opus 5.6] That nobody listens is true as well, and does not stand there alone.」
-    assert!(says.starts_with("laye could not read"), "{says}");
-}
-
-// "make it so the system cannot lie"
-// 「[Opus 5.6] NATS does not let laye read what Maria's session has. That is not that nothing asks for her, and」
-// 「[Opus 5.6] it does not take the place of what laye does know: nobody listens.」
-#[tokio::test]
-async fn what_is_known_is_said_beside_what_could_not_be_read() {
-    let (mut this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
-    let laye = this.laye().await;
-    let keeps = format!("jetstream {{ store_dir: \"{}\" }}", scratch("nats-unread").display());
-    this.nats_again(&laye, &keeps, ", permissions: { publish: { deny: \"$JS.API.CONSUMER.INFO.>\" } }").await;
-    let held = this.held(LAYE);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !laye.carry(&this.kept, NOW).await.is_empty() {
-        assert!(Instant::now() < deadline, "it was never put on the stream");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1);
-    for at in [60, 65] {
-        passes_and_says(&laye, &held, NOW + at).await;
-    }
-    let says = held.task(tasks.first().unwrap()).await.unwrap().unwrap().says;
-    assert!(says.contains("could not read"), "{says}");
-    assert!(!says.contains("nothing asks under its key"), "{says}");
-    assert!(says.contains(&Not::Refused.says("Maria")), "{says}");
-}
-
-// 「[Opus 5.6] Reading the stream takes its time, and what is answered meanwhile was answered.」
-#[tokio::test]
-async fn what_was_answered_while_laye_read_the_stream_is_an_answer() {
+async fn what_was_answered_since_laye_looked_is_an_answer() {
     const NO: &str = "did:key:z6MkNo";
     let (this, _) = Released::to(&[(MARIA, "Maria"), (NO, "No")]).await;
     let laye = this.laye().await;
@@ -710,7 +485,7 @@ async fn what_was_answered_while_laye_read_the_stream_is_an_answer() {
     let mut no = Listens::under(&this.at, &this.key, NO).await;
     assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<String>::new());
     let ((id, reply), (other, to)) = (maria.next().await, no.next().await);
-    laye.received().await;
+    assert_eq!(laye.landed(), Vec::<String>::new());
     maria.answers(&reply, landed(&id)).await;
     no.answers(&to, serde_json::json!({ "id": other, "landed": false, "why": "no store" }).to_string()).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -731,7 +506,7 @@ async fn more_answers_than_one_poll_reads_are_all_read() {
         maria.answers(&reply, landed(&id)).await;
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(laye.received().await.0.len(), MANY);
+    assert_eq!(laye.landed().len(), MANY);
 }
 
 // 「[Opus 5.6] NATS says that laye may not ask there, or may not hear, and that is what is said.」
@@ -868,24 +643,6 @@ async fn what_landed_is_not_before_its_person_again_as_its_day_ends() {
     assert_eq!(this.news().await.len(), 0);
 }
 
-// 「[Opus 5.6] The same of what laye read on the stream, for as long as etcd does not have it.」
-#[tokio::test]
-async fn what_the_stream_said_was_received_is_known_after_its_day() {
-    let (this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
-    let laye = this.laye().await;
-    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<String>::new());
-    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1);
-    assert_eq!(laye.received().await.0.len(), 1);
-
-    let held = this.held(LAYE);
-    let day = laye_said::collected::ON_THE_ROW;
-    assert_eq!(laye.deliver_due(&held, NOW + day + 1).await, Vec::<String>::new());
-    passes(&laye, &held, NOW + day + 5).await;
-    let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
-    assert_eq!(task.state, "TASK_STATE_COMPLETED", "{}", task.says);
-    assert_eq!(this.news().await.len(), 0);
-}
-
 /// 「[Opus 5.6] etcd, in which another laye writes why a release is not handed on just before the first」
 /// 「[Opus 5.6] change that is made through this.」
 struct Between<'a> {
@@ -955,25 +712,6 @@ async fn what_landed_is_received_though_it_is_heard_after_its_day() {
     passes(&laye, &held, NOW + day + 5).await;
     assert_eq!(this.news().await.len(), 0, "it was received, and its person would be asked again");
     let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
-    assert_eq!(task.state, "TASK_STATE_COMPLETED", "{}", task.says);
-}
-
-// 「[Opus 5.6] The change-over: laye read on the stream that a session has it, etcd did not take that, and at」
-// 「[Opus 5.6] the next look the stream does not read. What was read stays read.」
-#[tokio::test]
-async fn what_the_stream_said_was_received_is_not_forgotten() {
-    let (mut this, tasks) = Released::to(&[(MARIA, "Maria")]).await;
-    let laye = this.laye().await;
-    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<String>::new());
-    assert_eq!(its_session_takes(&this.at, &this.key, MARIA).await, 1);
-    assert_eq!(laye.received().await.0.len(), 1);
-    this.nats_again(&laye, "", "").await;
-
-    let held = this.held(LAYE);
-    let (wrote, _) = passes_and_says(&laye, &held, NOW + 60).await;
-    let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
-    assert_eq!(wrote, 0, "something was said of what was received: {}", task.says);
-    assert_eq!(this.news().await.len(), 0);
     assert_eq!(task.state, "TASK_STATE_COMPLETED", "{}", task.says);
 }
 
@@ -1203,7 +941,7 @@ async fn why_nats_let_the_link_go_is_said() {
     }
 }
 
-// 「[Opus 5.6] Of what went onto the stream, laye's log does not say that it is not on NATS.」
+// 「[Opus 5.6] That laye may not hear what is answered is in its log, in NATS's words.」
 #[tokio::test]
 async fn the_log_says_of_each_failure_what_failed() {
     let (mut this, _) = Released::to(&[(MARIA, "Maria")]).await;
@@ -1215,12 +953,7 @@ async fn the_log_says_of_each_failure_what_failed() {
         laye.pass(&held, || NOW + at, |what| log.lock().unwrap().push(what.to_string())).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    let deaf: Vec<String> = log
-        .into_inner()
-        .unwrap()
-        .into_iter()
-        .filter(|l| l.to_lowercase().contains("permissions violation") && !l.contains("is not handed on"))
-        .collect();
-    assert!(!deaf.is_empty(), "that laye may not hear is not in the log");
-    assert!(deaf.iter().all(|l| !l.contains("is not on NATS")), "{deaf:?}");
+    let log = log.into_inner().unwrap();
+    let deaf = |l: &String| l.to_lowercase().contains("permissions violation") && !l.contains("is not handed on");
+    assert!(log.iter().any(deaf), "that laye may not hear is not in the log: {log:?}");
 }
