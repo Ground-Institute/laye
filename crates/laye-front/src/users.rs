@@ -18,7 +18,7 @@
 use laye_me::SignedBinding;
 use serde::{Deserialize, Serialize};
 
-use crate::etcd::{Etcd, Op};
+use crate::etcd::{Etcd, Op, Stays};
 
 /// 「[Fable 5.2] Where a User is kept, by its id: `/users/<id>`.」
 pub const USERS: &str = "/users/";
@@ -265,8 +265,8 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
             ),
         ];
         let ops = vec![
-            Op::Put(at.clone(), record),
-            Op::Put(taken.clone(), user.id.clone().into_bytes()),
+            Op::Put(at.clone(), record, Stays::UntilTakenOut),
+            Op::Put(taken.clone(), user.id.clone().into_bytes(), Stays::UntilTakenOut),
         ];
         if etcd.txn(&guards, ops).await.map_err(unavailable)? {
             return Ok(user);
@@ -355,6 +355,7 @@ pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(
                     ops.push(Op::Put(
                         format!("{ROUTES}{route}"),
                         user.id.clone().into_bytes(),
+                        Stays::UntilTakenOut,
                     ));
                 }
             }
@@ -364,7 +365,7 @@ pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(
             return another.map_or(Ok(()), Err);
         }
         let record = serde_json::to_vec(&user).map_err(|e| e.to_string())?;
-        ops.push(Op::Put(at, record));
+        ops.push(Op::Put(at, record, Stays::UntilTakenOut));
         let held: Vec<(&str, i64)> = guards.iter().map(|(k, r)| (k.as_str(), *r)).collect();
         if etcd.txn(&held, ops).await? {
             return another.map_or(Ok(()), Err);
@@ -443,6 +444,7 @@ pub async fn joined(
             ops.push(Op::Put(
                 format!("{ROUTES}{}", proven.route),
                 user.id.clone().into_bytes(),
+                Stays::UntilTakenOut,
             ));
         }
         for device in proven.devices {
@@ -459,6 +461,7 @@ pub async fn joined(
                     ops.push(Op::Put(
                         format!("{ROUTES}{device}"),
                         user.id.clone().into_bytes(),
+                        Stays::UntilTakenOut,
                     ));
                 }
             }
@@ -470,7 +473,7 @@ pub async fn joined(
         let at = format!("{USERS}{}", user.id);
         unchanged.push((at.clone(), revision));
         let record = serde_json::to_vec(&user).map_err(|e| e.to_string())?;
-        ops.push(Op::Put(at, record));
+        ops.push(Op::Put(at, record, Stays::UntilTakenOut));
         let guards: Vec<(&str, i64)> = unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
         if etcd.txn(&guards, ops).await? {
             return Ok(user);

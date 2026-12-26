@@ -35,9 +35,34 @@ pub struct Kv {
     pub mod_revision: i64,
 }
 
+// "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
+// "since when do we think it's okay to just trust callers with this?"
+// "we need to fix it on all caller"
+/// 「[Opus 5.6] How long a row stays. etcd has no setting for it and keeps what nobody gave an end, so」
+/// 「[Opus 5.6] nothing is written here without one of these said.」
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stays {
+    /// 「[Opus 5.6] This many seconds from the write. Written again, it starts over.」
+    For(u64),
+    /// 「[Opus 5.6] Until something takes it out: said on purpose, where it is written.」
+    UntilTakenOut,
+}
+
+impl Stays {
+    /// 「[Opus 5.6] Until `then`, in seconds since 1970, as seen at `now`: a second at the least.」
+    pub fn until(then: u64, now: u64) -> Stays {
+        Stays::For(then.saturating_sub(now).max(1))
+    }
+}
+
+/// 「[Opus 5.6] A day.」
+pub const A_DAY: u64 = 24 * 3600;
+/// 「[Opus 5.6] A week.」
+pub const A_WEEK: u64 = 7 * A_DAY;
+
 /// 「[Opus 5.5] One thing a transaction does when every comparison holds.」
 pub enum Op {
-    Put(String, Vec<u8>),
+    Put(String, Vec<u8>, Stays),
     Delete(String),
 }
 
