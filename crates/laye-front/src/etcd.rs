@@ -5,6 +5,8 @@
 // "I'd put names under /names/ there from the start,"
 // "all right"
 
+use std::collections::BTreeMap;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use bytes::Bytes;
@@ -24,7 +26,7 @@ pub struct Etcd {
     token: std::sync::Mutex<Option<String>>,
 }
 
-pub use laye_said::{Kv, Op};
+pub use laye_said::{Kv, Op, Stays};
 
 /// 「[Opus 5.5] etcd keeps what is said, for laye-front: the store laye-said's collections」
 /// 「[Opus 5.5] are kept in here, as a Durable Object is in C.」
@@ -132,27 +134,40 @@ impl Etcd {
         let Some(kvs) = answer.get("kvs").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
-        kvs.iter()
-            .map(|kv| {
-                let decode = |field: &str| {
-                    kv.get(field)
-                        .and_then(Value::as_str)
-                        .map(|v| B64.decode(v))
-                        .transpose()
-                        .map_err(|e| format!("etcd's {field} under {prefix} is not base64: {e}"))
-                        .map(Option::unwrap_or_default)
-                };
-                let key = String::from_utf8(decode("key")?)
-                    .map_err(|e| format!("a key under {prefix} is not UTF-8: {e}"))?;
-                Ok((
-                    key,
-                    Kv {
-                        value: decode("value")?,
-                        mod_revision: revision(kv.get("mod_revision")),
-                    },
-                ))
-            })
-            .collect()
+        kvs.iter().map(|kv| read(kv, prefix)).collect()
+    }
+
+    /// 「[Opus 5.6] What is under `prefix` with no lease: etcd keeps it until it is taken out. A page at」
+    /// 「[Opus 5.6] a time, since what never ended is as much as was ever written.」
+    pub async fn without_end(&self, prefix: &str) -> Result<Vec<(String, Kv)>, String> {
+        let mut end = prefix.as_bytes().to_vec();
+        if let Some(last) = end.last_mut() {
+            *last = last.saturating_add(1);
+        }
+        let mut from = prefix.as_bytes().to_vec();
+        let mut found = Vec::new();
+        loop {
+            let answer = self
+                .ask(
+                    "/v3/kv/range",
+                    json!({ "key": B64.encode(&from), "range_end": B64.encode(&end), "limit": "128" }),
+                )
+                .await?;
+            let Some(kvs) = answer.get("kvs").and_then(Value::as_array) else {
+                return Ok(found);
+            };
+            for kv in kvs {
+                let (key, held) = read(kv, prefix)?;
+                from = key.as_bytes().to_vec();
+                from.push(0);
+                if revision(kv.get("lease")) == 0 {
+                    found.push((key, held));
+                }
+            }
+            if answer.get("more").and_then(Value::as_bool) != Some(true) {
+                return Ok(found);
+            }
+        }
     }
 
     /// The ops, done together, only when each key is still at the revision it
@@ -169,11 +184,27 @@ impl Etcd {
                 })
             })
             .collect();
+        // 「[Opus 5.6] One lease for all that stays as long: each is one more ask of etcd.」
+        let mut leases: BTreeMap<u64, String> = BTreeMap::new();
+        for op in &ops {
+            if let Op::Put(_, _, Stays::For(seconds)) = op
+                && !leases.contains_key(seconds)
+            {
+                leases.insert(*seconds, self.lease(*seconds).await?);
+            }
+        }
         let success: Vec<Value> = ops
             .into_iter()
             .map(|op| match op {
-                Op::Put(key, value) => json!({
+                Op::Put(key, value, Stays::UntilTakenOut) => json!({
                     "request_put": { "key": B64.encode(key), "value": B64.encode(value) }
+                }),
+                Op::Put(key, value, Stays::For(seconds)) => json!({
+                    "request_put": {
+                        "key": B64.encode(key),
+                        "value": B64.encode(value),
+                        "lease": leases.get(&seconds),
+                    }
                 }),
                 Op::Delete(key) => json!({
                     "request_delete_range": { "key": B64.encode(key) }
@@ -185,9 +216,31 @@ impl Etcd {
                 "/v3/kv/txn",
                 json!({ "compare": compare, "success": success }),
             )
-            .await?;
+            .await;
         // The gateway leaves out a field that is false.
-        Ok(answer.get("succeeded").and_then(Value::as_bool) == Some(true))
+        let done = answer.map(|a| a.get("succeeded").and_then(Value::as_bool) == Some(true));
+        // 「[Opus 5.6] Of a transaction etcd said it did not do, nothing holds the leases. One whose」
+        // 「[Opus 5.6] answer never came may have been done: its leases are left, and end by themselves.」
+        if done == Ok(false) {
+            for id in leases.values() {
+                if let Err(why) = self.ask("/v3/lease/revoke", json!({ "ID": id })).await {
+                    eprintln!("laye-front: a lease nothing is held by was not given back, and ends by itself: {why}");
+                }
+            }
+        }
+        done
+    }
+
+    /// 「[Opus 5.6] A lease of so many seconds: etcd takes out what is put under it once they are over.」
+    async fn lease(&self, seconds: u64) -> Result<String, String> {
+        let answer = self
+            .ask("/v3/lease/grant", json!({ "TTL": seconds.to_string() }))
+            .await?;
+        answer
+            .get("ID")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("etcd gave no lease of {seconds} seconds: {answer}"))
     }
 
     /// A watch of every key under `prefix`, from now: etcd's answer as it
@@ -268,6 +321,22 @@ impl Etcd {
 }
 
 /// A revision as the gateway writes it: a string of digits, or left out for 0.
+fn read(kv: &Value, prefix: &str) -> Result<(String, Kv), String> {
+    let decode = |field: &str| {
+        kv.get(field)
+            .and_then(Value::as_str)
+            .map(|v| B64.decode(v))
+            .transpose()
+            .map_err(|e| format!("etcd's {field} under {prefix} is not base64: {e}"))
+            .map(Option::unwrap_or_default)
+    };
+    let key = String::from_utf8(decode("key")?)
+        .map_err(|e| format!("a key under {prefix} is not UTF-8: {e}"))?;
+    let value = decode("value")?;
+    let mod_revision = revision(kv.get("mod_revision"));
+    Ok((key, Kv { value, mod_revision }))
+}
+
 fn revision(field: Option<&Value>) -> i64 {
     match field {
         Some(Value::String(s)) => s.parse().unwrap_or(0),

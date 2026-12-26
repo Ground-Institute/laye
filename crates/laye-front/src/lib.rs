@@ -27,6 +27,7 @@ pub mod etcd;
 pub mod handed;
 pub mod invitations;
 pub mod island;
+pub mod old_rows;
 mod issuer;
 pub mod itself;
 mod mail;
@@ -348,6 +349,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         let inner = ticking;
         let mut tick = tokio::time::interval(RETRY);
         let mut ticks: u64 = 0;
+        let mut old_rows_end = false;
         loop {
             tick.tick().await;
             hand_over(&inner).await;
@@ -412,6 +414,15 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 };
                 for why in undelivered {
                     eprintln!("laye-front: what was collected and due was not delivered: {why}");
+                }
+                // 「[Opus 5.6] Until it was done whole, once: every row written since has its end.」
+                if !old_rows_end {
+                    let (given, failed) = old_rows::end(&keys.etcd, &inner.did, now()).await;
+                    eprintln!("laye-front: {given} rows from before rows had an end were given one");
+                    old_rows_end = failed.is_empty();
+                    for why in failed {
+                        eprintln!("laye-front: a row from before rows had an end: {why}");
+                    }
                 }
                 for why in connectors::sweep(&keys.etcd, now()).await {
                     eprintln!("laye-front: a connector's ended code or token was not swept: {why}");
@@ -1759,6 +1770,7 @@ async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) 
                 vec![etcd::Op::Put(
                     format!("{}{person}", passkeys::PEOPLE),
                     value,
+                    etcd::Stays::UntilTakenOut,
                 )],
             )
             .await
@@ -1865,6 +1877,7 @@ async fn shown_by(
             vec![etcd::Op::Put(
                 format!("{}{person}", passkeys::PEOPLE),
                 value,
+                etcd::Stays::UntilTakenOut,
             )],
         )
         .await
@@ -2124,7 +2137,10 @@ fn as_laye(
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
         "/laye/roots" if post => laye.roots(body),
-        "/laye/invitations" | "/laye/invitations/withdraw" => {
+        "/laye/invitations/opened" if get => {
+            laye.opened(parts.uri.query().unwrap_or_default())
+        }
+        "/laye/invitations" | "/laye/invitations/withdraw" | "/laye/invitations/qr" => {
             // "and i own the invites"
             // A root's own key, or a root in its passkey session at laye's page.
             let signer = match signer_of(inner, parts) {
@@ -2136,6 +2152,10 @@ fn as_laye(
                 ("/laye/invitations", true, _) => laye.invitations(signer.as_deref()),
                 ("/laye/invitations", _, true) => laye.invite(signer.as_deref(), body),
                 ("/laye/invitations/withdraw", _, true) => laye.withdraw(signer.as_deref(), body),
+                // "i want both link and qr code and mail"
+                ("/laye/invitations/qr", true, _) => {
+                    laye.qr(signer.as_deref(), parts.uri.query().unwrap_or_default())
+                }
                 _ => return None,
             }
         }
@@ -3926,7 +3946,9 @@ async fn mailed(inner: &Inner, answered: Response<Body>) -> Response<Body> {
     let Ok(inv) = serde_json::from_slice::<invitations::Invitation>(&made) else {
         return json(StatusCode::OK, made);
     };
-    let mut told = serde_json::json!(inv);
+    // 「[Fable 5.2] The answer as laye made it, with its link when it is one.」
+    let mut told = serde_json::from_slice::<serde_json::Value>(&made)
+        .unwrap_or_else(|_| serde_json::json!(inv));
     if let Some(asked) = mail::invited(&inv, &inner.config.issuer)
         && let Some(fields) = told.as_object_mut()
     {
