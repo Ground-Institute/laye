@@ -3654,6 +3654,20 @@ async fn as_collections(
                 Err(why) => failed(why),
             };
         }
+        if post
+            && let Some(id) = rest.strip_prefix("tasks/").and_then(laye_said::at_c::taken_back)
+        {
+            return match held.takes_back(id, subject, now()).await {
+                Ok(Some(collected::TakenBack::Yes(task))) => {
+                    Some(json(StatusCode::OK, task_json(&task).to_string()))
+                }
+                Ok(Some(collected::TakenBack::No(status, why))) => {
+                    Some(said(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), why))
+                }
+                Ok(None) => None,
+                Err(why) => failed(why),
+            };
+        }
         return None;
     }
 

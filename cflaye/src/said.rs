@@ -11,7 +11,7 @@
 
 use std::sync::OnceLock;
 
-use laye_said::collected::{Collections, Whose};
+use laye_said::collected::{Collections, TakenBack, Whose};
 use laye_said::names::Names;
 use laye_said::sessions::Who;
 use laye_said::{Op, Stays, Store, jwt};
@@ -112,6 +112,8 @@ pub enum Asked<'a> {
     SendAlone { name: &'a str },
     /// 「[Opus 5.5] `GET /a2a/<Name>/tasks/<id>`」
     Task { id: &'a str },
+    /// 「[Opus 5.6] `POST /a2a/<Name>/tasks/<id>:cancel`: the agent that said it takes it back.」
+    TakeBack { id: &'a str },
     /// 「[Opus 5.5] `GET /am/statusline/<id>`: the receiver taking what was said to it.」
     Received { id: &'a str },
     // "ok, i agree with the plan"
@@ -212,6 +214,11 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
             && !id.is_empty()
         {
             return Some(Asked::Task { id });
+        }
+        if method == "POST"
+            && let Some(id) = rest.strip_prefix("tasks/").and_then(laye_said::at_c::taken_back)
+        {
+            return Some(Asked::TakeBack { id });
         }
         return None;
     }
@@ -641,6 +648,14 @@ pub async fn answer<S: Store, N: Store>(
             Ok(None) => Answer::HandOn,
             Err(why) => failed(why),
         },
+        Asked::TakeBack { id } => match held.takes_back(id, subject, now).await {
+            Ok(Some(TakenBack::Yes(task))) => Answer::Said(200, task.a2a().to_string()),
+            Ok(Some(TakenBack::No(status, why))) => {
+                Answer::failed(status, made(status, "it was not taken back", why))
+            }
+            Ok(None) => Answer::HandOn,
+            Err(why) => failed(why),
+        },
         Asked::Received { id } => {
             let person = held.person_of_key(subject).await.ok().flatten();
             match held.detail(id, subject, person.as_deref()).await {
@@ -777,6 +792,32 @@ mod tests {
         };
         let asked_after: serde_json::Value = serde_json::from_str(&asked_after).unwrap();
         assert_eq!(asked_after["id"], id);
+
+        // "So, actually, I do think it would be better if agents could like retract something of theirs in a waking collection"
+        // 「[Opus 5.6] Only who said it takes it back, and once: then nothing waits for Slate.」
+        let Answer::Failed(403, _) =
+            answer(&held, &names, Asked::TakeBack { id }, &did_of(&slate), b"", NOW).await
+        else {
+            panic!("another than who said it took it back");
+        };
+        assert_eq!(held.shown_to("", "ROOT").await.unwrap().len(), 1);
+        let Answer::Said(200, back) =
+            answer(&held, &names, Asked::TakeBack { id }, &subject, b"", NOW).await
+        else {
+            panic!("who said it could not take it back");
+        };
+        let back: serde_json::Value = serde_json::from_str(&back).unwrap();
+        assert_eq!(back["status"]["state"], "TASK_STATE_CANCELED");
+        assert!(held.shown_to("", "ROOT").await.unwrap().is_empty());
+        let Answer::Failed(400, _) =
+            answer(&held, &names, Asked::TakeBack { id }, &subject, b"", NOW).await
+        else {
+            panic!("it was taken back twice");
+        };
+        assert!(matches!(
+            answer(&held, &names, Asked::TakeBack { id: "elsewhere" }, &subject, b"", NOW).await,
+            Answer::HandOn
+        ));
 
         assert!(matches!(
             answer(&held, &names, Asked::Send { name: "Birch" }, &subject, body, NOW).await,

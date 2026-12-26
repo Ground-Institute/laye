@@ -84,6 +84,11 @@ control {
 }
 
 control {
+  name: "taken-back"
+  msg: "${from} took it back"
+}
+
+control {
   name: "not-taken"
   msg: "${agent} did not take it: it waits for a person to release it"
 }
