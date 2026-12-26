@@ -279,6 +279,22 @@ async fn laye_before(
     node: &str,
     qntx: SocketAddr,
 ) -> SocketAddr {
+    laye_asking(name, etcd, roots, signers, nodes, administrator, node, qntx, None).await
+}
+
+/// 「[Opus 5.6] The same laye, asking on the phone of who administers it.」
+#[allow(clippy::too_many_arguments)]
+async fn laye_asking(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+    node: &str,
+    qntx: SocketAddr,
+    rns: Option<laye_front::asks_the_phone::RnsAt>,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
@@ -315,6 +331,7 @@ async fn laye_before(
             provenance: None,
             c: None,
             nats: None,
+            rns,
         },
         laye_me::fresh(),
     )
@@ -920,6 +937,187 @@ async fn a_key_is_a_persons_once_they_say_yes_with_their_passkey() {
     )
     .await;
     assert_eq!(refused.status, 403, "{}", refused.text);
+}
+
+/// 「[Opus 5.6] RNS as laye asks it: each ask kept with the key that signed it, and answered in turn.」
+struct Phone {
+    at: String,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+}
+
+async fn phone(answers: &[(u16, &str)]) -> Phone {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> =
+        std::sync::Arc::default();
+    let mut answers: std::collections::VecDeque<(u16, String)> = answers
+        .iter()
+        .map(|(status, said)| (*status, (*said).to_string()))
+        .collect();
+    let (kept, audience) = (asked.clone(), at.clone());
+    tokio::spawn(async move {
+        while let Some((status, said)) = answers.pop_front() {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (kept, audience) = (kept.clone(), audience.clone());
+            let service = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                let (kept, audience, said) = (kept.clone(), audience.clone(), said.clone());
+                async move {
+                    assert_eq!(req.uri().path(), "/rns.v1.ApprovalService/Ask");
+                    let signed = req.headers()["authorization"].to_str().unwrap();
+                    let token = signed.strip_prefix("Signed ").unwrap();
+                    let claims = laye_front::jwt::read(token).unwrap();
+                    assert_eq!(claims.aud, [audience]);
+                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                    kept.lock()
+                        .unwrap()
+                        .push((claims.iss, serde_json::from_slice(&body).unwrap()));
+                    Ok::<_, std::convert::Infallible>(
+                        hyper::Response::builder()
+                            .status(status)
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(said)))
+                            .unwrap(),
+                    )
+                }
+            });
+            hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .await
+                .unwrap();
+        }
+    });
+    Phone { at, asked }
+}
+
+/// 「[Opus 5.6] A machine that asked at this laye: its key, its user code and its device code.」
+async fn machine(at: SocketAddr, label: &str) -> (Keypair, String, String) {
+    let key = laye_me::fresh();
+    let asked = form(
+        at,
+        "/laye/device",
+        "",
+        &format!("label={label}&did={}", did(&key).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let of = |name: &str| asked.body[name].as_str().unwrap().to_string();
+    let (user_code, device_code) = (of("user_code"), of("device_code"));
+    (key, user_code, device_code)
+}
+
+// "but why cant i receive a live activity on my phone and in that press yes"
+/// 「[Opus 5.6] A machine asks to be the person's, one of the person's own keys puts that on their phone, and」
+/// 「[Opus 5.6] their press there makes it theirs, or not. A stranger's key puts nothing on it.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_is_a_persons_once_they_approve_it_on_their_phone() {
+    let etcd = etcd("phone").await;
+    let theirs = laye_me::fresh();
+    let phone = phone(&[
+        (200, "{}"),
+        (503, r#"{"code":"unavailable","message":"the phone has not said it has it"}"#),
+        (200, r#"{"answer":"APPROVAL_APPROVED"}"#),
+        (200, r#"{"answer":"APPROVAL_DENIED"}"#),
+        (400, r#"{"code":"failed_precondition","message":"no face is registered"}"#),
+    ])
+    .await;
+    let at = laye_asking(
+        "phone",
+        &etcd.at,
+        vec![did(&theirs)],
+        Vec::new(),
+        Vec::new(),
+        None,
+        "did:key:z6MkqntxNodeStandsHere",
+        free_addr().await,
+        Some(laye_front::asks_the_phone::RnsAt {
+            origin: phone.at.clone(),
+            phone: "iphone".into(),
+        }),
+    )
+    .await;
+    // 「[Opus 5.6] A key of theirs, as laye keeps one they said yes to.」
+    let laptop = laye_me::fresh();
+    let kept = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let yes = json!({ "person": did(&theirs), "level": "ROOT", "label": "l", "at": 1, "by": "x" });
+    assert!(
+        kept.txn(
+            &[],
+            vec![laye_front::etcd::Op::Put(
+                format!("/keys/{}", did(&laptop)),
+                yes.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
+            )],
+        )
+        .await
+        .unwrap()
+    );
+
+    let (t, user_code, device_code) = machine(at, "T").await;
+    let put = format!("user_code={user_code}");
+    let unsigned = form(at, "/laye/device/ask", "", &put).await;
+    assert_eq!(unsigned.status, 401, "{}", unsigned.text);
+    for stranger in [&laye_me::fresh(), &t] {
+        let refused = form(at, "/laye/device/ask", &signed(stranger), &put).await;
+        assert_eq!(refused.status, 403, "{}", refused.text);
+    }
+    assert!(phone.asked.lock().unwrap().is_empty());
+
+    let approved = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(approved.status, 200, "{}", approved.text);
+    {
+        let asked = phone.asked.lock().unwrap();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0], asked[2], "the same asking, each time");
+        assert_eq!(asked[0].1["phone"], "iphone");
+        assert_eq!(asked[0].1["approval"], format!("machine/{user_code}"));
+        assert!(asked[0].1["question"].as_str().unwrap().contains('T'));
+        assert!(asked[0].1["word"].as_str().unwrap().len() < 8);
+    }
+    let answered = form(at, "/laye/device/token", "", &format!("device_code={device_code}")).await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    assert_eq!(answered.body["did"], did(&t));
+    assert_eq!(answered.body["level"], "ROOT");
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&t),
+        &format!("did={}&label=a", did(&laye_me::fresh()).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+
+    let (other, user_code, device_code) = machine(at, "other").await;
+    let put = format!("user_code={user_code}");
+    let denied = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(denied.body["error"], "access_denied");
+    let heard = form(at, "/laye/device/token", "", &format!("device_code={device_code}")).await;
+    assert_eq!(heard.body["error"], "access_denied", "{}", heard.text);
+    let again = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(again.status, 409, "{}", again.text);
+    let refused = form(
+        at,
+        "/auth/admit",
+        &signed(&other),
+        &format!("did={}&label=b", did(&laye_me::fresh()).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+
+    let (_, user_code, _) = machine(at, "third").await;
+    let failed = form(
+        at,
+        "/laye/device/ask",
+        &signed(&laptop),
+        &format!("user_code={user_code}"),
+    )
+    .await;
+    assert_eq!(failed.status, 502, "{}", failed.text);
+    assert!(failed.text.contains("no face is registered"), "{}", failed.text);
 }
 
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {
