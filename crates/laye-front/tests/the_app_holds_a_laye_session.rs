@@ -293,6 +293,40 @@ async fn the_app_is_given_a_session_and_its_island_keeps_the_phone() {
     assert_eq!(kept.status, 200, "{}", kept.text);
 }
 
+// "for the Laye root console, I did check it out. And I think it gets a go."
+// 「[Opus 5.6] The app's root screens ask laye for its invitations with the cookie laye gave with the session: the app's http」
+// 「[Opus 5.6] (tauri-plugin-http) keeps it and says it back.」
+#[tokio::test]
+async fn a_roots_app_makes_and_lists_invitations_with_the_cookie_of_its_session() {
+    let store = etcd("app-root-invites").await;
+    let key = laye_me::fresh();
+    let at = laye("app-root-invites", &store.at, vec![did(&key)], Vec::new()).await;
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    assert_eq!(given.body["level"], "ROOT");
+    let cookie = given.cookie.unwrap();
+
+    let made = ask(at, RP, "POST", "/laye/invitations", &cookie, r#"{"seats":1}"#)
+        .await
+        .unwrap();
+    assert_eq!(made.status, 200, "{}", made.text);
+    assert_eq!(made.body["number"], 1);
+
+    let listed = ask(at, RP, "GET", "/laye/invitations", &cookie, "")
+        .await
+        .unwrap();
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let one = &listed.body["invitations"][0];
+    assert_eq!(one["link"], made.body["link"]);
+    assert_eq!(one["state"], "open");
+    assert!(one["created_at"].is_u64(), "{}", listed.text);
+
+    let nobody = ask(at, RP, "GET", "/laye/invitations", "", "").await.unwrap();
+    assert_eq!(nobody.status, 401, "{}", nobody.text);
+}
+
 // "laye decides who a person is, by one id"
 // 「[Opus 5.5] A phone is kept under its person's one id, not the route they signed in by.」
 #[tokio::test]
