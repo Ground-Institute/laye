@@ -33,8 +33,8 @@
           }
         },
         {
-          "name": "ios-common v0.4.29",
-          "run": "git clone -q --depth 1 --branch v0.4.29 https://github.com/teranos/ios-common \"$RUNNER_TEMP/ios-common\"\necho \"IOS_COMMON=$RUNNER_TEMP/ios-common/apple\" >> \"$GITHUB_ENV\"\n"
+          "name": "ios-common face-on-the-island-1",
+          "run": "git clone -q --depth 1 --branch face-on-the-island-1 https://github.com/teranos/ios-common \"$RUNNER_TEMP/ios-common\"\necho \"IOS_COMMON=$RUNNER_TEMP/ios-common/apple\" >> \"$GITHUB_ENV\"\n"
         },
         {
           "name": "bun 1.3.9",
