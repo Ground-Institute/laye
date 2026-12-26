@@ -222,6 +222,8 @@ fn basic() -> String {
 struct At {
     laye: SocketAddr,
     node: Keypair,
+    /// 「[Opus 5.6] What vouches for an account: the provider ceremony's key.」
+    signer: Keypair,
 }
 
 /// A laye on this etcd that issues for one connector, ROOT's, whose tokens
@@ -234,6 +236,7 @@ async fn laye(name: &str, store: &Etcd, roots: Vec<String>) -> At {
 /// 「[Fable 5.2] The same, in front of the node at `qntx`.」
 async fn laye_in_front_of(name: &str, store: &Etcd, roots: Vec<String>, qntx: SocketAddr) -> At {
     let node = laye_me::fresh();
+    let signer = laye_me::fresh();
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
@@ -243,7 +246,7 @@ async fn laye_in_front_of(name: &str, store: &Etcd, roots: Vec<String>, qntx: So
             public_origins: vec![AT_RP.into(), NODE_AT.into()],
             held_at: dir.join("held.jsonl"),
             root_identities: roots,
-            binding_signers: Vec::new(),
+            binding_signers: vec![hex(&public(&signer))],
             issuer: AT_RP.into(),
             nodes: vec![Node {
                 did: did(&node),
@@ -303,6 +306,7 @@ async fn laye_in_front_of(name: &str, store: &Etcd, roots: Vec<String>, qntx: So
     At {
         laye: front.addr,
         node,
+        signer,
     }
 }
 
@@ -1338,4 +1342,196 @@ async fn layes_page_is_told_that_claude_came_and_as_whom_the_person_is_connected
             "{nothing}"
         );
     }
+}
+
+fn public(key: &Keypair) -> [u8; 32] {
+    key.public().try_into_ed25519().unwrap().to_bytes()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 「[Opus 5.6] What Claude asks when a person adds it by `added_by`.」
+fn claudes_journey(added_by: &str) -> String {
+    let challenge = B64URL.encode(Sha256::digest(VERIFIER.as_bytes()));
+    form(&[
+        ("response_type", "code"),
+        ("client_id", CLAUDES),
+        ("redirect_uri", CLAUDE_IS_SENT_BACK_TO),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+        ("state", "claude-s-state"),
+        ("resource", added_by),
+    ])
+}
+
+/// 「[Opus 5.6] A person signs in on laye's screen for Claude, added by `added_by`: the token Claude comes away with, or laye's refusal.」
+async fn claude_added(
+    at: &At,
+    added_by: &str,
+    person: &Keypair,
+    bindings: serde_json::Value,
+    invite: Option<&str>,
+) -> Result<Answer, Answer> {
+    let journey = claudes_journey(added_by);
+    let page = ask(at.laye, RP, "GET", &format!("/auth/authorize?{journey}"), "", "")
+        .await
+        .unwrap();
+    assert_eq!(page.status, 200, "{}", page.text);
+    let asked = ask(at.laye, RP, "GET", "/laye/challenge", "", "")
+        .await
+        .unwrap();
+    let asked = asked.body["challenge"].as_str().unwrap().to_string();
+    let login = serde_json::json!({
+        "did": did(person),
+        "signature": B64URL.encode(person.sign(asked.as_bytes()).unwrap()),
+        "challenge": asked,
+        "bindings": bindings,
+        "authorize": journey,
+        "invite": invite,
+    });
+    let sent = ask(at.laye, RP, "POST", "/laye/login", "", &login.to_string())
+        .await
+        .unwrap();
+    if sent.status != 200 {
+        return Err(sent);
+    }
+    let redirect = sent.body["redirect"].as_str().unwrap().to_string();
+    let code = redirect.split_once("code=").unwrap().1.split('&').next().unwrap().to_string();
+    let given = with_no_secret(
+        at,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", CLAUDE_IS_SENT_BACK_TO),
+            ("code_verifier", VERIFIER),
+            ("client_id", CLAUDES),
+            ("resource", added_by),
+        ],
+    )
+    .await;
+    assert_eq!(given.status, 200, "{}", given.text);
+    Ok(given)
+}
+
+/// 「[Opus 5.6] Who the node is told a token is.」
+async fn told_of(at: &At, given: &Answer) -> Answer {
+    let who = introspected(at, given.body["access_token"].as_str().unwrap()).await;
+    assert_eq!(who.body["active"], true, "{}", who.text);
+    who
+}
+
+// "what if root had its own, that is not like the one that you would get if you would be invited as a normal person"
+// "I just want the root MCP connector to be like clearly root."
+//
+// 「[Opus 5.6] ROOT adds laye by two addresses, and Claude holds two connectors that do not say the same of themselves.」
+#[tokio::test]
+async fn root_has_a_connector_of_its_own_beside_the_one_anybody_adds() {
+    let store = etcd("roots-own").await;
+    let root = laye_me::fresh();
+    let node = a_node_asking_who().await;
+    let at = laye_in_front_of("roots-own", &store, vec![did(&root)], node).await;
+    let anybodys = format!("{AT_RP}/mcp/laye");
+    let roots = format!("{AT_RP}/mcp/laye/root");
+
+    let unsigned = ask(at.laye, RP, "POST", "/mcp/laye/root", "", "{}")
+        .await
+        .unwrap();
+    assert_eq!(
+        unsigned.told,
+        format!("Bearer resource_metadata=\"{AT_RP}/.well-known/oauth-protected-resource/mcp/laye/root\""),
+    );
+    let document = ask(at.laye, RP, "GET", "/.well-known/oauth-protected-resource/mcp/laye/root", "", "")
+        .await
+        .unwrap();
+    assert_eq!(document.status, 200, "{}", document.text);
+    assert_eq!(document.body["resource"], roots.as_str());
+
+    let none = serde_json::json!([]);
+    let given = claude_added(&at, &roots, &root, none.clone(), None)
+        .await
+        .unwrap_or_else(|a| panic!("{}", a.text));
+    let who = told_of(&at, &given).await;
+    assert_eq!(who.body["label"], "laye-root");
+    assert_eq!(who.body["level"], "ROOT");
+    assert_eq!(who.body["namespaces"], serde_json::json!(["laye"]));
+    assert_eq!(who.body["connector"], true, "{}", who.text);
+
+    // 「[Opus 5.6] Refreshed, it is ROOT's still.」
+    let next = with_no_secret(
+        &at,
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", given.body["refresh_token"].as_str().unwrap()),
+            ("client_id", CLAUDES),
+            ("resource", &roots),
+        ],
+    )
+    .await;
+    assert_eq!(next.status, 200, "{}", next.text);
+    let again = told_of(&at, &next).await;
+    assert_eq!(again.body["label"], "laye-root");
+
+    // 「[Opus 5.6] By the address anybody adds, ROOT holds what anybody does.」
+    let other = claude_added(&at, &anybodys, &root, none, None)
+        .await
+        .unwrap_or_else(|a| panic!("{}", a.text));
+    let other = told_of(&at, &other).await;
+    assert_eq!(other.body["label"], "laye");
+    assert_ne!(other.body["client_id"], who.body["client_id"]);
+}
+
+// "the one that you would get if you would be invited as a normal person"
+#[tokio::test]
+async fn somebody_invited_adds_the_one_and_is_refused_at_roots() {
+    let store = etcd("invited-adds").await;
+    let root = laye_me::fresh();
+    let node = a_node_asking_who().await;
+    let at = laye_in_front_of("invited-adds", &store, vec![did(&root)], node).await;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let signed = laye_front::jwt::sign(
+        &root,
+        &laye_front::jwt::Claims {
+            iss: did(&root),
+            sub: did(&root),
+            aud: vec![AT_RP.into()],
+            exp: now + 60,
+            jti: laye_front::jwt::fresh_jti(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let made = ask(at.laye, RP, "POST", "/laye/invitations", &format!("Signed {signed}"), r#"{"seats":1}"#)
+        .await
+        .unwrap();
+    assert_eq!(made.status, 200, "{}", made.text);
+    let code = made.body["code"].as_str().unwrap().to_string();
+
+    let friend = laye_me::fresh();
+    let claim = laye_me::BindingClaim {
+        peer_pubkey: public(&friend),
+        provider: "google".into(),
+        canonical_id: "google:42".into(),
+        handle: None,
+        issued_at: now,
+    };
+    let binding = serde_json::json!([laye_me::SignedBinding {
+        signature: at.signer.sign(&claim.canonical_bytes()).unwrap(),
+        signer_pubkey: public(&at.signer),
+        claim,
+    }]);
+
+    let given = claude_added(&at, &format!("{AT_RP}/mcp/laye"), &friend, binding.clone(), Some(&code))
+        .await
+        .unwrap_or_else(|a| panic!("{}", a.text));
+    let who = told_of(&at, &given).await;
+    assert_eq!(who.body["sub"], "google:42");
+    assert_eq!(who.body["level"], "USER");
+    assert_eq!(who.body["label"], "laye");
+
+    let refused = claude_added(&at, &format!("{AT_RP}/mcp/laye/root"), &friend, binding, None).await;
+    let refused = refused.err().expect("somebody who is not ROOT was given ROOT's connector");
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert_eq!(refused.body["error"], "access_denied");
 }
