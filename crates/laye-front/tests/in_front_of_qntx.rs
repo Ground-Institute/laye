@@ -124,6 +124,7 @@ fn config(qntx: SocketAddr, held_at: PathBuf) -> Config {
         provenance: None,
         c: None,
         nats: None,
+        rns: None,
         held_at,
     }
 }

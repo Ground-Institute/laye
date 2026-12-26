@@ -97,6 +97,7 @@ async fn world(name: &str) -> World {
             provenance: None,
             c: None,
             nats: None,
+            rns: None,
         },
         laye.clone(),
     )

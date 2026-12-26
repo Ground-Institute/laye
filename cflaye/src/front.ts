@@ -44,6 +44,19 @@ export async function notAnswered(asked: { at: string; answered: Response }[]): 
   return none.length > 0 ? { not_answered: none } : {};
 }
 
+// "i also dont see them in ag though weirdly enough. but i saw them before"
+// 「[Opus 5.6] What a watch says, whole: each half as it was last pushed, and by name each that pushed why it」
+// 「[Opus 5.6] could not read what waits in its place.」
+export type Half = { at: string; said: Collected & { error?: unknown; status?: number } };
+
+export function onTheWatch(halves: Half[]): { collected: unknown[]; not_answered?: NotAnswered[] } {
+  const { collected } = halves.reduce<{ collected: unknown[] }>((all, half) => merged(all, half.said), { collected: [] });
+  const none = halves
+    .filter((half) => half.said.error !== undefined)
+    .map((half) => ({ at: half.at, status: half.said.status ?? 503, why: String(half.said.error) }));
+  return none.length > 0 ? { collected, not_answered: none } : { collected };
+}
+
 // 「[Opus 5.6] A watch refused, on one line: mycelia takes an empty line for laye saying it is still there」
 // 「[Opus 5.6] (pushed.d nextEvent), and would keep an old list as current by whatever page a proxy answers.」
 export async function refused(at: string, answered: Response): Promise<Response> {

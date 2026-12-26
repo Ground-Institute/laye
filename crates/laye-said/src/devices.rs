@@ -64,6 +64,15 @@ struct Waiting {
     until: u64,
     #[serde(default)]
     yes: Option<Yes>,
+    #[serde(default)]
+    no: bool,
+}
+
+/// 「[Opus 5.6] What waits for a person's yes, as they are asked it.」
+pub struct Asks {
+    pub label: String,
+    pub user_code: String,
+    pub until: u64,
 }
 
 /// What laye answers: a status and its body.
@@ -143,6 +152,7 @@ impl<K: Store> Devices<'_, K> {
             user_code: code.clone(),
             until: now + WAITS,
             yes: None,
+            no: false,
         };
         let (Ok(record), Ok(pointer)) = (serde_json::to_vec(&waiting), serde_json::to_vec(&code))
         else {
@@ -199,6 +209,43 @@ impl<K: Store> Devices<'_, K> {
         Ok((waiting, held.mod_revision))
     }
 
+    /// 「[Opus 5.6] What still waits under a user code.」
+    pub async fn asks(&self, user_code: &str, now: u64) -> Result<Asks, Answer> {
+        let (w, _) = self.waiting(user_code, now).await?;
+        if w.yes.is_some() {
+            return Err(refused(409, "invalid_grant", crate::governance::say("this-sign-in-was-already-said-yes", &[])));
+        }
+        if w.no {
+            return Err(refused(409, "access_denied", crate::governance::say("this-sign-in-was-denied", &[])));
+        }
+        Ok(Asks { label: w.label, user_code: w.user_code, until: w.until })
+    }
+
+    /// 「[Opus 5.6] The person says no: the key asking hears it, and the code is no use to anyone.」
+    pub async fn deny(&self, user_code: &str, now: u64) -> Answer {
+        let (mut waiting, revision) = match self.waiting(user_code, now).await {
+            Ok(w) => w,
+            Err(answer) => return answer,
+        };
+        if waiting.yes.is_some() {
+            return refused(409, "invalid_grant", crate::governance::say("this-sign-in-was-already-said-yes", &[]));
+        }
+        waiting.no = true;
+        let at = format!("{BY_USER_CODE}{}", waiting.user_code);
+        let Ok(record) = serde_json::to_vec(&waiting) else {
+            return refused(500, "server_error", crate::governance::say("the-no-was-not-written-down", &[]));
+        };
+        match self
+            .kept
+            .txn(&[(&at, revision)], vec![Op::Put(at.clone(), record, Stays::For(WAITS))])
+            .await
+        {
+            Ok(true) => refused(403, "access_denied", crate::governance::say("this-sign-in-was-denied", &[])),
+            Ok(false) => refused(409, "invalid_grant", crate::governance::say("the-sign-in-changed-while-you-said", &[])),
+            Err(why) => refused(503, "server_error", why),
+        }
+    }
+
     /// What a person is asked to say yes to: the key and what it calls itself.
     pub async fn shown(&self, user_code: &str, now: u64) -> Answer {
         match self.waiting(user_code, now).await {
@@ -229,6 +276,9 @@ impl<K: Store> Devices<'_, K> {
         };
         if waiting.yes.is_some() {
             return refused(409, "invalid_grant", crate::governance::say("this-sign-in-was-already-said-yes", &[]));
+        }
+        if waiting.no {
+            return refused(409, "access_denied", crate::governance::say("this-sign-in-was-denied", &[]));
         }
         let yes = Yes {
             person: person.into(),
@@ -296,6 +346,9 @@ impl<K: Store> Devices<'_, K> {
             Ok(w) => w,
             Err((_, body)) => return (400, body),
         };
+        if waiting.no {
+            return refused(400, "access_denied", crate::governance::say("this-sign-in-was-denied", &[]));
+        }
         let Some(yes) = waiting.yes else {
             return refused(
                 400,

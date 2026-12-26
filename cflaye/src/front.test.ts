@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -51,6 +51,16 @@ test("what did not answer of what waits is named, and a refusal is an answer", a
   const at = (name: string, status: number) => ({ at: name, answered: new Response("no", { status }) });
   assert.deepEqual(await notAnswered([at("c", 200), at(BEHIND, 502)]), { not_answered: [{ at: BEHIND, status: 502, why: "no" }] });
   assert.deepEqual(await notAnswered([at("c", 404), at(BEHIND, 200)]), {});
+});
+
+test("a half that could not be read is named on the watch, beside what the other holds", () => {
+  const c = { at: "c", said: { collected: [{ did: "a" }] } };
+  assert.deepEqual(onTheWatch([c, { at: BEHIND, said: { collected: [{ did: "b" }] } }]), { collected: [{ did: "a" }, { did: "b" }] });
+  assert.deepEqual(onTheWatch([c, { at: BEHIND, said: { error: "etcd is down" } }]), {
+    collected: [{ did: "a" }],
+    not_answered: [{ at: BEHIND, status: 503, why: "etcd is down" }],
+  });
+  assert.deepEqual(onTheWatch([c, { at: BEHIND, said: { error: "no session", status: 401 } }]).not_answered, [{ at: BEHIND, status: 401, why: "no session" }]);
 });
 
 test("a watch refused holds what was answered whole, and no line mycelia takes for still being there", async () => {
