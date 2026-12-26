@@ -162,7 +162,7 @@ in
         run = ''
           if ! gh release view "$RELEASE" > /dev/null 2>&1; then
             gh release create "$RELEASE" --prerelease --target "$COMMIT" --title "$RELEASE" \
-              --notes "laye for x86_64 Linux and arm64 macOS as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye." || gh release view "$RELEASE" > /dev/null
+              --notes "laye for x86_64 and arm64 Linux and arm64 macOS as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye." || gh release view "$RELEASE" > /dev/null
           fi
           gh release upload "$RELEASE" "laye-x86_64-linux-$COMMIT.tar.gz" --clobber
         '';
@@ -245,9 +245,111 @@ in
         run = ''
           if ! gh release view "$RELEASE" > /dev/null 2>&1; then
             gh release create "$RELEASE" --prerelease --target "$COMMIT" --title "$RELEASE" \
-              --notes "laye for x86_64 Linux and arm64 macOS as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye." || gh release view "$RELEASE" > /dev/null
+              --notes "laye for x86_64 and arm64 Linux and arm64 macOS as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye." || gh release view "$RELEASE" > /dev/null
           fi
           gh release upload "$RELEASE" "laye-aarch64-macos-$COMMIT.tar.gz" --clobber
+        '';
+      }
+    ];
+  };
+  # 「[Opus 5.6] An arm64 Linux machine's tree, built and started on one. Like the Mac's it holds up no head.」
+  jobs.tree-arm = {
+    name = "laye, as a tree an arm64 machine is put";
+    "if" = "!(${closed}) && ${ours}";
+    needs = [ "tree" ];
+    runs-on = "ubuntu-24.04-arm";
+    env = {
+      COMMIT = commit;
+      RELEASE = release;
+      GH_TOKEN = "\${{ github.token }}";
+    };
+    steps = [
+      {
+        uses = "actions/checkout@v5";
+        "with".ref = commit;
+      }
+      {
+        uses = "dtolnay/rust-toolchain@stable";
+        "with".targets = "aarch64-unknown-linux-musl";
+      }
+      {
+        name = "musl, so each binary carries what it needs";
+        run = "sudo apt-get update && sudo apt-get install -y musl-tools";
+      }
+      {
+        name = "Build laye-front, then laye-peer alone";
+        run = ''
+          cargo build --release --locked -p laye-front --target aarch64-unknown-linux-musl
+          cargo build --release --locked -p laye-peer --target aarch64-unknown-linux-musl
+        '';
+      }
+      {
+        # 「[Opus 5.5] The page is wasm, the same for every machine: the one the x86_64 tree holds.」
+        uses = "actions/download-artifact@v4";
+        "with" = {
+          name = "laye-web";
+          path = "web";
+        };
+      }
+      {
+        name = "The tree";
+        run = ''
+          mkdir -p tree/bin tree/share/laye
+          cp target/aarch64-unknown-linux-musl/release/laye-front target/aarch64-unknown-linux-musl/release/laye-peer tree/bin/
+          strip tree/bin/laye-front tree/bin/laye-peer
+          cp -rL web tree/share/laye/web
+          chmod -R u+w tree
+          printf '%s\n' "$COMMIT" > tree/commit
+          for f in tree/bin/laye-front tree/bin/laye-peer; do
+            file "$f"
+            if ldd "$f" 2>&1 | grep -q '=>'; then
+              echo "$f is linked to libraries a machine may not have:"
+              ldd "$f"
+              exit 1
+            fi
+          done
+          if grep -r -l -a -F '/nix/store' tree; then
+            echo 'the tree names /nix/store in the files above'
+            exit 1
+          fi
+          tar -czf "laye-aarch64-linux-$COMMIT.tar.gz" -C tree .
+          ls -l "laye-aarch64-linux-$COMMIT.tar.gz"
+        '';
+      }
+      {
+        name = "It starts from the tree, opened where nothing was built";
+        run = ''
+          mkdir opened
+          tar -xzf "laye-aarch64-linux-$COMMIT.tar.gz" -C opened
+          test "$(cat opened/commit)" = "$COMMIT"
+          docker run --rm -v "$PWD/opened":/laye:ro debian:bookworm-slim sh -c '
+            test ! -e /nix
+            /laye/bin/laye-peer --help | grep -q -- "--listen <multiaddr>"
+            test -e /laye/share/laye/web/laye_p2p_bg.wasm
+            echo "laye-peer starts from the tree, and the page is beside laye-front"
+          '
+          # 「[Opus 5.6] And stays up, dialing C.」
+          mkdir peer-ci && cd peer-ci
+          set +e
+          timeout 20 ../opened/bin/laye-peer --key key --listen /ip4/127.0.0.1/tcp/0/ws --topic laye/ci \
+            --dial /dns4/c.sbvh.nl/tcp/443/wss/p2p/12D3KooWLrTsPf4vJh1B16jPMvG3WbvSRDVUy8GwQtUXuvDq3y7b
+          ended=$?
+          set -e
+          if [ "$ended" != 124 ]; then
+            echo "laye-peer ended ($ended)"
+            exit 1
+          fi
+          echo "laye-peer stayed up 20s"
+        '';
+      }
+      {
+        name = "On the release a machine asks";
+        run = ''
+          if ! gh release view "$RELEASE" > /dev/null 2>&1; then
+            gh release create "$RELEASE" --prerelease --target "$COMMIT" --title "$RELEASE" \
+              --notes "laye for x86_64 and arm64 Linux and arm64 macOS as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves laye." || gh release view "$RELEASE" > /dev/null
+          fi
+          gh release upload "$RELEASE" "laye-aarch64-linux-$COMMIT.tar.gz" --clobber
         '';
       }
     ];
@@ -271,7 +373,7 @@ in
         run = ''
           printf '%s\n' "$COMMIT" > head
           gh release upload "$RELEASE" head --clobber
-          gh release view "$RELEASE" --json assets --jq '.assets | map(select(.name != "head")) | sort_by(.createdAt) | reverse | .[10:] | .[].name' |
+          gh release view "$RELEASE" --json assets --jq '.assets | map(select(.name != "head")) | sort_by(.createdAt) | reverse | .[15:] | .[].name' |
             while read -r old; do gh release delete-asset "$RELEASE" "$old" --yes; done
         '';
       }
