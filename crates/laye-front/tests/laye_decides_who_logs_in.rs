@@ -34,6 +34,7 @@ fn login(key: &laye_me::Keypair, bindings: Vec<SignedBinding>) -> Login {
         signature: B64URL.encode(key.sign(CHALLENGE.as_bytes()).unwrap()),
         challenge: CHALLENGE.into(),
         bindings,
+        invite: None,
     }
 }
 

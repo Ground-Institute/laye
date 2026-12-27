@@ -1,0 +1,85 @@
+/* 「[Opus 5.6] The root's screens (root.ts), as agreed on the artifact. Every length, colour and time that is a number of the person's is in」
+   「[Opus 5.6] locked.ts, which puts it on the root as --its-name; laye's own light is as on laye.ground.institute.」 */
+.is-root { --laye-ink: 226 232 255; --laye-presence: 150 160 255; }
+
+.dark { position: fixed; inset: 0; width: 100%; height: 100%; animation: root-comes 1.6s ease both; }
+.root { position: fixed; inset: 0; margin: 0 auto; width: min(100%, 430px); animation: root-comes 1.6s ease both; }
+.root .word {
+  position: absolute; left: 0; right: 0; top: calc(var(--word-top) + env(safe-area-inset-top)); margin: 0; padding-left: var(--space);
+  text-align: center; white-space: nowrap; font-size: calc(25px * var(--size)); line-height: 1; font-weight: 400; letter-spacing: var(--space);
+  color: rgb(var(--laye-ink)); text-shadow: 0 0 0.43em rgb(var(--laye-presence) / var(--glow));
+}
+@keyframes root-comes { from { opacity: 0; } }
+
+/* 「[Opus 5.6] What the page was stands aside: a question the island opened is still the whole page, and what is said is still said.」 */
+/* 「[Opus 5.6] While laye is asked who opened it, neither the page to sign in at nor the root's screens stand.」 */
+.is-opening main:not(:has(#asked > *)) { display: none; }
+.is-root main { z-index: 100003; }
+.is-root main:not(:has(#asked > *)):has(#said:empty) { display: none; }
+.is-root main:not(:has(#asked > *)) > :not(#said) { display: none; }
+.is-root sacred-error.opened { z-index: 100004; }
+
+.card, .card *, .menu, .menu * { box-sizing: border-box; min-width: 0; }
+.card {
+  text-align: left; color: rgb(var(--laye-ink)); cursor: pointer; -webkit-user-select: none; user-select: none;
+  background: hsl(var(--card-hue) var(--card-much) var(--card-light) / var(--card-dark));
+  border: var(--card-weight) solid rgb(var(--laye-ink) / var(--card-border)); border-radius: var(--card-round);
+}
+.card[data-form="card"] {
+  position: absolute; left: var(--card-margin-left); width: var(--card-wide); padding: var(--card-room);
+  top: calc(var(--word-top) + 25px * var(--size) + var(--card-from-logo) + env(safe-area-inset-top));
+}
+.card:focus { outline: none; }
+.card:focus-visible, .inv:focus-visible { outline: 1px solid rgb(var(--laye-ink)); outline-offset: 3px; }
+/* 「[Opus 5.6] Grown to the screen: joined and its bars go beside the square button, over the list, and stay what they are.」 */
+.card { --wide: min(100vw, 430px); --side: calc((100vw - var(--wide)) / 2); }
+.card[data-form="cardOpen"] [data-card-face] {
+  position: absolute; z-index: 1; left: calc(var(--side) + var(--open-left)); width: calc(var(--wide) - var(--open-left) - var(--list-margin));
+  top: calc(var(--open-top) + env(safe-area-inset-top));
+}
+.card .face { display: flex; flex-direction: column; }
+.card h3 { font: inherit; line-height: 1.3; color: rgb(var(--laye-ink) / var(--card-lit)); }
+.bars { display: block; width: 100%; height: var(--bar-tall); }
+.bars rect { fill: hsl(var(--bar-hue) var(--bar-much) var(--bar-light) / var(--bar-lit)); }
+.bars rect.none { fill: rgb(var(--laye-ink) / var(--bar-none-lit)); }
+
+.card [data-card-held] { position: absolute; top: 0; left: var(--side); width: var(--wide); height: 100%; }
+/* 「[Opus 5.6] As tall as what is in it, so a long list is scrolled to its end.」 */
+.held { position: relative; padding: calc(var(--list-top) + env(safe-area-inset-top)) var(--list-margin) calc(var(--list-margin) + env(safe-area-inset-bottom)); }
+.list {
+  width: 100%; overflow: hidden; border-radius: var(--list-round); border: var(--list-weight) solid rgb(var(--laye-ink) / var(--list-border));
+  background: hsl(var(--list-hue) var(--list-much) var(--list-light) / var(--list-dark));
+}
+.inv {
+  all: unset; box-sizing: border-box; display: flex; align-items: baseline; width: 100%; padding: var(--list-room) var(--list-side);
+  border-top: var(--list-line-weight) solid rgb(var(--laye-ink) / var(--list-line)); color: rgb(var(--laye-ink) / var(--list-lit));
+}
+.inv:first-child { border-top: 0; }
+button.inv { cursor: pointer; }
+.inv .n { min-width: 2ch; text-align: right; }
+
+.square { position: absolute; width: 52px; height: 52px; }
+.square button { font: inherit; }
+.square svg { width: var(--drawn) !important; height: var(--drawn) !important; stroke-width: var(--drawn-line); }
+.making { left: var(--make-left); top: calc(var(--make-top) + env(safe-area-inset-top)); }
+
+.invitation { position: absolute; top: 0; left: var(--side); width: var(--wide); height: 100%; }
+.qr {
+  position: absolute; left: var(--qr-margin); top: calc(var(--qr-top) + env(safe-area-inset-top)); width: calc(100% - 2 * var(--qr-margin));
+  padding: var(--qr-room); border-radius: var(--qr-round); background: hsl(var(--qr-hue) var(--qr-much) var(--qr-light));
+  box-shadow: 0 0 var(--qr-spread) rgb(var(--laye-presence) / var(--qr-glow));
+}
+.qr svg { display: block; width: 100%; height: auto; }
+.qr.new { animation: root-comes var(--qr-comes) ease both; }
+.ways {
+  position: absolute; left: 0; right: 0; height: 52px;
+  top: calc(var(--qr-top) + var(--wide) - 2 * var(--qr-margin) + var(--ways-under) + env(safe-area-inset-top));
+}
+.ways .square { top: 0; right: calc(50% + var(--ways-apart) / 2); }
+.ways .square + .square { right: auto; left: calc(50% + var(--ways-apart) / 2); }
+
+.menu { background: hsl(var(--list-hue) var(--list-much) var(--list-light)); border-right: 1px solid rgb(var(--laye-ink) / var(--card-border)); }
+.menu [data-menu-head] { padding: var(--who-room); }
+.menu .who { display: block; width: var(--who-size); height: var(--who-size); border-radius: 50%; }
+
+@media (prefers-reduced-motion: reduce) { .dark, .root, .qr.new { animation: none; } }

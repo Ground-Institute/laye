@@ -16,8 +16,8 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { HANDS_ON, KEPT_WHY, WATCH, atItsName, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
-import type { Asks, Collected, Row } from "./front";
+import { HANDS_ON, KEPT_WHY, WATCH, atItsName, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch } from "./front";
+import type { Asks, Collected, Half, Row } from "./front";
 
 // "C will still be my C,"
 // "the one of Brandon."
@@ -49,7 +49,7 @@ function sentAs(dsn: string | undefined, key: string): string | undefined {
 }
 
 class HeldPeer extends DurableObject<Env> {
-  private peer: { fetch(request: Request): Promise<Response> };
+  private peer: { fetch(request: Request): Promise<Response>; alarm(): Promise<unknown> };
   // 「[Opus 5.5] C, as the layer that receives what its peer answered (src/said.rs C).」
   private here: ReturnType<typeof from>;
 
@@ -66,6 +66,13 @@ class HeldPeer extends DurableObject<Env> {
     const own = await ownFailure(answered);
     if (own !== null) shown(this.here.receive(`${this.env.NAME}'s peer`, own));
     return answered;
+  }
+
+  // "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
+  // 「[Opus 5.6] C wakes to take out what is over (src/kept.rs). What fails is thrown on: it is」
+  // 「[Opus 5.6] reported, and Cloudflare wakes C for it again.」
+  async alarm(): Promise<void> {
+    await this.peer.alarm();
   }
 
   // 「[Opus 5.5] A watch of what waits on a person is a WebSocket C keeps while it sleeps」
@@ -90,12 +97,13 @@ const STILL_THERE = 25_000;
 // "so comms stay online, even when working on a QNTX heavily"
 // 「[Opus 5.5] A person's watch at laye's name, as an event stream, as mycelia holds it:」
 // 「[Opus 5.5] each event what waits on them whole, C's and the laye behind C's, merged.」
-async function watched(request: Request, asks: Asks[]): Promise<Response> {
+async function watched(request: Request, asks: Asks[], name: string): Promise<Response> {
   const authorization = request.headers.get("Authorization") || "";
-  const watches = await Promise.all(
-    asks.map((ask) => ask(new Request(request.url, { headers: { Upgrade: "websocket", Authorization: authorization } })).catch(() => null)),
+  const { behind, atC: watches } = await halves(
+    () => fetch(request),
+    () => Promise.all(asks.map((ask) => ask(new Request(request.url, { headers: { Upgrade: "websocket", Authorization: authorization } })).catch(() => null))),
   );
-  const behind = await fetch(request);
+  if (!watches) return refused(BEHIND, behind);
   const sockets = watches.flatMap((watch) => (watch?.webSocket ? [watch.webSocket] : []));
   if (sockets.length === 0) return behind;
   for (const ws of sockets) ws.accept();
@@ -103,8 +111,8 @@ async function watched(request: Request, asks: Asks[]): Promise<Response> {
   const { readable, writable } = new TransformStream();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
-  const atEach: Collected[] = sockets.map(() => ({ collected: [] }));
-  let fromBehind: Collected = { collected: [] };
+  const atEach: Half[] = sockets.map(() => ({ at: name, said: { collected: [] } }));
+  const fromBehind: Half = { at: BEHIND, said: { collected: [] } };
   let open = true;
   const write = (text: string) => {
     if (!open) return;
@@ -112,7 +120,7 @@ async function watched(request: Request, asks: Asks[]): Promise<Response> {
       open = false;
     });
   };
-  const say = () => write(`data: ${JSON.stringify(merged(atEach.reduce<Collected>(merged, { collected: [] }), fromBehind))}\n\n`);
+  const say = () => write(`data: ${JSON.stringify(onTheWatch([...atEach, fromBehind]))}\n\n`);
   const still = setInterval(() => write(": still here\n\n"), STILL_THERE);
   const end = () => {
     if (!open) return;
@@ -131,7 +139,7 @@ async function watched(request: Request, asks: Asks[]): Promise<Response> {
   sockets.forEach((ws, one) => {
     ws.addEventListener("message", (e) => {
       try {
-        atEach[one] = JSON.parse(String(e.data));
+        atEach[one] = { at: name, said: JSON.parse(String(e.data)) };
         say();
       } catch {
         // 「[Opus 5.5] What C handed is not what waits: kept as it was.」
@@ -140,6 +148,12 @@ async function watched(request: Request, asks: Asks[]): Promise<Response> {
     ws.addEventListener("close", end);
   });
 
+  // 「[Opus 5.6] Refused by the laye behind C: said beside C's half, and asked again as mycelia opens this again.」
+  if (!behind.ok) {
+    fromBehind.said = { error: await behind.text().catch((unread: unknown) => String(unread)), status: behind.status };
+    say();
+    setTimeout(end, STILL_THERE);
+  }
   const theirs = behind.ok ? behind.body : null;
   if (theirs) {
     (async () => {
@@ -155,7 +169,7 @@ async function watched(request: Request, asks: Asks[]): Promise<Response> {
         for (const data of read.events) {
           if (data === null) continue;
           try {
-            fromBehind = JSON.parse(data);
+            fromBehind.said = JSON.parse(data);
             say();
           } catch {
             // 「[Opus 5.5] What the laye behind C said is not what waits: kept as it was.」
@@ -216,7 +230,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
     const next: Asks | null = NEXT && NEXT_AT ? (asked) => NEXT.fetch(atItsName(asked, NEXT_AT)) : null;
     const each = whoIsAsked(here, next, !!env.ADMITTERS);
     const ask = each.length > 1 ? inTurn(here, next) : (each[0] ?? here);
-    if (request.method === "GET" && url.pathname === WATCH) return watched(request, each);
+    if (request.method === "GET" && url.pathname === WATCH) return watched(request, each, env.NAME);
     // 「[Opus 5.5] The row a session reads its news off: the laye behind C's, with C's.」
     if (rowAsJson(url, request.method)) {
       const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));
@@ -243,14 +257,15 @@ async function answer(request: Request, env: Env): Promise<Response> {
       if (given) return given;
       // 「[Opus 5.5] What waits on a person is shown whole: C's and the laye behind C's.」
       if (request.method === "GET" && url.pathname === "/laye/collected") {
-        const [first, ...others] = await Promise.all(each.map((one) => one(request.clone())));
+        const atC = await Promise.all(each.map((one) => one(request.clone())));
         const behind = await fetch(asIt);
         // 「[Opus 5.5] C not answering is no reason to show the person less than they saw before.」
-        const shown = [first, ...others, behind].filter((one): one is Response => !!one && one.ok && !one.headers.has(HANDS_ON));
+        const shown = [...atC, behind].filter((one) => one.ok && !one.headers.has(HANDS_ON));
         if (shown.length === 0) return behind;
         let whole: Collected = { collected: [] };
         for (const one of shown) whole = merged(whole, await one.json<Collected>());
-        return Response.json(whole);
+        const asked = [...atC.map((answered) => ({ at: env.NAME, answered })), { at: BEHIND, answered: behind }];
+        return Response.json({ ...whole, ...(await notAnswered(asked)) });
       }
       const answered = await ask(request);
       if (cAnswered(answered)) return keeps(url, request.method) ? kept.keep(key, answered) : answered;

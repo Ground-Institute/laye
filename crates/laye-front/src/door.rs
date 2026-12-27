@@ -19,6 +19,10 @@ pub struct Login {
     pub challenge: String,
     #[serde(default)]
     pub bindings: Vec<SignedBinding>,
+    // "invitation link with max x who can claim"
+    /// 「[Fable 5.2] The code of the invitation link this browser was opened by, when it was.」
+    #[serde(default)]
+    pub invite: Option<String>,
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

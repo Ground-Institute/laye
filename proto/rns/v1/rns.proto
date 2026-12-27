@@ -74,6 +74,8 @@ service PhoneService {
   // 「[Fable 5.2] From the answer the activity stays that long, a setting, and is fed; then」
   // 「[Fable 5.2] the service ends it. The answer to a follow-up starts that time anew.」
   // 「[Fable 5.2] On an activity of A2A2HService every press is kept, not only the first, and a press ends nothing.」
+  // "wait until we like know the server received it"
+  // 「[Opus 5.6] The response is that: the service has the answer.」
   rpc Press(PressRequest) returns (PressResponse);
 }
 
@@ -92,6 +94,19 @@ service A2A2HService {
   rpc Answer(A2A2HServiceAnswerRequest) returns (A2A2HServiceAnswerResponse);
 
   rpc End(A2A2HServiceEndRequest) returns (A2A2HServiceEndResponse);
+}
+
+// "so an approval is its own thing, and should be an rns thing, and should require face id"
+// "but a feed and a question in a feed does not."
+// "indeed, its one question."
+service ApprovalService {
+  // 「[Opus 5.6] Alerts, and is held until the answer, 20 seconds at most. The same approval asked again is the」
+  // 「[Opus 5.6] same asking: nothing is sent twice.」
+  // 「[Opus 5.6] Answered, it leaves the phone by itself. Refused with REASON_PAST_ITS_TIME once ends is over.」
+  rpc Ask(ApprovalServiceAskRequest) returns (ApprovalServiceAskResponse);
+
+  // 「[Opus 5.6] Takes it off the phone, where it has no answer.」
+  rpc End(ApprovalServiceEndRequest) returns (ApprovalServiceEndResponse);
 }
 
 message StartRequest {
@@ -190,6 +205,9 @@ message EndResponse {
 message RegisterPhoneRequest {
   string phone = 1;
   string token = 2;
+  // 「[Opus 5.6] The public key of the one the phone signs with only after the person's face: P-256, as the 65 bytes」
+  // 「[Opus 5.6] of an uncompressed point.」
+  bytes face = 3;
 }
 
 message RegisterPhoneResponse {}
@@ -212,6 +230,11 @@ message PressRequest {
   string option = 4;
   // 「[Fable 5.2] The press whole, as A2UI's action.」
   google.protobuf.Struct action = 5;
+  // 「[Opus 5.6] On an approval: what was pressed, in place of proposal, option and action.」
+  Approval answer = 6;
+  // 「[Opus 5.6] On an approval: start, its UTF-8 bytes, signed with the key of RegisterPhoneRequest.face: ECDSA over」
+  // 「[Opus 5.6] SHA-256, in ASN.1 DER. An approve is taken only with it.」
+  bytes signature = 7;
 }
 
 message PressResponse {
@@ -272,6 +295,39 @@ message A2A2HServiceEndResponse {
   google.protobuf.Timestamp at = 1;
 }
 
+message ApprovalServiceAskRequest {
+  // 「[Opus 5.6] The caller's name for this one asking.」
+  string approval = 1;
+  string phone = 2;
+  // "1b is the word, not 'approval' but something that can be put in by the caller, 1a already communicates this is an approval."
+  // 「[Opus 5.6] One single word, fewer than 8 characters.」
+  string word = 3;
+  string question = 4;
+  // 「[Opus 5.6] When its time is over. May be unset.」
+  google.protobuf.Timestamp ends = 5;
+}
+
+message ApprovalServiceAskResponse {
+  // 「[Opus 5.6] Unspecified: nothing was pressed yet in this call, and ends is not over. Ask again.」
+  Approval answer = 1;
+  // 「[Opus 5.6] When the service had it.」
+  google.protobuf.Timestamp at = 2;
+}
+
+message ApprovalServiceEndRequest {
+  string approval = 1;
+}
+
+message ApprovalServiceEndResponse {
+  google.protobuf.Timestamp at = 1;
+}
+
+enum Approval {
+  APPROVAL_UNSPECIFIED = 0;
+  APPROVAL_APPROVED = 1;
+  APPROVAL_DENIED = 2;
+}
+
 // 「[Fable 5.2] Reason is why a call was refused. Each is refused with the Connect code」
 // 「[Fable 5.2] named first on its line.」
 enum Reason {
@@ -320,4 +376,8 @@ enum Reason {
   // "why not with MAX8CHAR"
   // 「[Opus 5.5] invalid_argument: the start's word is 8 characters or more.」
   REASON_MAX8CHAR = 21;
+  // 「[Opus 5.6] unavailable: Apple took it, and the phone has not said it has it.」
+  REASON_PHONE_SILENT = 22;
+  // 「[Opus 5.6] failed_precondition: the phone registered no face, or the approve came without it.」
+  REASON_NO_FACE = 23;
 }

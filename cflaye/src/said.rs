@@ -11,10 +11,10 @@
 
 use std::sync::OnceLock;
 
-use laye_said::collected::{Collections, Whose};
+use laye_said::collected::{Collections, TakenBack, Whose};
 use laye_said::names::Names;
 use laye_said::sessions::Who;
-use laye_said::{Op, Store, jwt};
+use laye_said::{Op, Stays, Store, jwt};
 use sacred_error::{Code, Error, Origin, Severity, What};
 use serde_json::{Value, json};
 
@@ -112,6 +112,8 @@ pub enum Asked<'a> {
     SendAlone { name: &'a str },
     /// 「[Opus 5.5] `GET /a2a/<Name>/tasks/<id>`」
     Task { id: &'a str },
+    /// 「[Opus 5.6] `POST /a2a/<Name>/tasks/<id>:cancel`: the agent that said it takes it back.」
+    TakeBack { id: &'a str },
     /// 「[Opus 5.5] `GET /am/statusline/<id>`: the receiver taking what was said to it.」
     Received { id: &'a str },
     // "ok, i agree with the plan"
@@ -213,6 +215,11 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
         {
             return Some(Asked::Task { id });
         }
+        if method == "POST"
+            && let Some(id) = rest.strip_prefix("tasks/").and_then(laye_said::at_c::taken_back)
+        {
+            return Some(Asked::TakeBack { id });
+        }
         return None;
     }
     if method == "GET"
@@ -227,6 +234,8 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
 
 /// 「[Opus 5.5] Where C keeps the jti of each signature it took, until it ends.」
 const SEEN: &str = "/seen/";
+/// 「[Opus 5.6] Seconds past its end that a signature is still known as presented: clocks differ.」
+const SEEN_PAST: u64 = 300;
 
 // "the receiver should be able to deal with not nice callers"
 /// 「[Opus 5.5] A request's signature, read and not yet taken: who signed it, and where C keeps」
@@ -275,8 +284,8 @@ pub async fn signer<S: Store>(
 }
 
 /// 「[Opus 5.5] The signature of a request C answered, taken: presented once at C.」
-pub async fn took<S: Store>(kept: &S, signed: &Signed) -> Result<(), Answer> {
-    let put = Op::Put(signed.key.clone(), signed.until.to_string().into_bytes());
+pub async fn took<S: Store>(kept: &S, signed: &Signed, now: u64) -> Result<(), Answer> {
+    let put = Op::Put(signed.key.clone(), signed.until.to_string().into_bytes(), Stays::until(signed.until + SEEN_PAST, now));
     match kept.txn(&[(&signed.key, signed.at)], vec![put]).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(presented(signed.key.trim_start_matches(SEEN))),
@@ -533,7 +542,7 @@ pub async fn answer<S: Store, N: Store>(
                 if !IMPORTED.iter().any(|prefix| key.starts_with(prefix) && key.len() > prefix.len()) {
                     return Answer::failed(400, made(400, format!("{key} is not one of {IMPORTED:?}"), ""));
                 }
-                let put = Op::Put(key.clone(), value.clone().into_bytes());
+                let put = Op::Put(key.clone(), value.clone().into_bytes(), Stays::UntilTakenOut);
                 match held.kept.txn(&[(key, 0)], vec![put]).await {
                     Ok(true) => kept += 1,
                     Ok(false) => already += 1,
@@ -636,6 +645,14 @@ pub async fn answer<S: Store, N: Store>(
         }
         Asked::Task { id } => match held.task(id).await {
             Ok(Some(task)) => Answer::Said(200, task.a2a().to_string()),
+            Ok(None) => Answer::HandOn,
+            Err(why) => failed(why),
+        },
+        Asked::TakeBack { id } => match held.takes_back(id, subject, now).await {
+            Ok(Some(TakenBack::Yes(task))) => Answer::Said(200, task.a2a().to_string()),
+            Ok(Some(TakenBack::No(status, why))) => {
+                Answer::failed(status, made(status, "it was not taken back", why))
+            }
             Ok(None) => Answer::HandOn,
             Err(why) => failed(why),
         },
@@ -749,7 +766,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(signed.subject, did_of(&alder));
-        took(&kept, &signed).await.unwrap();
+        took(&kept, &signed, NOW).await.unwrap();
         assert!(
             signer(&kept, Some(&authorization), &origins, NOW).await.is_err(),
             "a signature is taken once"
@@ -775,6 +792,32 @@ mod tests {
         };
         let asked_after: serde_json::Value = serde_json::from_str(&asked_after).unwrap();
         assert_eq!(asked_after["id"], id);
+
+        // "So, actually, I do think it would be better if agents could like retract something of theirs in a waking collection"
+        // 「[Opus 5.6] Only who said it takes it back, and once: then nothing waits for Slate.」
+        let Answer::Failed(403, _) =
+            answer(&held, &names, Asked::TakeBack { id }, &did_of(&slate), b"", NOW).await
+        else {
+            panic!("another than who said it took it back");
+        };
+        assert_eq!(held.shown_to("", "ROOT").await.unwrap().len(), 1);
+        let Answer::Said(200, back) =
+            answer(&held, &names, Asked::TakeBack { id }, &subject, b"", NOW).await
+        else {
+            panic!("who said it could not take it back");
+        };
+        let back: serde_json::Value = serde_json::from_str(&back).unwrap();
+        assert_eq!(back["status"]["state"], "TASK_STATE_CANCELED");
+        assert!(held.shown_to("", "ROOT").await.unwrap().is_empty());
+        let Answer::Failed(400, _) =
+            answer(&held, &names, Asked::TakeBack { id }, &subject, b"", NOW).await
+        else {
+            panic!("it was taken back twice");
+        };
+        assert!(matches!(
+            answer(&held, &names, Asked::TakeBack { id: "elsewhere" }, &subject, b"", NOW).await,
+            Answer::HandOn
+        ));
 
         assert!(matches!(
             answer(&held, &names, Asked::Send { name: "Birch" }, &subject, body, NOW).await,
@@ -839,12 +882,12 @@ mod tests {
         let again = signer(&kept, Some(&authorization), &origins, NOW).await.unwrap().unwrap();
         assert_eq!(again.subject, did_of(&alder));
         assert!(kept.under("/seen/").await.unwrap().is_empty(), "C wrote what it only read");
-        took(&kept, &again).await.unwrap();
+        took(&kept, &again, NOW).await.unwrap();
         assert!(
             signer(&kept, Some(&authorization), &origins, NOW).await.is_err(),
             "a signature C answered is taken once"
         );
-        assert!(took(&kept, &first).await.is_err(), "the same signature is not taken twice");
+        assert!(took(&kept, &first, NOW).await.is_err(), "the same signature is not taken twice");
     }
 
     // "ok, i agree with the plan"
@@ -968,7 +1011,7 @@ mod tests {
         .to_string();
         kept.txn(
             &[],
-            vec![laye_said::Op::Put(format!("/keys/{}", did_of(&yes)), said_yes.into_bytes())],
+            vec![laye_said::Op::Put(format!("/keys/{}", did_of(&yes)), said_yes.into_bytes(), laye_said::Stays::UntilTakenOut)],
         )
         .await
         .unwrap();

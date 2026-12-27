@@ -15,6 +15,7 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
+pub mod asks_the_phone;
 pub mod c_first;
 pub mod carried;
 // 「[Opus 5.5] What is said, whose key speaks for whom, who holds which name, and the」
@@ -24,8 +25,11 @@ pub use laye_said::{collected, devices, jwt, names, wire};
 mod connectors;
 pub mod door;
 pub mod etcd;
+pub mod handed;
 pub mod invitations;
 pub mod island;
+pub mod old_rows;
+mod origin;
 mod issuer;
 pub mod itself;
 mod mail;
@@ -133,9 +137,8 @@ pub struct Config {
     /// 「[Fable 5.2] (carried.rs). None leaves it on the row.」
     pub nats: Option<carried::NatsAt>,
     // "utlimately it needs to be remote notification service"
-    /// 「[Opus 5.5] remote-notification-service, which starts an activity on the person's phone for what a」
-    /// 「[Opus 5.5] session asks them, and ends it (rns.rs). None starts nothing through it.」
-    pub rns: Option<rns::RnsAt>,
+    /// 「[Opus 5.6] Remote Notification Service, and the phone of who administers this laye. None asks no phone.」
+    pub rns: Option<asks_the_phone::RnsAt>,
 }
 
 /// "yes, i want the live activity, its the point, an agent could know this"
@@ -231,6 +234,8 @@ struct Inner {
     names: Option<names::Names<etcd::Etcd>>,
     passkeys: Option<passkeys::Passkeys>,
     web: Option<PathBuf>,
+    /// 「[Opus 5.6] A question was asked or answered here: rns.rs brings the phone up to date.」
+    asks_changed: tokio::sync::Notify,
     /// Journeys home from mycelia's door, and the sessions held for it.
     journeys: mycelia_door::Journeys,
     /// laye's sender to Apple, for its island.
@@ -239,8 +244,7 @@ struct Inner {
     c: Option<c_first::C>,
     /// 「[Fable 5.2] The person's NATS, handed what is released.」
     carrier: Option<carried::Carrier>,
-    /// 「[Opus 5.5] remote-notification-service, by its contract.」
-    rns: Option<rns::Rns>,
+    rns: Option<asks_the_phone::Rns>,
 }
 
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
@@ -303,21 +307,18 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         ),
         None => None,
     };
-    let rns = match config.rns.as_ref() {
-        Some(at) => Some(rns::Rns::new(at).map_err(|why| {
-            laye_peer::error(
-                "rns",
-                "laye does not reach remote-notification-service",
-                why,
-            )
-        })?),
-        None => None,
-    };
     let carrier = match config.nats.as_ref() {
         Some(at) => Some(
             carried::Carrier::new(at, &key)
                 .await
                 .map_err(|why| laye_peer::error("nats", "laye does not reach NATS", why))?,
+        ),
+        None => None,
+    };
+    let rns = match config.rns.clone() {
+        Some(at) => Some(
+            asks_the_phone::Rns::new(at)
+                .map_err(|why| laye_peer::error("rns", "laye does not reach RNS", why))?,
         ),
         None => None,
     };
@@ -344,6 +345,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         held: Mutex::new(held),
         issued: issuer::Issued::default(),
         invitations: invited,
+        asks_changed: tokio::sync::Notify::new(),
         journeys: mycelia_door::Journeys::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
@@ -365,6 +367,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         let inner = ticking;
         let mut tick = tokio::time::interval(RETRY);
         let mut ticks: u64 = 0;
+        let mut old_rows_end = false;
         loop {
             tick.tick().await;
             hand_over(&inner).await;
@@ -386,13 +389,6 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 && let Some(keys) = &inner.passkeys
             {
                 carry(&inner, &keys.etcd).await;
-            }
-            // "if it expires, its gone, and you would need to do activity start again"
-            // 「[Opus 5.5] A start laye made is ended once its question is answered, wherever that was.」
-            if ticks.is_multiple_of(15)
-                && let Some(keys) = &inner.passkeys
-            {
-                ended_through_rns(&inner, &keys.etcd).await;
             }
             // "laye should get it's own island as well"
             if ticks.is_multiple_of(15)
@@ -430,8 +426,21 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     kept: &keys.etcd,
                     laye: &inner.did,
                 };
-                for why in held.deliver_due(now()).await {
+                let undelivered = match &inner.carrier {
+                    Some(carrier) => carrier.deliver_due(&held, now()).await,
+                    None => held.deliver_due(now()).await,
+                };
+                for why in undelivered {
                     eprintln!("laye-front: what was collected and due was not delivered: {why}");
+                }
+                // 「[Opus 5.6] Until it was done whole, once: every row written since has its end.」
+                if !old_rows_end {
+                    let (given, failed) = old_rows::end(&keys.etcd, &inner.did, now()).await;
+                    eprintln!("laye-front: {given} rows from before rows had an end were given one");
+                    old_rows_end = failed.is_empty();
+                    for why in failed {
+                        eprintln!("laye-front: a row from before rows had an end: {why}");
+                    }
                 }
                 for why in connectors::sweep(&keys.etcd, now()).await {
                     eprintln!("laye-front: a connector's ended code or token was not swept: {why}");
@@ -439,9 +448,11 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             }
         }
     });
+    let on_the_phone = tokio::spawn(rns::keeps_the_phone(inner.clone()));
     let run = tokio::spawn(async move {
         // 「[Opus 5.5] The ticking ends with the answering.」
         let _ticker = AbortOnDrop(ticker);
+        let _on_the_phone = AbortOnDrop(on_the_phone);
         loop {
             // 「[Opus 5.5] An accept that fails is said, and the next waits a moment: with no」
             // 「[Opus 5.5] descriptor left, accept fails at once, and asking again at once spins.」
@@ -1302,23 +1313,14 @@ async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<Strin
 /// 「[Fable 5.2] What a session took from NATS is received.」
 async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
     if let Some(carrier) = &inner.carrier {
-        for why in carrier.carry(etcd, now()).await {
-            eprintln!("laye-front: what was released is not on NATS yet: {why}");
-        }
-        let (received, unsaid) = carrier.received().await;
-        for why in unsaid {
-            eprintln!("laye-front: NATS does not say it was received: {why}");
-        }
         let held = collected::Collections {
             kept: etcd,
             laye: &inner.did,
         };
-        for id in received {
-            match held.received(&id).await {
-                Ok(true) => eprintln!("laye-front: {id} is with its session, as NATS says"),
-                Ok(false) => {}
-                Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
-            }
+        let passed = carrier.pass(&held, now, |what| eprintln!("laye-front: {what}")).await;
+        // 「[Opus 5.6] The log is read by nobody until something is looked for in it.」
+        for why in passed.anew {
+            sacred_error::report::shown(&made(500, laye_said::governance::say("not-carried", &[]), why));
         }
     }
 }
@@ -1788,6 +1790,7 @@ async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) 
                 vec![etcd::Op::Put(
                     format!("{}{person}", passkeys::PEOPLE),
                     value,
+                    etcd::Stays::UntilTakenOut,
                 )],
             )
             .await
@@ -1894,6 +1897,7 @@ async fn shown_by(
             vec![etcd::Op::Put(
                 format!("{}{person}", passkeys::PEOPLE),
                 value,
+                etcd::Stays::UntilTakenOut,
             )],
         )
         .await
@@ -2153,7 +2157,10 @@ fn as_laye(
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
         "/laye/roots" if post => laye.roots(body),
-        "/laye/invitations" | "/laye/invitations/withdraw" => {
+        "/laye/invitations/opened" if get => {
+            laye.opened(parts.uri.query().unwrap_or_default())
+        }
+        "/laye/invitations" | "/laye/invitations/withdraw" | "/laye/invitations/qr" => {
             // "and i own the invites"
             // A root's own key, or a root in its passkey session at laye's page.
             let signer = match signer_of(inner, parts) {
@@ -2165,6 +2172,10 @@ fn as_laye(
                 ("/laye/invitations", true, _) => laye.invitations(signer.as_deref()),
                 ("/laye/invitations", _, true) => laye.invite(signer.as_deref(), body),
                 ("/laye/invitations/withdraw", _, true) => laye.withdraw(signer.as_deref(), body),
+                // "i want both link and qr code and mail"
+                ("/laye/invitations/qr", true, _) => {
+                    laye.qr(signer.as_deref(), parts.uri.query().unwrap_or_default())
+                }
                 _ => return None,
             }
         }
@@ -2454,6 +2465,10 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     };
 
     if let Some(answered) = asked_of_c(inner, &parts, &body).await {
+        return answered;
+    }
+
+    if let Some(answered) = asks_the_phone::asked(inner, &parts, &body).await {
         return answered;
     }
 
@@ -3251,7 +3266,7 @@ async fn asked(
         Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
     };
     eprintln!("laye-front: {called} asks {person} {of} question(s), as {id}: {first}");
-    started_through_rns(inner, &keys.etcd, &id, &called).await;
+    rns::asks(inner, &keys.etcd, subject, &id, &called).await;
     shown_now(inner, &held).await;
     json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
 }
@@ -3259,7 +3274,7 @@ async fn asked(
 /// 「[Opus 5.5] What waits is made what stands on the phones now, not at the next tick: a question」
 /// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
 async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
-    ended_through_rns(inner, held.kept).await;
+    inner.asks_changed.notify_one();
     let Some(apns) = &inner.apns else {
         eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
         return;
@@ -3270,172 +3285,6 @@ async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>)
     }
     for why in tell_provenance(inner, &done).await {
         eprintln!("laye-front: what was done to a Live Activity was not told to Provenance: {why}");
-    }
-}
-
-// "i am saying it sthe agent name"
-/// 「[Opus 5.5] The question id the agent called asked starts its activity through remote-notification-service, and」
-/// 「[Opus 5.5] the start is kept by the question's id for its end. The question waits on laye's own island either」
-/// 「[Opus 5.5] way: a start not made is reported, as the Error the service made of it.」
-async fn started_through_rns(inner: &Inner, etcd: &etcd::Etcd, id: &str, called: &str) {
-    let Some(rns) = &inner.rns else {
-        return;
-    };
-    let signed = match signed_for(inner, rns.origin()) {
-        Ok(signed) => signed,
-        Err(why) => {
-            sacred_error::report::shown(&made(
-                500,
-                format!("{called}'s activity was not started"),
-                format!("laye's signature for {} was not made: {why}", rns.origin()),
-            ));
-            return;
-        }
-    };
-    let kept = match rns.start(signed, called, now()).await {
-        Ok(kept) => kept,
-        Err(refused) => {
-            eprintln!(
-                "laye-front: {called}'s activity for {id} was not started: {}",
-                refused.title()
-            );
-            sacred_error::report::shown(&refused);
-            return;
-        }
-    };
-    eprintln!(
-        "laye-front: {called}'s activity for {id} was started as {}, until {}",
-        kept.start, kept.ends
-    );
-    let written = match serde_json::to_vec(&kept) {
-        Ok(value) => etcd
-            .txn(
-                &[],
-                vec![etcd::Op::Put(format!("{}{id}", rns::STARTED), value)],
-            )
-            .await
-            .map(|_| ()),
-        Err(e) => Err(e.to_string()),
-    };
-    if let Err(why) = written {
-        sacred_error::report::shown(&made(
-            503,
-            format!("{called}'s activity was started, and laye did not keep it for its end"),
-            format!("{}{id}: {why}", rns::STARTED),
-        ));
-    }
-}
-
-// "if it expires, its gone, and you would need to do activity start again"
-/// 「[Opus 5.5] Each start laye made whose question was answered or denied is ended, as `activity end` ends」
-/// 「[Opus 5.5] one. One past its time the service ended itself, and it is only let go here. The laye that」
-/// 「[Opus 5.5] takes a start's key out of etcd is the one that ends it, as q, k and l share that etcd; a」
-/// 「[Opus 5.5] start the service may be asked to end again is put back.」
-async fn ended_through_rns(inner: &Inner, etcd: &etcd::Etcd) {
-    let Some(rns) = &inner.rns else {
-        return;
-    };
-    let kept = match etcd.under(rns::STARTED).await {
-        Ok(kept) => kept,
-        Err(why) => {
-            sacred_error::report::shown(&made(
-                503,
-                "laye did not read the activities it started, so none was ended".into(),
-                format!("{}: {why}", rns::STARTED),
-            ));
-            return;
-        }
-    };
-    let at = now();
-    for (key, kv) in kept {
-        let id = key.trim_start_matches(rns::STARTED).to_string();
-        let started: rns::Started = match serde_json::from_slice(&kv.value) {
-            Ok(started) => started,
-            Err(e) => {
-                sacred_error::report::shown(&made(
-                    500,
-                    format!("the activity laye started for {id} was not ended"),
-                    format!("{key} is no start laye kept: {e}"),
-                ));
-                continue;
-            }
-        };
-        if started.ends > at {
-            match etcd.get(&format!("{}{id}", collected::ASKED)).await {
-                Ok(Some(_)) => {}
-                Ok(None) => continue,
-                Err(why) => {
-                    sacred_error::report::shown(&made(
-                        503,
-                        format!("{}'s activity was not ended", started.activity),
-                        format!("what became of {id} was not read: {why}"),
-                    ));
-                    continue;
-                }
-            }
-        }
-        match etcd
-            .txn(
-                &[(&key, kv.mod_revision)],
-                vec![etcd::Op::Delete(key.clone())],
-            )
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(why) => {
-                sacred_error::report::shown(&made(
-                    503,
-                    format!("{}'s activity was not ended", started.activity),
-                    format!("{key} was not taken: {why}"),
-                ));
-                continue;
-            }
-        }
-        if started.ends <= at {
-            eprintln!(
-                "laye-front: {}'s activity for {id} is past its time, {}, and the service ended it",
-                started.activity, started.ends
-            );
-            continue;
-        }
-        let ended = match signed_for(inner, rns.origin()) {
-            Ok(signed) => rns.end(signed, &started, at).await,
-            Err(why) => Err(made(
-                500,
-                format!("{}'s activity was not ended", started.activity),
-                format!("laye's signature for {} was not made: {why}", rns.origin()),
-            )),
-        };
-        match ended {
-            Ok(()) => eprintln!(
-                "laye-front: {}'s activity for {id} was ended, {}",
-                started.activity, started.start
-            ),
-            Err(refused) => {
-                eprintln!(
-                    "laye-front: {}'s activity for {id} was not ended: {}",
-                    started.activity,
-                    refused.title()
-                );
-                if rns::again(&refused)
-                    && let Ok(value) = serde_json::to_vec(&started)
-                    && let Err(why) = etcd
-                        .txn(&[(&key, 0)], vec![etcd::Op::Put(key.clone(), value)])
-                        .await
-                {
-                    sacred_error::report::shown(&made(
-                        503,
-                        format!(
-                            "{}'s activity was not ended, and is not asked to be again",
-                            started.activity
-                        ),
-                        format!("{key} was not put back: {why}"),
-                    ));
-                }
-                sacred_error::report::shown(&refused);
-            }
-        }
     }
 }
 
@@ -3831,6 +3680,20 @@ async fn as_collections(
                 Err(why) => failed(why),
             };
         }
+        if post
+            && let Some(id) = rest.strip_prefix("tasks/").and_then(laye_said::at_c::taken_back)
+        {
+            return match held.takes_back(id, subject, now()).await {
+                Ok(Some(collected::TakenBack::Yes(task))) => {
+                    Some(json(StatusCode::OK, task_json(&task).to_string()))
+                }
+                Ok(Some(collected::TakenBack::No(status, why))) => {
+                    Some(said(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), why))
+                }
+                Ok(None) => None,
+                Err(why) => failed(why),
+            };
+        }
         return None;
     }
 
@@ -3849,7 +3712,11 @@ async fn as_collections(
             Ok(None) => return None,
             Err(why) => return failed(why),
         };
-        let items = match held.row(&person, now(), inner.carrier.is_some()).await {
+        let items = match &inner.carrier {
+            Some(carrier) => carrier.row(&held, &person, now()).await,
+            None => held.row(&person, now(), false).await,
+        };
+        let items = match items {
             Ok(items) => items,
             Err(why) => return failed(why),
         };
@@ -4119,7 +3986,9 @@ async fn mailed(inner: &Inner, answered: Response<Body>) -> Response<Body> {
     let Ok(inv) = serde_json::from_slice::<invitations::Invitation>(&made) else {
         return json(StatusCode::OK, made);
     };
-    let mut told = serde_json::json!(inv);
+    // 「[Fable 5.2] The answer as laye made it, with its link when it is one.」
+    let mut told = serde_json::from_slice::<serde_json::Value>(&made)
+        .unwrap_or_else(|_| serde_json::json!(inv));
     if let Some(asked) = mail::invited(&inv, &inner.config.issuer)
         && let Some(fields) = told.as_object_mut()
     {

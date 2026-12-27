@@ -59,10 +59,8 @@ struct File {
     /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents.」
     #[serde(default)]
     nats: Option<laye_front::carried::NatsAt>,
-    // "utlimately it needs to be remote notification service"
-    /// 「[Opus 5.5] remote-notification-service: its origin, and the phone it starts on.」
     #[serde(default)]
-    rns: Option<laye_front::rns::RnsAt>,
+    rns: Option<laye_front::asks_the_phone::RnsAt>,
     // "no, im saying, it sits next to it, as a 2nd dsn, and we still send to sentry if we cant send to the node"
     /// 「[Opus 5.5] Sentry's DSN, where laye's errors go when its node does not take them. None: the node alone.」
     #[serde(default)]

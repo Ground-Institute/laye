@@ -29,6 +29,48 @@ export function merged(atC: Collected | null, behind: Collected | null): { colle
   return { collected: [...of(atC), ...of(behind)] };
 }
 
+// "The ERROR is never collapsed, dropped, swallowed, truncated or suppressed"
+// 「[Opus 5.6] What did not answer of what waits, by name and status, beside what did: a list without it」
+// 「[Opus 5.6] reads as if nothing else waits. A refusal, under 500, is an answer.」
+export const BEHIND = "the laye behind it";
+export type NotAnswered = { at: string; status: number; why: string };
+
+export async function notAnswered(asked: { at: string; answered: Response }[]): Promise<{ not_answered?: NotAnswered[] }> {
+  const none = await Promise.all(
+    asked
+      .filter((one) => one.answered.status >= 500)
+      .map(async (one) => ({ at: one.at, status: one.answered.status, why: await one.answered.text().catch((unread: unknown) => String(unread)) })),
+  );
+  return none.length > 0 ? { not_answered: none } : {};
+}
+
+// "i also dont see them in ag though weirdly enough. but i saw them before"
+// 「[Opus 5.6] What a watch says, whole: each half as it was last pushed, and by name each that pushed why it」
+// 「[Opus 5.6] could not read what waits in its place.」
+export type Half = { at: string; said: Collected & { error?: unknown; status?: number } };
+
+export function onTheWatch(halves: Half[]): { collected: unknown[]; not_answered?: NotAnswered[] } {
+  const { collected } = halves.reduce<{ collected: unknown[] }>((all, half) => merged(all, half.said), { collected: [] });
+  const none = halves
+    .filter((half) => half.said.error !== undefined)
+    .map((half) => ({ at: half.at, status: half.said.status ?? 503, why: String(half.said.error) }));
+  return none.length > 0 ? { collected, not_answered: none } : { collected };
+}
+
+// 「[Opus 5.6] A watch refused, on one line: mycelia takes an empty line for laye saying it is still there」
+// 「[Opus 5.6] (pushed.d nextEvent), and would keep an old list as current by whatever page a proxy answers.」
+export async function refused(at: string, answered: Response): Promise<Response> {
+  return Response.json(await notAnswered([{ at, answered }]), { status: 503 });
+}
+
+// 「[Opus 5.6] A watch says what waits whole, or is not held: where the laye behind C did not answer as it」
+// 「[Opus 5.6] was opened, the asker gets that, C is not woken, and mycelia opens it again (pushed.d). Held」
+// 「[Opus 5.6] on C's half alone it said that half was all of it, with no end, from 2026-12-25 10:33:25 UTC.」
+export async function halves<T>(behind: () => Promise<Response>, atC: () => Promise<T>): Promise<{ behind: Response; atC: T | null }> {
+  const answered = await behind();
+  return { behind: answered, atC: answered.status >= 500 ? null : await atC() };
+}
+
 // 「[Opus 5.5] The row as the laye behind C draws it, with what C left on it: its items」
 // 「[Opus 5.5] after the row's own. C's alone when the laye behind C did not answer.」
 export type Row = { items?: unknown; deploys?: unknown };

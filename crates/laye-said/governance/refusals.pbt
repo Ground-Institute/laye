@@ -530,12 +530,77 @@ control {
 
 control {
   name: "an-invitation-is-accounts-provider-account-email"
-  msg: `an invitation is {"accounts": [{"provider", "account"}], "email"}`
+  msg: `an invitation is {"accounts": [{"provider", "account"}], "email"}, or a link: {"seats", "email"}`
 }
 
 control {
   name: "a-withdrawal-is-id"
-  msg: `a withdrawal is {"id"}`
+  msg: `a withdrawal is {"id"}, or {"id", "account"} for one who claimed a link`
+}
+
+control {
+  name: "a-link-has-at-least-one-seat"
+  msg: "an invitation link lets at least one person claim it"
+}
+
+control {
+  name: "a-link-names-no-accounts"
+  msg: "an invitation names the accounts it lets in, or is a link with seats, not both"
+}
+
+control {
+  name: "laye-holds-no-such-link"
+  msg: "laye holds no invitation link with the code this browser carries"
+}
+
+control {
+  name: "the-link-was-withdrawn"
+  msg: "the invitation link this browser carries was withdrawn"
+}
+
+control {
+  name: "a-link-is-claimed-by-an-account"
+  msg: "an invitation link is claimed by signing in with an account, and none was proven"
+}
+
+control {
+  name: "was-kicked-from-this-link"
+  msg: "${account} was kicked from this invitation link"
+}
+
+control {
+  name: "the-invitation-was-claimed-already"
+  msg: "this invitation has already been claimed"
+}
+
+control {
+  name: "the-invitation-expired"
+  msg: "this invitation has expired"
+}
+
+control {
+  name: "every-seat-of-the-link-is-taken"
+  msg: "the invitation link let ${seats} in, and every one of them is taken"
+}
+
+control {
+  name: "claimed-no-seat-of-invitation"
+  msg: "${account} claimed no seat of invitation ${id}"
+}
+
+control {
+  name: "is-kicked-from-invitation-already"
+  msg: "${account} is kicked from invitation ${id} already"
+}
+
+control {
+  name: "invitation-is-no-link"
+  msg: "invitation ${id} is no link: it names the accounts it lets in"
+}
+
+control {
+  name: "the-link-was-not-drawn-as-a-qr-code"
+  msg: "the invitation link was not drawn as a QR code: ${error}"
 }
 
 control {
@@ -629,6 +694,16 @@ control {
 }
 
 control {
+  name: "it-waits-no-more-to-take-back"
+  msg: "it waits no more, so it is not taken back: ${says}"
+}
+
+control {
+  name: "only-who-said-it-takes-it-back"
+  msg: "${from} said it, and only ${from} takes it back"
+}
+
+control {
   name: "nothing-that-waits-for-is-that"
   msg: "nothing that waits for ${did} is that"
 }
@@ -640,7 +715,7 @@ control {
 
 control {
   name: "no-turn-of-has-ended-to-dismiss"
-  msg: "no turn of ${to} has ended to dismiss"
+  msg: "no turn of ${to} stands to dismiss"
 }
 
 control {
@@ -774,6 +849,16 @@ control {
 }
 
 control {
+  name: "this-sign-in-was-denied"
+  msg: "this sign-in was denied"
+}
+
+control {
+  name: "the-no-was-not-written-down"
+  msg: "the no was not written down"
+}
+
+control {
   name: "the-yes-was-not-written-down"
   msg: "the yes was not written down"
 }
@@ -827,6 +912,36 @@ control {
 control {
   name: "the-signatures-jti-is-not-16-bytes"
   msg: "the signature's jti ${jti} is not 16 bytes in hex"
+}
+
+control {
+  name: "is-not-a-key-that-asks-the-phone"
+  msg: "${signer} is no key of the person whose phone this is, and asks nothing on it"
+}
+
+control {
+  name: "a-question-on-the-phone-is-signed"
+  msg: "a question reaches a phone only signed, and this is not"
+}
+
+control {
+  name: "this-laye-reaches-no-phone"
+  msg: "this laye's settings name no phone to ask on"
+}
+
+control {
+  name: "nobody-administers-this-laye"
+  msg: "nobody administers this laye, so there is nobody to ask"
+}
+
+control {
+  name: "nobody-answered-on-the-phone"
+  msg: "nobody answered on the phone in time"
+}
+
+control {
+  name: "the-phone-was-not-asked"
+  msg: "the phone was not asked: ${error}"
 }
 
 control {

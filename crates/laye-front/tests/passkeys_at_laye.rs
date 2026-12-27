@@ -279,6 +279,22 @@ async fn laye_before(
     node: &str,
     qntx: SocketAddr,
 ) -> SocketAddr {
+    laye_asking(name, etcd, roots, signers, nodes, administrator, node, qntx, None).await
+}
+
+/// 「[Opus 5.6] The same laye, asking on the phone of who administers it.」
+#[allow(clippy::too_many_arguments)]
+async fn laye_asking(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+    node: &str,
+    qntx: SocketAddr,
+    rns: Option<laye_front::asks_the_phone::RnsAt>,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
@@ -315,7 +331,7 @@ async fn laye_before(
             provenance: None,
             c: None,
             nats: None,
-            rns: None,
+            rns,
         },
         laye_me::fresh(),
     )
@@ -923,6 +939,354 @@ async fn a_key_is_a_persons_once_they_say_yes_with_their_passkey() {
     assert_eq!(refused.status, 403, "{}", refused.text);
 }
 
+/// 「[Opus 5.6] RNS as laye asks it: each ask kept with the key that signed it, and answered in turn.」
+struct Phone {
+    at: String,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+}
+
+async fn phone(answers: &[(u16, &str)]) -> Phone {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> =
+        std::sync::Arc::default();
+    let mut answers: std::collections::VecDeque<(u16, String)> = answers
+        .iter()
+        .map(|(status, said)| (*status, (*said).to_string()))
+        .collect();
+    let (kept, audience) = (asked.clone(), at.clone());
+    tokio::spawn(async move {
+        while let Some((status, said)) = answers.pop_front() {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (kept, audience) = (kept.clone(), audience.clone());
+            let service = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                let (kept, audience, said) = (kept.clone(), audience.clone(), said.clone());
+                async move {
+                    assert_eq!(req.uri().path(), "/rns.v1.ApprovalService/Ask");
+                    let signed = req.headers()["authorization"].to_str().unwrap();
+                    let token = signed.strip_prefix("Signed ").unwrap();
+                    let claims = laye_front::jwt::read(token).unwrap();
+                    assert_eq!(claims.aud, [audience]);
+                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                    kept.lock()
+                        .unwrap()
+                        .push((claims.iss, serde_json::from_slice(&body).unwrap()));
+                    Ok::<_, std::convert::Infallible>(
+                        hyper::Response::builder()
+                            .status(status)
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(said)))
+                            .unwrap(),
+                    )
+                }
+            });
+            hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .await
+                .unwrap();
+        }
+    });
+    Phone { at, asked }
+}
+
+/// 「[Opus 5.6] A machine that asked at this laye: its key, its user code and its device code.」
+async fn machine(at: SocketAddr, label: &str) -> (Keypair, String, String) {
+    let key = laye_me::fresh();
+    let asked = form(
+        at,
+        "/laye/device",
+        "",
+        &format!("label={label}&did={}", did(&key).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let of = |name: &str| asked.body[name].as_str().unwrap().to_string();
+    let (user_code, device_code) = (of("user_code"), of("device_code"));
+    (key, user_code, device_code)
+}
+
+// "but why cant i receive a live activity on my phone and in that press yes"
+/// 「[Opus 5.6] A machine asks to be the person's, one of the person's own keys puts that on their phone, and」
+/// 「[Opus 5.6] their press there makes it theirs, or not. A stranger's key puts nothing on it.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_is_a_persons_once_they_approve_it_on_their_phone() {
+    let etcd = etcd("phone").await;
+    let theirs = laye_me::fresh();
+    let phone = phone(&[
+        (200, "{}"),
+        (503, r#"{"code":"unavailable","message":"the phone has not said it has it"}"#),
+        (200, r#"{"answer":"APPROVAL_APPROVED"}"#),
+        (200, r#"{"answer":"APPROVAL_DENIED"}"#),
+        (400, r#"{"code":"failed_precondition","message":"no face is registered"}"#),
+    ])
+    .await;
+    let at = laye_asking(
+        "phone",
+        &etcd.at,
+        vec![did(&theirs)],
+        Vec::new(),
+        Vec::new(),
+        None,
+        "did:key:z6MkqntxNodeStandsHere",
+        free_addr().await,
+        Some(laye_front::asks_the_phone::RnsAt {
+            origin: phone.at.clone(),
+            phone: "iphone".into(),
+        }),
+    )
+    .await;
+    // 「[Opus 5.6] A key of theirs, as laye keeps one they said yes to.」
+    let laptop = laye_me::fresh();
+    let kept = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let yes = json!({ "person": did(&theirs), "level": "ROOT", "label": "l", "at": 1, "by": "x" });
+    assert!(
+        kept.txn(
+            &[],
+            vec![laye_front::etcd::Op::Put(
+                format!("/keys/{}", did(&laptop)),
+                yes.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
+            )],
+        )
+        .await
+        .unwrap()
+    );
+
+    let (t, user_code, device_code) = machine(at, "T").await;
+    let put = format!("user_code={user_code}");
+    let unsigned = form(at, "/laye/device/ask", "", &put).await;
+    assert_eq!(unsigned.status, 401, "{}", unsigned.text);
+    for stranger in [&laye_me::fresh(), &t] {
+        let refused = form(at, "/laye/device/ask", &signed(stranger), &put).await;
+        assert_eq!(refused.status, 403, "{}", refused.text);
+    }
+    assert!(phone.asked.lock().unwrap().is_empty());
+
+    let approved = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(approved.status, 200, "{}", approved.text);
+    {
+        let asked = phone.asked.lock().unwrap();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0], asked[2], "the same asking, each time");
+        assert_eq!(asked[0].1["phone"], "iphone");
+        assert_eq!(asked[0].1["approval"], format!("machine/{user_code}"));
+        assert!(asked[0].1["question"].as_str().unwrap().contains('T'));
+        assert!(asked[0].1["word"].as_str().unwrap().len() < 8);
+    }
+    let answered = form(at, "/laye/device/token", "", &format!("device_code={device_code}")).await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    assert_eq!(answered.body["did"], did(&t));
+    assert_eq!(answered.body["level"], "ROOT");
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&t),
+        &format!("did={}&label=a", did(&laye_me::fresh()).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+
+    let (other, user_code, device_code) = machine(at, "other").await;
+    let put = format!("user_code={user_code}");
+    let denied = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(denied.body["error"], "access_denied");
+    let heard = form(at, "/laye/device/token", "", &format!("device_code={device_code}")).await;
+    assert_eq!(heard.body["error"], "access_denied", "{}", heard.text);
+    let again = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(again.status, 409, "{}", again.text);
+    let refused = form(
+        at,
+        "/auth/admit",
+        &signed(&other),
+        &format!("did={}&label=b", did(&laye_me::fresh()).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+
+    let (_, user_code, _) = machine(at, "third").await;
+    let failed = form(
+        at,
+        "/laye/device/ask",
+        &signed(&laptop),
+        &format!("user_code={user_code}"),
+    )
+    .await;
+    assert_eq!(failed.status, 502, "{}", failed.text);
+    assert!(failed.text.contains("no face is registered"), "{}", failed.text);
+}
+
+type Heard = std::sync::Arc<std::sync::Mutex<Vec<(String, Bytes)>>>;
+
+/// 「[Opus 5.6] RNS's ActivityService as laye calls it: each call kept, and taken.」
+async fn activities() -> (String, Heard) {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let heard = Heard::default();
+    let kept = heard.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let kept = kept.clone();
+            tokio::spawn(async move {
+                let service =
+                    hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let kept = kept.clone();
+                        async move {
+                            let method = req.uri().path().rsplit('/').next().unwrap().to_string();
+                            let body = req.into_body().collect().await.unwrap().to_bytes();
+                            let said = if method == "Start" {
+                                v1::StartResponse {
+                                    start: "laye/Cumulus#1".into(),
+                                    at: None,
+                                }
+                                .encode_to_vec()
+                            } else {
+                                Vec::new()
+                            };
+                            kept.lock().unwrap().push((method, body));
+                            Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(
+                                Bytes::from(said),
+                            )))
+                        }
+                    });
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                    .unwrap();
+            });
+        }
+    });
+    (at, heard)
+}
+
+/// 「[Opus 5.6] The call that came after `before` others, waited for.」
+async fn called(heard: &Heard, before: usize) -> (String, Bytes) {
+    for _ in 0..300 {
+        if let Some(call) = heard.lock().unwrap().get(before) {
+            return call.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the service was called {before} times, and not once more in 30 seconds");
+}
+
+// "you think you can make a start on the laye side? start and end  ?"
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_stands_on_the_phone_until_it_is_answered() {
+    use laye_front::collected::{Act, Collections};
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let etcd = etcd("asks").await;
+    let theirs = laye_me::fresh();
+    let (rns, heard) = activities().await;
+    let at = laye_asking(
+        "asks",
+        &etcd.at,
+        vec![did(&theirs)],
+        Vec::new(),
+        Vec::new(),
+        None,
+        "did:key:z6MkqntxNodeStandsHere",
+        free_addr().await,
+        Some(laye_front::asks_the_phone::RnsAt {
+            origin: rns,
+            phone: "iphone".into(),
+        }),
+    )
+    .await;
+    let laptop = laye_me::fresh();
+    let kept = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let yes = json!({ "person": did(&theirs), "level": "ROOT", "label": "l", "at": 1, "by": "x" });
+    assert!(
+        kept.txn(
+            &[],
+            vec![laye_front::etcd::Op::Put(
+                format!("/keys/{}", did(&laptop)),
+                yes.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
+            )],
+        )
+        .await
+        .unwrap()
+    );
+    let session = laye_me::fresh();
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&laptop),
+        &format!("did={}&label=Cumulus", did(&session).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+
+    let questions = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+        { "question": "Ship it?", "options": [{ "label": "yes" }, { "label": "no" }] },
+    ] });
+    let asked = form(at, "/laye/asked", &signed(&session), &questions.to_string()).await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let id = asked.body["id"].as_str().unwrap().to_string();
+
+    let (method, body) = called(&heard, 0).await;
+    let start = v1::StartRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), start.activity.as_str()), ("Start", "Cumulus"));
+    assert!(format!("{:?}", start.a2ui).contains("Which colour?"));
+
+    // 「[Opus 5.6] Answered at another laye on the same etcd.」
+    let elsewhere = did(&laye_me::fresh());
+    let held = Collections {
+        kept: &kept,
+        laye: &elsewhere,
+    };
+    held.act(
+        &did(&session),
+        None,
+        &Act::Choose { label: Some("red".into()) },
+        did(&theirs).as_str(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .await
+    .unwrap();
+    let (method, body) = called(&heard, 1).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "Ship it?"));
+
+    let answered = form(
+        at,
+        &format!("/laye/asked/{id}/answered"),
+        &signed(&session),
+        &json!({ "answers": { "Ship it?": "yes" } }).to_string(),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let (method, body) = called(&heard, 2).await;
+    let end = v1::EndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
+    for _ in 0..100 {
+        if kept.under(laye_front::rns::ON_THE_PHONE).await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the question is off the phone, and is still kept as on it");
+}
+
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {
     signed_ask(front, "GET", path, by, "").await
 }
@@ -1136,6 +1500,24 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
     let row = signed_get(front, "/am/statusline?format=json", &qntx_key).await;
     assert_eq!(row.body["items"], json!([]), "{}", row.text);
 
+    // "So, actually, I do think it would be better if agents could like retract something of theirs in a waking collection"
+    // 「[Opus 5.6] Alder takes back its second. Birch, to whom it was said, does not take it back.」
+    let second = format!(
+        "/a2a/Birch/tasks/{}:cancel",
+        waits.body["collected"][0]["waiting"][1]["task"].as_str().unwrap()
+    );
+    let by_birch = signed_ask(front, "POST", &second, &birch, "{}").await;
+    assert_eq!(by_birch.status, 403, "{}", by_birch.text);
+    let back = signed_ask(front, "POST", &second, &alder, "{}").await;
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(back.body["status"]["state"], "TASK_STATE_CANCELED", "{}", back.text);
+    let waits = ask(front, RP, "GET", "/laye/collected", &session, "")
+        .await
+        .unwrap();
+    let left = waits.body["collected"][0]["waiting"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "{}", waits.text);
+    assert_eq!(left[0]["says"], "the tide is in", "{}", waits.text);
+
     // A key never releases: only the person's passkey session.
     let by_key = signed_ask(
         front,
@@ -1194,6 +1576,12 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
         "{}",
         heard.text
     );
+
+    // 「[Opus 5.6] Let go, it is Birch's: Alder does not take it back any more.」
+    let late = signed_ask(front, "POST", &format!("/a2a/Birch/tasks/{task}:cancel"), &alder, "{}").await;
+    assert_eq!(late.status, 400, "{}", late.text);
+    let heard = signed_get(front, &format!("/a2a/Birch/tasks/{task}"), &alder).await;
+    assert_eq!(heard.body["status"]["state"], "TASK_STATE_WORKING", "{}", heard.text);
 
     // Alder is the same person's, not Birch: it is answered the whole, as a
     // ground taking it off the row is (QNTX a2a_named.go), and that is not
