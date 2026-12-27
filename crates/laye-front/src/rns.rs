@@ -61,7 +61,7 @@ struct OnThePhone {
     /// 「[Opus 5.6] The service's name of the start. Empty until it is started.」
     start: String,
     question: String,
-    /// 「[Opus 5.6] The refusal reported last, so the same one is reported once.」
+    /// 「[Opus 5.6] The refusal reported last, so the same one is reported once. Empty is none was.」
     refused: String,
 }
 
@@ -492,7 +492,7 @@ pub fn refused(surface: &str, body: &[u8]) -> Error {
 }
 
 fn reason(refused: &Error) -> &str {
-    refused.code().map_or("", |code| code.reason.as_str())
+    refused.code().map_or("REFUSED_WITHOUT_ONE", |code| code.reason.as_str())
 }
 
 /// 「[Opus 5.6] Nothing was done, and later it may be: the service says so, the agent's last one still goes, the」
@@ -607,6 +607,7 @@ mod tests {
     fn an_answer_that_is_no_connect_error_is_kept_whole() {
         let failure = refused("https://rns.example", b"<html>Bad Gateway</html>");
         assert_eq!(failure.raw(), Some("<html>Bad Gateway</html>"));
+        assert_ne!(reason(&failure), asked_by("Cumulus").refused, "it is reported");
         assert!(again(&failure));
     }
 }
