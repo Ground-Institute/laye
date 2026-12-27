@@ -388,7 +388,10 @@ pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
                 LOOKS_AT_LEAST_EVERY
             }
         };
-        if tokio::time::timeout(rests, changed.changed()).await.is_ok() {
+        eprintln!("laye-front: STEP rests {rests:?}");
+        let woken = tokio::time::timeout(rests, changed.changed()).await;
+        eprintln!("laye-front: STEP woken {woken:?}");
+        if woken.is_ok() {
             persons.clear();
         }
     }

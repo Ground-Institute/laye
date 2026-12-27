@@ -1493,6 +1493,7 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
         let sent =
             signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
         assert_eq!(sent.status, 200, "{}", sent.text);
+        eprintln!("STEP sent {}", sent.text);
         tasks.push(sent.body["task"]["id"].as_str().unwrap().to_string());
 
         let (method, body) = called(&heard, nth).await;
