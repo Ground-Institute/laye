@@ -235,7 +235,7 @@ struct Inner {
     passkeys: Option<passkeys::Passkeys>,
     web: Option<PathBuf>,
     /// 「[Opus 5.6] A question was asked or answered here: rns.rs brings the phone up to date.」
-    asks_changed: tokio::sync::Notify,
+    asks_changed: tokio::sync::watch::Sender<()>,
     /// Journeys home from mycelia's door, and the sessions held for it.
     journeys: mycelia_door::Journeys,
     /// laye's sender to Apple, for its island.
@@ -345,7 +345,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         held: Mutex::new(held),
         issued: issuer::Issued::default(),
         invitations: invited,
-        asks_changed: tokio::sync::Notify::new(),
+        asks_changed: tokio::sync::watch::Sender::new(()),
         journeys: mycelia_door::Journeys::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
@@ -3274,7 +3274,7 @@ async fn asked(
 /// 「[Opus 5.5] What waits is made what stands on the phones now, not at the next tick: a question」
 /// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
 async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
-    inner.asks_changed.notify_one();
+    inner.asks_changed.send_replace(());
     let Some(apns) = &inner.apns else {
         eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
         return;

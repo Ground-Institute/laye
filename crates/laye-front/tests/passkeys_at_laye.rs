@@ -1142,16 +1142,18 @@ async fn activities() -> (String, Heard) {
                         async move {
                             let method = req.uri().path().rsplit('/').next().unwrap().to_string();
                             let body = req.into_body().collect().await.unwrap().to_bytes();
-                            let said = if method == "Start" {
-                                v1::StartResponse {
+                            let said = match method.as_str() {
+                                "Start" => v1::StartResponse {
                                     start: "laye/Cumulus#1".into(),
                                     at: None,
                                 }
-                                .encode_to_vec()
-                            } else {
-                                Vec::new()
+                                .encode_to_vec(),
+                                "Answer" => pressed(&kept.lock().unwrap()).encode_to_vec(),
+                                _ => Vec::new(),
                             };
-                            kept.lock().unwrap().push((method, body));
+                            if method != "Answer" {
+                                kept.lock().unwrap().push((method, body));
+                            }
                             Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(
                                 Bytes::from(said),
                             )))
@@ -1165,6 +1167,26 @@ async fn activities() -> (String, Heard) {
         }
     });
     (at, heard)
+}
+
+/// 「[Opus 5.6] The person pressed blue on the first question asked with options, and nothing after it.」
+fn pressed(heard: &[(String, Bytes)]) -> laye_front::rns::v1::AnswerResponse {
+    use laye_front::rns::v1;
+    use prost::Message;
+    let asked: Vec<v1::AskRequest> = heard
+        .iter()
+        .filter(|(method, _)| method == "Ask")
+        .map(|(_, body)| v1::AskRequest::decode(body.clone()).unwrap())
+        .collect();
+    v1::AnswerResponse {
+        start: "laye/Cumulus#1".into(),
+        proposal: asked.last().unwrap().proposal.clone(),
+        answer: (asked.len() == 1).then(|| v1::Answer {
+            option: "blue".into(),
+            action: None,
+            closes: None,
+        }),
+    }
 }
 
 /// 「[Opus 5.6] The call that came after `before` others, waited for.」
@@ -1244,23 +1266,24 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     assert_eq!((method.as_str(), start.activity.as_str()), ("Start", "Cumulus"));
     assert!(format!("{:?}", start.a2ui).contains("Which colour?"));
 
-    let mut passkey = Authenticator::new();
-    assert_eq!(enrol(at, AT_RP, &theirs, &[], &passkey).await.status, 200);
-    let cookie = sign_in(at, AT_RP, &mut passkey).await.cookie.unwrap();
-    let pressed = ask(
-        at,
-        host(AT_RP),
-        "POST",
-        "/api/laye/collected/choose",
-        &cookie,
-        &json!({ "to": did(&session), "says": "red" }).to_string(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(pressed.status, 200, "{}", pressed.text);
     let (method, body) = called(&heard, 1).await;
     let feed = v1::FeedRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "Ship it?"));
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "question 1 of 2"));
+    let (method, body) = called(&heard, 2).await;
+    let first = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), first.of.as_str()), ("Ask", "question 1 of 2"));
+    let shows = format!("{:?}", first.a2ui);
+    assert!(shows.contains("red") && shows.contains("blue"), "{shows}");
+
+    let (method, body) = called(&heard, 3).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "question 2 of 2"));
+    assert!(format!("{:?}", feed.a2ui).contains("Ship it?"));
+    let (method, body) = called(&heard, 4).await;
+    let second = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), second.proposal.as_str()), ("Ask", "question 2 of 2"));
+    let so_far = signed_get(at, &format!("/laye/asked/{id}"), &session).await;
+    assert_eq!(so_far.body["answered"], 1, "blue, pressed on the island, is the first's answer: {}", so_far.text);
 
     let answered = form(
         at,
@@ -1270,7 +1293,7 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     )
     .await;
     assert_eq!(answered.status, 200, "{}", answered.text);
-    let (method, body) = called(&heard, 2).await;
+    let (method, body) = called(&heard, 5).await;
     let end = v1::EndRequest::decode(body).unwrap();
     assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
     for _ in 0..100 {

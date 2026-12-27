@@ -6,6 +6,7 @@
 //! 「[Opus 5.6] What a session asks its person, on their phone through Remote Notification Service, by its」
 //! 「[Opus 5.6] contract (proto/rns/v1/rns.proto, as teranos/ios-common has it).」
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use prost::Message;
 use sacred_error::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::task::{AbortHandle, JoinSet};
 
 use crate::asks_the_phone::Rns;
 use crate::etcd::{Etcd, Kv, Op, Stays};
@@ -42,6 +44,11 @@ const HELD: Duration = Duration::from_secs(25);
 /// 「[Opus 5.6] What the service would not do yet is asked again after this.」
 const AGAIN_AFTER: Duration = Duration::from_secs(15);
 
+const LISTENS_EVERY: Duration = Duration::from_secs(2);
+
+/// 「[Opus 5.6] The island's slot 4 is 4a, 4b, 4c and 4d.」
+const OPTIONS_AT_MOST: usize = 4;
+
 /// 「[Opus 5.6] Fewer than 8 characters: the contract's REASON_MAX8CHAR.」
 const WORD_AT_MOST: usize = 7;
 
@@ -52,16 +59,68 @@ pub const ON_THE_PHONE: &str = "/island/rns/";
 
 /// 「[Opus 5.6] A question's activity, kept until it is answered or its time is over, under the laye that asked it:」
 /// 「[Opus 5.6] an activity belongs to the caller that started it.」
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 struct OnThePhone {
     session: String,
     agent: String,
     ends: u64,
     /// 「[Opus 5.6] The service's name of the start. Empty until it is started.」
     start: String,
-    question: String,
+    // 「[Opus 5.6] Each the name of a question (Question.name), empty where there is none.」
+    displayed: String,
+    fed: String,
+    asked: String,
+    answered: String,
+    without_options: String,
     /// 「[Opus 5.6] The refusal reported last, so the same one is reported once. Empty is none was.」
     refused: String,
+}
+
+/// 「[Opus 5.6] The question a session waits on now, as it goes on the phone.」
+#[derive(Clone, Debug, PartialEq)]
+struct Question {
+    name: String,
+    says: String,
+    /// 「[Opus 5.6] Pressed on the island. None where more than one may be chosen, or the island has no room.」
+    options: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Does {
+    Start,
+    Feed,
+    Ask,
+    Listen,
+    Rest,
+    StartAnew,
+    End,
+    Forget,
+}
+
+// "same rule for approval, but for an approval a feed needs to have been displayed first."
+fn next(row: &OnThePhone, waits: Option<&Question>) -> Does {
+    let started = !row.start.is_empty();
+    let Some(question) = waits else {
+        return if started { Does::End } else { Does::Forget };
+    };
+    let name = &question.name;
+    let pressable = !question.options.is_empty() && row.without_options != *name;
+    let answered_elsewhere =
+        !row.asked.is_empty() && row.asked != *name && row.answered != row.asked;
+    if !started {
+        Does::Start
+    } else if answered_elsewhere {
+        Does::StartAnew
+    } else if row.displayed != *name || (pressable && row.fed != *name) {
+        Does::Feed
+    } else if !pressable {
+        Does::Rest
+    } else if row.asked != *name {
+        Does::Ask
+    } else {
+        Does::Listen
+    }
 }
 
 /// 「[Opus 5.6] A question is put on its person's phone: started beside this, by keeps_the_phone.」
@@ -73,9 +132,7 @@ pub(crate) async fn asks(inner: &Inner, etcd: &Etcd, session: &str, id: &str, ag
         session: session.into(),
         agent: agent.into(),
         ends: now() + LASTS,
-        start: String::new(),
-        question: String::new(),
-        refused: String::new(),
+        ..OnThePhone::default()
     };
     let key = format!("{}{id}", under(inner));
     if let Err(why) = write(etcd, &key, 0, &row).await {
@@ -91,116 +148,180 @@ fn under(inner: &Inner) -> String {
     format!("{ON_THE_PHONE}{}/", inner.did)
 }
 
-/// 「[Opus 5.6] Nobody who asks or answers waits for the service: the phone is brought up to date beside them,」
-/// 「[Opus 5.6] when a question was asked or answered, and once as laye starts.」
+/// 「[Opus 5.6] Nobody who asks or answers waits for the service: each question is kept on the phone beside them.」
 pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
+    let Some(keys) = &inner.passkeys else {
+        return;
+    };
+    if inner.rns.is_none() {
+        return;
+    }
+    let mut changed = inner.asks_changed.subscribe();
+    let mut tasks = JoinSet::new();
+    let mut kept: HashMap<String, AbortHandle> = HashMap::new();
+    loop {
+        changed.mark_unchanged();
+        while tasks.try_join_next().is_some() {}
+        kept.retain(|_, task| !task.is_finished());
+        let read = keys.etcd.under(&under(&inner)).await;
+        let was_read = read.is_ok();
+        match read {
+            Ok(rows) => {
+                for (key, _) in rows {
+                    if !kept.contains_key(&key) {
+                        let task = tasks.spawn(stands(inner.clone(), key.clone()));
+                        kept.insert(key, task);
+                    }
+                }
+            }
+            Err(why) => sacred_error::report::shown(&made(
+                503,
+                "the questions on the phone were not read".into(),
+                format!("{}: {why}", under(&inner)),
+            )),
+        }
+        if was_read {
+            if changed.changed().await.is_err() {
+                return;
+            }
+        } else {
+            drop(tokio::time::timeout(AGAIN_AFTER, changed.changed()).await);
+        }
+    }
+}
+
+enum Then {
+    AtOnce,
+    After(Duration),
+    WhenItChanges,
+    Over,
+}
+
+async fn stands(inner: Arc<Inner>, key: String) {
     let (Some(rns), Some(keys)) = (&inner.rns, &inner.passkeys) else {
         return;
     };
+    let mut changed = inner.asks_changed.subscribe();
     loop {
-        let changed = inner.asks_changed.notified();
-        if all_brought_up_to_date(&inner, rns, &keys.etcd).await {
-            changed.await;
-        } else {
-            drop(tokio::time::timeout(AGAIN_AFTER, changed).await);
-        }
+        changed.mark_unchanged();
+        let after = match step(&inner, rns, &keys.etcd, &key).await {
+            Then::Over => return,
+            Then::AtOnce => continue,
+            Then::After(wait) => wait,
+            Then::WhenItChanges => Duration::from_secs(LASTS),
+        };
+        drop(tokio::time::timeout(after, changed.changed()).await);
     }
 }
 
-async fn all_brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd) -> bool {
-    let rows = match etcd.under(&under(inner)).await {
-        Ok(rows) => rows,
-        Err(why) => {
-            sacred_error::report::shown(&made(
-                503,
-                "the questions on the phone were not read".into(),
-                format!("{}: {why}", under(inner)),
-            ));
-            return false;
-        }
-    };
-    let mut each = Vec::new();
-    for (key, kv) in &rows {
-        each.push(brought_up_to_date(inner, rns, etcd, key, kv));
-    }
-    futures::future::join_all(each).await.into_iter().all(|done| done)
-}
-
-/// 「[Opus 5.6] False is that it is worth another try.」
-async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv: &Kv) -> bool {
+async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
     let id = key.rsplit('/').next().unwrap_or(key);
+    let unread = |why: String| {
+        sacred_error::report::shown(&made(
+            503,
+            "a question on the phone was not brought up to date".into(),
+            format!("{key}: {why}"),
+        ));
+        Then::After(AGAIN_AFTER)
+    };
+    let kv = match etcd.get(key).await {
+        Ok(Some(kv)) => kv,
+        Ok(None) => return Then::Over,
+        Err(why) => return unread(why),
+    };
     let mut row: OnThePhone = match serde_json::from_slice(&kv.value) {
         Ok(row) => row,
         Err(e) => {
-            sacred_error::report::shown(&made(
-                500,
-                "a question on the phone was not read".into(),
-                format!("{key}: {e}"),
-            ));
-            return true;
+            unread(e.to_string());
+            return Then::Over;
         }
     };
     if row.ends <= now() {
-        return true;
+        return Then::Over;
     }
     let held = collected::Collections {
         kept: etcd,
         laye: &inner.did,
     };
-    let asks = match held.asking(&row.session, id).await {
-        Ok(collection) => collection.as_ref().and_then(|c| waiting(c, id)),
-        Err(why) => {
-            sacred_error::report::shown(&made(
-                503,
-                format!("{}'s question on the phone was not brought up to date", row.agent),
-                format!("{id}: {why}"),
-            ));
-            return false;
-        }
+    let collection = match held.asking(&row.session, id).await {
+        Ok(collection) => collection,
+        Err(why) => return unread(why),
     };
-    let started = !row.start.is_empty();
-    let did = match &asks {
-        None if !started => Ok(()),
-        None => rns.end(inner, &row).await,
-        Some(question) if !started => rns.start(inner, &row, question).await.map(|start| {
+    let waits = collection.as_ref().and_then(|c| waiting(c, id));
+    let does = next(&row, waits.as_ref());
+    let did = match (does, &waits) {
+        (Does::Rest, _) => return Then::WhenItChanges,
+        (Does::Listen, Some(question)) => match rns.answer(inner, &row).await {
+            Ok(None) => return Then::After(LISTENS_EVERY),
+            Ok(Some(option)) => {
+                let collection = collection.as_ref().map(|c| c.id.as_str());
+                if chosen(inner, &held, &row, id, collection, &option).await {
+                    row.answered.clone_from(&question.name);
+                } else {
+                    row.without_options.clone_from(&question.name);
+                }
+                Ok(format!("{} was answered {option:?}", question.name))
+            }
+            Err(refused) => Err(refused),
+        },
+        (Does::Start, Some(question)) => rns.start(inner, &row, question).await.map(|start| {
             row.start = start;
-            row.question.clone_from(question);
+            row.displayed.clone_from(&question.name);
+            format!("{} started", question.name)
         }),
-        Some(question) if *question != row.question => {
-            rns.feed(inner, &row, question).await.map(|()| {
-                row.question.clone_from(question);
+        (Does::Feed, Some(question)) => rns.feed(inner, &row, question).await.map(|()| {
+            row.displayed.clone_from(&question.name);
+            row.fed.clone_from(&question.name);
+            format!("{} was fed", question.name)
+        }),
+        (Does::Ask, Some(question)) => {
+            rns.ask_with_options(inner, &row, question).await.map(|()| {
+                row.asked.clone_from(&question.name);
+                format!("{} has its options", question.name)
             })
         }
-        Some(_) => return true,
+        (Does::StartAnew, _) => rns.end(inner, &row).await.map(|()| {
+            row.leaves();
+            "answered elsewhere, and is started anew".into()
+        }),
+        (Does::End, _) => rns.end(inner, &row).await.map(|()| "ended".into()),
+        (_, _) => Ok("answered before it was started".into()),
     };
-    let done = !matches!(&did, Err(refused) if again(refused));
-    let stays = match &did {
-        Ok(()) => {
+    let mut stays = !matches!(does, Does::End | Does::Forget);
+    let then = match did {
+        Ok(what) => {
             eprintln!(
-                "laye-front: {}'s question {id} on the phone: {}",
-                row.agent,
-                match (&asks, started) {
-                    (None, false) => "answered before it was started".to_string(),
-                    (None, true) => format!("ended, {}", row.start),
-                    (Some(_), false) => format!("started, {}", row.start),
-                    (Some(_), true) => format!("the next one was fed, {}", row.start),
-                }
+                "laye-front: {}'s question {id} on the phone: {what}, {}",
+                row.agent, row.start
             );
             row.refused.clear();
-            asks.is_some()
+            Then::AtOnce
+        }
+        // 「[Opus 5.6] An activity stays 5 minutes after an answer. What is asked after that starts anew.」
+        Err(refused) if stays && gone(&refused) && !row.answered.is_empty() => {
+            row.leaves();
+            Then::AtOnce
         }
         Err(refused) => {
-            let why = reason(refused);
+            let why = reason(&refused);
             if why != row.refused {
-                sacred_error::report::shown(refused);
+                sacred_error::report::shown(&refused);
             }
             why.clone_into(&mut row.refused);
-            // 「[Opus 5.6] A question the service will not show is not fed again, and the activity is still to be ended.」
-            if let (Some(question), true, true) = (&asks, started, done) {
-                row.question.clone_from(question);
-                true
-            } else {
-                !done
+            match (&waits, does) {
+                _ if again(&refused) => {
+                    stays = true;
+                    Then::After(AGAIN_AFTER)
+                }
+                (Some(question), Does::Feed | Does::Ask | Does::Listen) if !gone(&refused) => {
+                    row.displayed.clone_from(&question.name);
+                    row.without_options.clone_from(&question.name);
+                    Then::AtOnce
+                }
+                _ => {
+                    stays = false;
+                    Then::Over
+                }
             }
         }
     };
@@ -211,14 +332,56 @@ async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv
             .await
             .and_then(unchanged)
     };
-    if let Err(why) = kept {
-        sacred_error::report::shown(&made(
-            503,
-            format!("what the phone shows of {}'s question was not kept", row.agent),
-            format!("{key}: {why}"),
-        ));
+    match kept {
+        Err(why) => unread(why),
+        Ok(()) if stays => then,
+        Ok(()) => Then::Over,
     }
-    done
+}
+
+impl OnThePhone {
+    /// 「[Opus 5.6] The activity is off the phone, and its question is not answered yet.」
+    fn leaves(&mut self) {
+        *self = Self {
+            session: std::mem::take(&mut self.session),
+            agent: std::mem::take(&mut self.agent),
+            ends: self.ends,
+            without_options: std::mem::take(&mut self.without_options),
+            ..Self::default()
+        };
+    }
+}
+
+/// 「[Opus 5.6] The option pressed on the island is the person's answer, as one pressed in laye's App is.」
+async fn chosen(
+    inner: &Inner,
+    held: &collected::Collections<'_, Etcd>,
+    row: &OnThePhone,
+    id: &str,
+    collection: Option<&str>,
+    option: &str,
+) -> bool {
+    let route = inner.roots.all().into_iter().next().unwrap_or_default();
+    let choice = collected::Act::Choose {
+        label: Some(option.into()),
+    };
+    let by = collected::By::pressed(&route, true, "the island");
+    match held.act(&row.session, collection, &choice, by, now()).await {
+        Ok(_) => {
+            crate::shown_now(inner, held).await;
+            true
+        }
+        Err(failure) => {
+            // 「[Opus 5.6] Answered in the terminal as it was pressed: nothing waits for the press any more.」
+            if !matches!(held.asking(&row.session, id).await, Ok(None)) {
+                sacred_error::report::shown(&failure.pass(format!(
+                    "{option:?}, pressed on the island, was not taken as the answer to {}",
+                    row.agent
+                )));
+            }
+            false
+        }
+    }
 }
 
 async fn write(etcd: &Etcd, key: &str, revision: i64, row: &OnThePhone) -> Result<(), String> {
@@ -237,39 +400,122 @@ fn unchanged(kept: bool) -> Result<(), String> {
     }
 }
 
-/// 「[Opus 5.6] The question id asks now, as it goes on the phone. None is every one of them has its answer.」
-fn waiting(collection: &collected::Collected, id: &str) -> Option<String> {
-    collection
+/// 「[Opus 5.6] None is every one of them has its answer.」
+fn waiting(collection: &collected::Collected, id: &str) -> Option<Question> {
+    let asked = collection
         .waiting
         .iter()
         .find(|said| said.id == id)?
         .asked
-        .as_ref()?
-        .question()
-        .map(|q| island::line(&q.question, QUESTION_AT_MOST))
+        .as_ref()?;
+    let question = asked.question()?;
+    let pressable = !question.multi_select && question.options.len() <= OPTIONS_AT_MOST;
+    Some(Question {
+        name: if asked.questions.len() == 1 {
+            say("a-question", &[])
+        } else {
+            say(
+                "question-of",
+                &[
+                    ("number", &(asked.answers.len() + 1).to_string()),
+                    ("of", &asked.questions.len().to_string()),
+                ],
+            )
+        },
+        says: island::line(&question.question, QUESTION_AT_MOST),
+        options: if pressable {
+            question.options.iter().map(|o| o.label.clone()).collect()
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 impl Rns {
-    async fn start(&self, inner: &Inner, row: &OnThePhone, question: &str) -> Result<String, Error> {
+    async fn start(
+        &self,
+        inner: &Inner,
+        row: &OnThePhone,
+        question: &Question,
+    ) -> Result<String, Error> {
         let asked = starting(&self.phone, row, question);
         let said: v1::StartResponse = self
-            .call(inner, "Start", &asked, &format!("{}'s question was not put on the phone", row.agent))
+            .call(
+                inner,
+                "Start",
+                &asked,
+                &format!("{}'s question was not put on the phone", row.agent),
+            )
             .await?;
         Ok(said.start)
     }
 
-    async fn feed(&self, inner: &Inner, row: &OnThePhone, question: &str) -> Result<(), Error> {
+    async fn feed(
+        &self,
+        inner: &Inner,
+        row: &OnThePhone,
+        question: &Question,
+    ) -> Result<(), Error> {
         let asked = feeding(row, question);
         let _: v1::FeedResponse = self
-            .call(inner, "Feed", &asked, &format!("{}'s next question was not put on the phone", row.agent))
+            .call(
+                inner,
+                "Feed",
+                &asked,
+                &format!("{}'s next question was not put on the phone", row.agent),
+            )
             .await?;
         Ok(())
+    }
+
+    async fn ask_with_options(
+        &self,
+        inner: &Inner,
+        row: &OnThePhone,
+        question: &Question,
+    ) -> Result<(), Error> {
+        let asked = asking(row, question);
+        let _: v1::AskResponse = self
+            .call(
+                inner,
+                "Ask",
+                &asked,
+                &format!(
+                    "{}'s question is on the phone without its options",
+                    row.agent
+                ),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn answer(&self, inner: &Inner, row: &OnThePhone) -> Result<Option<String>, Error> {
+        let asked = v1::AnswerRequest {
+            activity: row.agent.clone(),
+        };
+        let said: v1::AnswerResponse = self
+            .call(
+                inner,
+                "Answer",
+                &asked,
+                &format!("the answer to {} was not read from the phone", row.agent),
+            )
+            .await?;
+        Ok(said
+            .answer
+            .filter(|_| said.start == row.start && said.proposal == row.asked)
+            .map(|answer| answer.option))
     }
 
     async fn end(&self, inner: &Inner, row: &OnThePhone) -> Result<(), Error> {
         let asked = ending(row, now());
         let _: v1::EndResponse = self
-            .call(inner, "End", &asked, &format!("{}'s question was not taken off the phone", row.agent))
+            .call(
+                inner,
+                "End",
+                &asked,
+                &format!("{}'s question was not taken off the phone", row.agent),
+            )
             .await?;
         Ok(())
     }
@@ -295,7 +541,11 @@ impl Rns {
         let (status, body) = tokio::time::timeout(HELD, async {
             let resp = self.at.ask(req).await?;
             let status = resp.status();
-            let body = resp.into_body().collect().await.map_err(|e| e.to_string())?;
+            let body = resp
+                .into_body()
+                .collect()
+                .await
+                .map_err(|e| e.to_string())?;
             Ok::<_, String>((status, body.to_bytes()))
         })
         .await
@@ -322,14 +572,19 @@ fn word(agent: &str) -> String {
         .collect()
 }
 
-fn starting(phone: &str, row: &OnThePhone, question: &str) -> v1::StartRequest {
+fn starting(phone: &str, row: &OnThePhone, question: &Question) -> v1::StartRequest {
     v1::StartRequest {
         activity: row.agent.clone(),
         phone: phone.into(),
         word: word(&row.agent),
         title: row.agent.clone(),
         body: say("asks-you-something", &[]),
-        a2ui: vec![structed(&surface(&row.agent, question, row.ends))],
+        a2ui: vec![structed(&surface(
+            &row.agent,
+            &question.says,
+            row.ends,
+            None,
+        ))],
         // "When the time expires, it's gone"
         ends: Some(prost_types::Timestamp {
             seconds: i64::try_from(row.ends).unwrap_or(i64::MAX),
@@ -338,26 +593,55 @@ fn starting(phone: &str, row: &OnThePhone, question: &str) -> v1::StartRequest {
     }
 }
 
-fn feeding(row: &OnThePhone, question: &str) -> v1::FeedRequest {
+fn feeding(row: &OnThePhone, question: &Question) -> v1::FeedRequest {
     v1::FeedRequest {
         activity: row.agent.clone(),
-        name: question.into(),
-        a2ui: vec![structed(&surface(&row.agent, question, row.ends))],
+        name: question.name.clone(),
+        a2ui: vec![structed(&surface(
+            &row.agent,
+            &question.says,
+            row.ends,
+            None,
+        ))],
+    }
+}
+
+fn asking(row: &OnThePhone, question: &Question) -> v1::AskRequest {
+    v1::AskRequest {
+        activity: row.agent.clone(),
+        proposal: question.name.clone(),
+        of: question.name.clone(),
+        a2ui: vec![structed(&surface(
+            &row.agent,
+            &question.says,
+            row.ends,
+            Some(question),
+        ))],
     }
 }
 
 fn ending(row: &OnThePhone, now: u64) -> v1::EndRequest {
     v1::EndRequest {
         activity: row.agent.clone(),
-        a2ui: vec![structed(&surface(&row.agent, &row.agent, now))],
+        a2ui: vec![structed(&surface(&row.agent, &row.agent, now, None))],
         unanswered: String::new(),
         start: row.start.clone(),
     }
 }
 
 /// 「[Opus 5.6] As the activity CLI says one (teranos/ios-common activity/source/activity.d, surface).」
-fn surface(agent: &str, says: &str, due: u64) -> Value {
+fn surface(agent: &str, says: &str, due: u64, pressed_on: Option<&Question>) -> Value {
     let waits = format!("activity/{agent}");
+    let options: Vec<Value> = pressed_on
+        .map(|question| question.options.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|label| json!({ "label": label, "steps": [{ "says": label, "settles": "stands" }] }))
+        .collect();
+    let mut context = json!({ "stands": { "@path": "/stands" }, "waits": waits });
+    if let (Some(question), Some(context)) = (pressed_on, context.as_object_mut()) {
+        context.insert("proposal".into(), question.name.as_str().into());
+    }
     json!({
         "version": "1.0",
         "createSurface": {
@@ -371,12 +655,12 @@ fn surface(agent: &str, says: &str, due: u64) -> Value {
                     "checks": [],
                     "value": { "@path": "/stands" },
                     "says": "",
-                    "options": [],
+                    "options": options,
                     "title": says,
                     "action": {
                         "event": {
                             "name": "decided",
-                            "context": { "stands": { "@path": "/stands" }, "waits": waits },
+                            "context": context,
                         },
                     },
                 },
@@ -508,7 +792,16 @@ pub fn refused(surface: &str, body: &[u8]) -> Error {
 }
 
 fn reason(refused: &Error) -> &str {
-    refused.code().map_or("REFUSED_WITHOUT_ONE", |code| code.reason.as_str())
+    refused
+        .code()
+        .map_or("REFUSED_WITHOUT_ONE", |code| code.reason.as_str())
+}
+
+fn gone(refused: &Error) -> bool {
+    matches!(
+        reason(refused),
+        "REASON_ENDED" | "REASON_PAST_ITS_TIME" | "REASON_STARTED_ANEW" | "REASON_NEVER_STARTED"
+    )
 }
 
 /// 「[Opus 5.6] Nothing was done, and later it may be: the service says so, the agent's last one still goes, the」
@@ -543,9 +836,85 @@ mod tests {
             agent: agent.into(),
             ends: 1_797_805_500,
             start: "did:key:z6MkLaye/Cumulus#0123456789abcdef".into(),
-            question: "Ship it?".into(),
-            refused: String::new(),
+            ..OnThePhone::default()
         }
+    }
+
+    fn question(name: &str, options: &[&str]) -> Question {
+        Question {
+            name: name.into(),
+            says: "Ship it?".into(),
+            options: options.iter().map(|&o| o.into()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_question_is_started_fed_and_asked_with_its_options_and_then_its_answer_is_listened_for() {
+        let (first, second) = (
+            question("1", &["yes", "no"]),
+            question("2", &["red", "blue"]),
+        );
+        let mut row = OnThePhone::default();
+        assert_eq!(next(&row, None), Does::Forget);
+        assert_eq!(next(&row, Some(&first)), Does::Start);
+        row.start = "s".into();
+        row.displayed = "1".into();
+        assert_eq!(
+            next(&row, Some(&first)),
+            Does::Feed,
+            "an ask asks of a feed"
+        );
+        row.fed = "1".into();
+        assert_eq!(next(&row, Some(&first)), Does::Ask);
+        row.asked = "1".into();
+        assert_eq!(next(&row, Some(&first)), Does::Listen);
+        assert_eq!(
+            next(&row, Some(&second)),
+            Does::StartAnew,
+            "answered in laye's App: the service still asks the first"
+        );
+        row.answered = "1".into();
+        assert_eq!(next(&row, Some(&second)), Does::Feed);
+        assert_eq!(next(&row, None), Does::End);
+    }
+
+    #[test]
+    fn a_question_without_options_is_displayed_and_rests() {
+        let mut row = asked_by("Cumulus");
+        row.displayed = "1".into();
+        assert_eq!(next(&row, Some(&question("1", &[]))), Does::Rest);
+        assert_eq!(next(&row, Some(&question("2", &[]))), Does::Feed);
+        row.without_options = "1".into();
+        assert_eq!(
+            next(&row, Some(&question("1", &["yes", "no"]))),
+            Does::Rest,
+            "the service refused its options"
+        );
+    }
+
+    #[test]
+    fn a_press_says_its_option_and_the_question_it_is_on() {
+        let asked = asking(
+            &asked_by("Cumulus"),
+            &question("question 1 of 2", &["Ship it", "Wait"]),
+        );
+        assert_eq!(
+            (asked.proposal.as_str(), asked.of.as_str()),
+            ("question 1 of 2", "question 1 of 2")
+        );
+        let shows = created(&asked.a2ui);
+        let approval = &shows["components"][1];
+        assert_eq!(approval["options"][0]["label"], "Ship it");
+        assert_eq!(approval["options"][1]["label"], "Wait");
+        assert_eq!(
+            approval["options"][0]["means"],
+            Value::Null,
+            "drawn as its own words"
+        );
+        assert_eq!(
+            approval["action"]["event"]["context"]["proposal"],
+            "question 1 of 2"
+        );
     }
 
     fn created(a2ui: &[prost_types::Struct]) -> Value {
@@ -558,9 +927,18 @@ mod tests {
     // "i am saying it sthe agent name"
     #[test]
     fn a_start_is_named_for_the_agent_and_displays_the_question() {
-        let asked = starting("iphone", &asked_by("Cumulus"), "Ship it?");
+        let asked = starting(
+            "iphone",
+            &asked_by("Cumulus"),
+            &question("a question", &["yes", "no"]),
+        );
         assert_eq!(
-            (asked.activity.as_str(), asked.word.as_str(), asked.title.as_str(), asked.phone.as_str()),
+            (
+                asked.activity.as_str(),
+                asked.word.as_str(),
+                asked.title.as_str(),
+                asked.phone.as_str()
+            ),
             ("Cumulus", "Cumulus", "Cumulus", "iphone")
         );
         assert_eq!(asked.ends.unwrap().seconds, 1_797_805_500);
@@ -574,7 +952,11 @@ mod tests {
 
     #[test]
     fn the_lock_screen_s_alert_does_not_say_the_question() {
-        let asked = starting("iphone", &asked_by("Cumulus"), "Ship it?");
+        let asked = starting(
+            "iphone",
+            &asked_by("Cumulus"),
+            &question("a question", &["yes", "no"]),
+        );
         assert_eq!(asked.body, "asks you something");
     }
 
@@ -600,21 +982,38 @@ mod tests {
     #[test]
     fn the_longest_question_fits_in_one_push() {
         let long = "\u{1F680}".repeat(2000);
-        let shows = surface("Cumulus", &island::line(&long, QUESTION_AT_MOST), 1_797_805_500);
-        assert!(shows.to_string().len() < 3500, "{}", shows.to_string().len());
+        let shows = surface(
+            "Cumulus",
+            &island::line(&long, QUESTION_AT_MOST),
+            1_797_805_500,
+            None,
+        );
+        assert!(
+            shows.to_string().len() < 3500,
+            "{}",
+            shows.to_string().len()
+        );
     }
 
     // "The ERROR is never collapsed, dropped, swallowed, truncated or suppressed;"
     #[test]
     fn the_service_s_refusal_arrives_as_it_made_it() {
-        let failure = refused("https://rns.example/rns.v1.ActivityService/Start", REFUSED.as_bytes());
+        let failure = refused(
+            "https://rns.example/rns.v1.ActivityService/Start",
+            REFUSED.as_bytes(),
+        );
         assert_eq!(failure.id(), "remote-notification-service-1797804213054-2");
         assert_eq!(failure.title(), "the call was not let in");
         assert_eq!(failure.context().surface, "/rns.v1.ActivityService/Start");
         assert_eq!(reason(&failure), "REASON_UNKNOWN");
-        assert!(serde_json::to_value(&failure).unwrap().to_string().contains(
-            "a caller is known by the signature dq puts on its request, and this has none"
-        ));
+        assert!(
+            serde_json::to_value(&failure)
+                .unwrap()
+                .to_string()
+                .contains(
+                    "a caller is known by the signature dq puts on its request, and this has none"
+                )
+        );
         assert!(!again(&failure));
     }
 
@@ -622,7 +1021,11 @@ mod tests {
     fn an_answer_that_is_no_connect_error_is_kept_whole() {
         let failure = refused("https://rns.example", b"<html>Bad Gateway</html>");
         assert_eq!(failure.raw(), Some("<html>Bad Gateway</html>"));
-        assert_ne!(reason(&failure), asked_by("Cumulus").refused, "it is reported");
+        assert_ne!(
+            reason(&failure),
+            asked_by("Cumulus").refused,
+            "it is reported"
+        );
         assert!(again(&failure));
     }
 }

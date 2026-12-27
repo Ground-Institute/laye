@@ -34,3 +34,14 @@ control {
   name: "asks-you-something"
   msg: "asks you something"
 }
+
+# 「[Opus 5.6] Under "<agent> asks", the alert as its options come.」
+control {
+  name: "a-question"
+  msg: "a question"
+}
+
+control {
+  name: "question-of"
+  msg: "question ${number} of ${of}"
+}
