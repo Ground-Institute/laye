@@ -1305,6 +1305,7 @@ struct OnTheIsland {
     _etcd: Etcd,
     kept: laye_front::etcd::Etcd,
     at: SocketAddr,
+    laptop: Keypair,
     session: Keypair,
     heard: Heard,
 }
@@ -1357,7 +1358,7 @@ async fn on_the_island(named: &'static str) -> OnTheIsland {
     )
     .await;
     assert_eq!(admitted.status, 200, "{}", admitted.text);
-    OnTheIsland { _etcd: etcd, kept, at, session, heard }
+    OnTheIsland { _etcd: etcd, kept, at, laptop, session, heard }
 }
 
 async fn off_the_phone(kept: &laye_front::etcd::Etcd) {
@@ -1376,7 +1377,7 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     use laye_front::rns::v1;
     use prost::Message;
 
-    let OnTheIsland { _etcd, kept, at, session, heard } = on_the_island("asks").await;
+    let OnTheIsland { _etcd, kept, at, session, heard, .. } = on_the_island("asks").await;
     let questions = json!({ "questions": [
         { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
         { "question": "Ship it?", "options": [{ "label": "yes" }, { "label": "no" }] },
@@ -1428,7 +1429,7 @@ async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() 
     use laye_front::rns::v1;
     use prost::Message;
 
-    let OnTheIsland { _etcd, kept, at, session, heard } = on_the_island("asks-next").await;
+    let OnTheIsland { _etcd, kept, at, session, heard, .. } = on_the_island("asks-next").await;
     let question = json!({ "questions": [
         { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
     ] })
@@ -1472,15 +1473,7 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
     use laye_front::rns::v1;
     use prost::Message;
 
-    let OnTheIsland { _etcd, kept, at, heard, .. } = on_the_island("speaks").await;
-    let laptop = laye_me::fresh();
-    let person = kept.under("/keys/").await.unwrap().remove(0).1.value;
-    let put = laye_front::etcd::Op::Put(
-        format!("/keys/{}", did(&laptop)),
-        person,
-        laye_front::etcd::Stays::UntilTakenOut,
-    );
-    assert!(kept.txn(&[], vec![put]).await.unwrap());
+    let OnTheIsland { _etcd, kept, at, laptop, heard, .. } = on_the_island("speaks").await;
     let alder = laye_me::fresh();
     let admitted = form(
         at,

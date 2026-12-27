@@ -457,21 +457,31 @@ async fn keep(etcd: &Etcd, key: &str, row: &OnThePhone) -> Result<(), String> {
 }
 
 async fn of_one_person(held: &Collections<'_, Etcd>, c: &Collected, persons: &mut Persons) -> bool {
-    if c.from.is_empty() || c.from.starts_with("did:") || c.from_did.is_empty() {
-        return false;
-    }
-    let mut of = Vec::new();
+    let mut first = false;
     for did in [&c.from_did, &c.did] {
         if !persons.contains_key(did) {
+            first = true;
             let person = held.person_of_agent(did).await;
             if let Err(why) = &person {
                 eprintln!("laye-front: whose {did} is, for what it says to be on a phone: {why}");
             }
             persons.insert(did.clone(), person.ok());
         }
-        of.push(persons.get(did).cloned().flatten());
     }
-    matches!(of.as_slice(), [Some(from), Some(to)] if from == to)
+    let whose = |did: &String| persons.get(did).and_then(Option::as_ref);
+    let named = !c.from.is_empty() && !c.from.starts_with("did:");
+    let one = named && whose(&c.from_did).is_some() && whose(&c.from_did) == whose(&c.did);
+    if first && !one {
+        eprintln!(
+            "laye-front: what {:?} ({}) says to {} is not put on a phone by itself: {:?} and {:?}",
+            c.from,
+            c.from_did,
+            c.to,
+            whose(&c.from_did),
+            whose(&c.did)
+        );
+    }
+    one
 }
 
 /// 「[Opus 5.6] For laye's own island, which would show them a second time.」
