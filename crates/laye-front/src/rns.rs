@@ -39,8 +39,8 @@ const CATALOG: &str = "https://github.com/teranos/elements/blob/main/catalog/v1/
 /// 「[Opus 5.6] The service holds a feed for 20 seconds at most.」
 const HELD: Duration = Duration::from_secs(25);
 
-/// 「[Opus 5.6] A question answered at another laye on the same etcd is seen within this.」
-const LOOKS_AGAIN: Duration = Duration::from_secs(15);
+/// 「[Opus 5.6] What the service would not do yet is asked again after this.」
+const AGAIN_AFTER: Duration = Duration::from_secs(15);
 
 /// 「[Opus 5.6] Fewer than 8 characters: the contract's REASON_MAX8CHAR.」
 const WORD_AT_MOST: usize = 7;
@@ -50,13 +50,12 @@ const QUESTION_AT_MOST: usize = 300;
 
 pub const ON_THE_PHONE: &str = "/island/rns/";
 
-/// 「[Opus 5.6] A question's activity, kept by the question's id until it is answered or its time is over.」
+/// 「[Opus 5.6] A question's activity, kept until it is answered or its time is over, under the laye that asked it:」
+/// 「[Opus 5.6] an activity belongs to the caller that started it.」
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct OnThePhone {
     session: String,
     agent: String,
-    /// 「[Opus 5.6] An activity belongs to the caller that started it: only this laye can feed and end it.」
-    laye: String,
     ends: u64,
     /// 「[Opus 5.6] The service's name of the start. Empty until it is started.」
     start: String,
@@ -73,47 +72,63 @@ pub(crate) async fn asks(inner: &Inner, etcd: &Etcd, session: &str, id: &str, ag
     let row = OnThePhone {
         session: session.into(),
         agent: agent.into(),
-        laye: inner.did.clone(),
         ends: now() + LASTS,
         start: String::new(),
         question: String::new(),
         refused: String::new(),
     };
-    if let Err(why) = write(etcd, &format!("{ON_THE_PHONE}{id}"), 0, &row).await {
+    let key = format!("{}{id}", under(inner));
+    if let Err(why) = write(etcd, &key, 0, &row).await {
         sacred_error::report::shown(&made(
             503,
             format!("{agent}'s question was not put on the phone"),
-            format!("{ON_THE_PHONE}{id}: {why}"),
+            format!("{key}: {why}"),
         ));
     }
 }
 
-/// 「[Opus 5.6] Nobody who asks or answers waits for the service: the phone is brought up to date beside them.」
+fn under(inner: &Inner) -> String {
+    format!("{ON_THE_PHONE}{}/", inner.did)
+}
+
+/// 「[Opus 5.6] Nobody who asks or answers waits for the service: the phone is brought up to date beside them,」
+/// 「[Opus 5.6] when a question was asked or answered, and once as laye starts.」
 pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
+    let (Some(rns), Some(keys)) = (&inner.rns, &inner.passkeys) else {
+        return;
+    };
     loop {
-        drop(tokio::time::timeout(LOOKS_AGAIN, inner.asks_changed.notified()).await);
-        let (Some(rns), Some(keys)) = (&inner.rns, &inner.passkeys) else {
-            return;
-        };
-        match keys.etcd.under(ON_THE_PHONE).await {
-            Ok(rows) => {
-                let mut each = Vec::new();
-                for (key, kv) in &rows {
-                    each.push(brought_up_to_date(&inner, rns, &keys.etcd, key, kv));
-                }
-                futures::future::join_all(each).await;
-            }
-            Err(why) => sacred_error::report::shown(&made(
-                503,
-                "the questions on the phone were not read".into(),
-                format!("{ON_THE_PHONE}: {why}"),
-            )),
+        let changed = inner.asks_changed.notified();
+        if all_brought_up_to_date(&inner, rns, &keys.etcd).await {
+            changed.await;
+        } else {
+            drop(tokio::time::timeout(AGAIN_AFTER, changed).await);
         }
     }
 }
 
-async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv: &Kv) {
-    let id = key.trim_start_matches(ON_THE_PHONE);
+async fn all_brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd) -> bool {
+    let rows = match etcd.under(&under(inner)).await {
+        Ok(rows) => rows,
+        Err(why) => {
+            sacred_error::report::shown(&made(
+                503,
+                "the questions on the phone were not read".into(),
+                format!("{}: {why}", under(inner)),
+            ));
+            return false;
+        }
+    };
+    let mut each = Vec::new();
+    for (key, kv) in &rows {
+        each.push(brought_up_to_date(inner, rns, etcd, key, kv));
+    }
+    futures::future::join_all(each).await.into_iter().all(|done| done)
+}
+
+/// 「[Opus 5.6] False is that it is worth another try.」
+async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv: &Kv) -> bool {
+    let id = key.rsplit('/').next().unwrap_or(key);
     let mut row: OnThePhone = match serde_json::from_slice(&kv.value) {
         Ok(row) => row,
         Err(e) => {
@@ -122,11 +137,11 @@ async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv
                 "a question on the phone was not read".into(),
                 format!("{key}: {e}"),
             ));
-            return;
+            return true;
         }
     };
-    if row.laye != inner.did || row.ends <= now() {
-        return;
+    if row.ends <= now() {
+        return true;
     }
     let held = collected::Collections {
         kept: etcd,
@@ -140,7 +155,7 @@ async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv
                 format!("{}'s question on the phone was not brought up to date", row.agent),
                 format!("{id}: {why}"),
             ));
-            return;
+            return false;
         }
     };
     let started = !row.start.is_empty();
@@ -156,8 +171,9 @@ async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv
                 row.question.clone_from(question);
             })
         }
-        Some(_) => return,
+        Some(_) => return true,
     };
+    let done = !matches!(&did, Err(refused) if again(refused));
     let stays = match &did {
         Ok(()) => {
             eprintln!(
@@ -179,13 +195,12 @@ async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv
                 sacred_error::report::shown(refused);
             }
             why.clone_into(&mut row.refused);
-            let again = again(refused);
             // 「[Opus 5.6] A question the service will not show is not fed again, and the activity is still to be ended.」
-            if let (Some(question), true, false) = (&asks, started, again) {
+            if let (Some(question), true, true) = (&asks, started, done) {
                 row.question.clone_from(question);
                 true
             } else {
-                again
+                !done
             }
         }
     };
@@ -203,6 +218,7 @@ async fn brought_up_to_date(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str, kv
             format!("{key}: {why}"),
         ));
     }
+    done
 }
 
 async fn write(etcd: &Etcd, key: &str, revision: i64, row: &OnThePhone) -> Result<(), String> {
@@ -525,7 +541,6 @@ mod tests {
         OnThePhone {
             session: "did:key:z6MkSession".into(),
             agent: agent.into(),
-            laye: "did:key:z6MkLaye".into(),
             ends: 1_797_805_500,
             start: "did:key:z6MkLaye/Cumulus#0123456789abcdef".into(),
             question: "Ship it?".into(),

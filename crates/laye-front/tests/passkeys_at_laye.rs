@@ -1181,7 +1181,6 @@ async fn called(heard: &Heard, before: usize) -> (String, Bytes) {
 // "you think you can make a start on the laye side? start and end  ?"
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_stands_on_the_phone_until_it_is_answered() {
-    use laye_front::collected::{Act, Collections};
     use laye_front::rns::v1;
     use prost::Message;
 
@@ -1245,24 +1244,20 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     assert_eq!((method.as_str(), start.activity.as_str()), ("Start", "Cumulus"));
     assert!(format!("{:?}", start.a2ui).contains("Which colour?"));
 
-    // 「[Opus 5.6] Answered at another laye on the same etcd.」
-    let elsewhere = did(&laye_me::fresh());
-    let held = Collections {
-        kept: &kept,
-        laye: &elsewhere,
-    };
-    held.act(
-        &did(&session),
-        None,
-        &Act::Choose { label: Some("red".into()) },
-        did(&theirs).as_str(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs(),
+    let mut passkey = Authenticator::new();
+    assert_eq!(enrol(at, AT_RP, &theirs, &[], &passkey).await.status, 200);
+    let cookie = sign_in(at, AT_RP, &mut passkey).await.cookie.unwrap();
+    let pressed = ask(
+        at,
+        host(AT_RP),
+        "POST",
+        "/api/laye/collected/choose",
+        &cookie,
+        &json!({ "to": did(&session), "says": "red" }).to_string(),
     )
     .await
     .unwrap();
+    assert_eq!(pressed.status, 200, "{}", pressed.text);
     let (method, body) = called(&heard, 1).await;
     let feed = v1::FeedRequest::decode(body).unwrap();
     assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "Ship it?"));
