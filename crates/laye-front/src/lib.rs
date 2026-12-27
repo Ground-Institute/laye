@@ -35,6 +35,7 @@ pub mod itself;
 mod mail;
 pub mod mycelia_door;
 pub mod passkeys;
+pub mod rns;
 pub mod roots;
 pub mod users;
 pub mod watched;
@@ -135,6 +136,7 @@ pub struct Config {
     /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents」
     /// 「[Fable 5.2] (carried.rs). None leaves it on the row.」
     pub nats: Option<carried::NatsAt>,
+    // "utlimately it needs to be remote notification service"
     /// 「[Opus 5.6] Remote Notification Service, and the phone of who administers this laye. None asks no phone.」
     pub rns: Option<asks_the_phone::RnsAt>,
 }
@@ -232,6 +234,8 @@ struct Inner {
     names: Option<names::Names<etcd::Etcd>>,
     passkeys: Option<passkeys::Passkeys>,
     web: Option<PathBuf>,
+    /// 「[Opus 5.6] A question was asked or answered here: rns.rs brings the phone up to date.」
+    asks_changed: tokio::sync::watch::Sender<()>,
     /// Journeys home from mycelia's door, and the sessions held for it.
     journeys: mycelia_door::Journeys,
     /// laye's sender to Apple, for its island.
@@ -341,6 +345,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         held: Mutex::new(held),
         issued: issuer::Issued::default(),
         invitations: invited,
+        asks_changed: tokio::sync::watch::Sender::new(()),
         journeys: mycelia_door::Journeys::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
@@ -443,9 +448,11 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             }
         }
     });
+    let on_the_phone = tokio::spawn(rns::keeps_the_phone(inner.clone()));
     let run = tokio::spawn(async move {
         // 「[Opus 5.5] The ticking ends with the answering.」
         let _ticker = AbortOnDrop(ticker);
+        let _on_the_phone = AbortOnDrop(on_the_phone);
         loop {
             // 「[Opus 5.5] An accept that fails is said, and the next waits a moment: with no」
             // 「[Opus 5.5] descriptor left, accept fails at once, and asking again at once spins.」
@@ -3234,10 +3241,15 @@ async fn asked(
                     );
                 }
             };
+            let became = if here.answers.is_empty() {
+                "is no longer waited for, and has no answer"
+            } else {
+                "was answered in its terminal"
+            };
             return match held.asked_here(subject, id, here.answers, now()).await {
                 Ok(true) => {
                     eprintln!(
-                        "laye-front: {subject}'s question {id} was answered in its terminal: the phone no longer shows it"
+                        "laye-front: {subject}'s question {id} {became}: the phone no longer shows it"
                     );
                     shown_now(inner, &held).await;
                     json(
@@ -3305,6 +3317,7 @@ async fn asked(
         Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
     };
     eprintln!("laye-front: {called} asks {person} {of} question(s), as {id}: {first}");
+    rns::asks(inner, &keys.etcd, subject, &id, &called).await;
     shown_now(inner, &held).await;
     json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
 }
@@ -3312,6 +3325,7 @@ async fn asked(
 /// 「[Opus 5.5] What waits is made what stands on the phones now, not at the next tick: a question」
 /// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
 async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
+    inner.asks_changed.send_replace(());
     let Some(apns) = &inner.apns else {
         eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
         return;
