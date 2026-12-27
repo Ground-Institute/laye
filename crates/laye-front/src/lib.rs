@@ -3683,7 +3683,6 @@ async fn as_collections(
                 .await
             {
                 Ok(task) => {
-                    eprintln!("laye-front: STEP said to {called}, heard by {}", inner.collected_changed.receiver_count());
                     inner.collected_changed.send_replace(());
                     Some(json(
                         StatusCode::OK,

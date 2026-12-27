@@ -1473,7 +1473,7 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
     use laye_front::rns::v1;
     use prost::Message;
 
-    let OnTheIsland { _etcd, kept, at, laptop, heard, .. } = on_the_island("speaks").await;
+    let OnTheIsland { _etcd, kept, at, laptop, session, heard } = on_the_island("speaks").await;
     let alder = laye_me::fresh();
     let admitted = form(
         at,
@@ -1483,6 +1483,11 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
     )
     .await;
     assert_eq!(admitted.status, 200, "{}", admitted.text);
+    for (key, name) in [(&alder, "Alder"), (&session, "Cumulus")] {
+        let given = json!({ "name": name, "given": "itself" }).to_string();
+        let named = signed_ask(at, "POST", "/i/name", key, &given).await;
+        assert_eq!(named.status, 200, "{}", named.text);
+    }
 
     let mut tasks = Vec::new();
     for (nth, says) in ["The tide is in.", "And going out."].into_iter().enumerate() {
@@ -1493,7 +1498,11 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
         let sent =
             signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
         assert_eq!(sent.status, 200, "{}", sent.text);
-        eprintln!("STEP sent {}", sent.text);
+        assert_eq!(
+            sent.body["task"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+            "{}",
+            sent.text
+        );
         tasks.push(sent.body["task"]["id"].as_str().unwrap().to_string());
 
         let (method, body) = called(&heard, nth).await;
