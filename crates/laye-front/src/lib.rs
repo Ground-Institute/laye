@@ -15,6 +15,7 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
+pub mod asks_the_phone;
 pub mod c_first;
 pub mod carried;
 // 「[Opus 5.5] What is said, whose key speaks for whom, who holds which name, and the」
@@ -28,6 +29,7 @@ pub mod handed;
 pub mod invitations;
 pub mod island;
 pub mod old_rows;
+mod origin;
 mod issuer;
 pub mod itself;
 mod mail;
@@ -133,6 +135,8 @@ pub struct Config {
     /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents」
     /// 「[Fable 5.2] (carried.rs). None leaves it on the row.」
     pub nats: Option<carried::NatsAt>,
+    /// 「[Opus 5.6] Remote Notification Service, and the phone of who administers this laye. None asks no phone.」
+    pub rns: Option<asks_the_phone::RnsAt>,
 }
 
 /// "yes, i want the live activity, its the point, an agent could know this"
@@ -236,6 +240,7 @@ struct Inner {
     c: Option<c_first::C>,
     /// 「[Fable 5.2] The person's NATS, handed what is released.」
     carrier: Option<carried::Carrier>,
+    rns: Option<asks_the_phone::Rns>,
 }
 
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
@@ -306,9 +311,17 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         ),
         None => None,
     };
+    let rns = match config.rns.clone() {
+        Some(at) => Some(
+            asks_the_phone::Rns::new(at)
+                .map_err(|why| laye_peer::error("rns", "laye does not reach RNS", why))?,
+        ),
+        None => None,
+    };
     let inner = Arc::new(Inner {
         c,
         carrier,
+        rns,
         roots: roots::Roots::governed(
             config.root_identities.clone(),
             config.governed.as_ref().map(|g| g.administrator.clone()),
@@ -2445,6 +2458,10 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     };
 
     if let Some(answered) = asked_of_c(inner, &parts, &body).await {
+        return answered;
+    }
+
+    if let Some(answered) = asks_the_phone::asked(inner, &parts, &body).await {
         return answered;
     }
 
