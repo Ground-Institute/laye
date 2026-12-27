@@ -237,6 +237,15 @@ const SEEN: &str = "/seen/";
 /// 「[Opus 5.6] Seconds past its end that a signature is still known as presented: clocks differ.」
 const SEEN_PAST: u64 = 300;
 
+// "almost c down"
+/// 「[Opus 5.6] When a signature C kept is over, by its value: those kept before 2026-12-26 say it nowhere」
+/// 「[Opus 5.6] else. None for any other row.」
+pub fn seen_until(key: &str, value: &[u8]) -> Option<u64> {
+    key.strip_prefix(SEEN)?;
+    let until: u64 = std::str::from_utf8(value).ok()?.parse().ok()?;
+    Some(until.saturating_add(SEEN_PAST))
+}
+
 // "the receiver should be able to deal with not nice callers"
 /// 「[Opus 5.5] A request's signature, read and not yet taken: who signed it, and where C keeps」
 /// 「[Opus 5.5] that it was presented.」
