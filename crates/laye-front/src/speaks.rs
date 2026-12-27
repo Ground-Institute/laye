@@ -376,6 +376,7 @@ pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
     let mut persons = Persons::new();
     loop {
         changed.mark_unchanged();
+        eprintln!("laye-front: STEP looks");
         let rests = match looks(&inner, rns, etcd, &held, &mut persons).await {
             Ok(rests) => rests,
             Err(why) => {
@@ -408,7 +409,9 @@ async fn looks(
         rows.insert(row.agent.clone(), row);
     }
     let mut speaking: BTreeMap<String, Vec<Waits>> = BTreeMap::new();
-    for c in held.all().await? {
+    let all = held.all().await?;
+    eprintln!("laye-front: STEP rows {} all {:?}", rows.len(), all);
+    for c in all {
         if let Some(w) = Waits::of(&c)
             && of_one_person(held, &c, persons).await
         {
@@ -438,6 +441,7 @@ async fn looks(
             etcd.txn(&[], vec![Op::Delete(key)]).await?;
             continue;
         }
+        eprintln!("laye-front: STEP {agent} does {does:?}");
         brought(inner, rns, &mut row, does).await;
         if row != was {
             keep(etcd, &key, &row).await?;
