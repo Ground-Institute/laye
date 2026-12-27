@@ -175,7 +175,8 @@ in
   # 「[Opus 5.5] it puts it on.」
   jobs.tree-macos = {
     name = "laye, as a tree a Mac is put";
-    "if" = "!(${closed}) && ${ours}";
+    # "make the Mac jobs after things land on main, not on every commit to a pr"
+    "if" = "github.event_name == 'push'";
     needs = [ "tree" ];
     runs-on = "macos-latest";
     env = {
