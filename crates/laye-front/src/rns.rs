@@ -55,6 +55,9 @@ const WORD_AT_MOST: usize = 7;
 /// 「[Opus 5.6] The question goes to Apple twice in one push, of 4096 bytes at most.」
 const QUESTION_AT_MOST: usize = 300;
 
+/// 「[Opus 5.6] The question once more, as the alert says it.」
+const NAME_AT_MOST: usize = 100;
+
 pub const ON_THE_PHONE: &str = "/island/rns/";
 
 /// 「[Opus 5.6] A question's activity, kept until it is answered or its time is over, under the laye that asked it:」
@@ -73,6 +76,8 @@ struct OnThePhone {
     asked: String,
     answered: String,
     without_options: String,
+    /// 「[Opus 5.6] Asked and answered on this activity before this question came to it.」
+    before: String,
     /// 「[Opus 5.6] The refusal reported last, so the same one is reported once. Empty is none was.」
     refused: String,
 }
@@ -94,6 +99,7 @@ enum Does {
     Listen,
     Rest,
     StartAnew,
+    Close,
     End,
     Forget,
 }
@@ -101,8 +107,17 @@ enum Does {
 // "same rule for approval, but for an approval a feed needs to have been displayed first."
 fn next(row: &OnThePhone, waits: Option<&Question>) -> Does {
     let started = !row.start.is_empty();
+    let was_answered = !row.asked.is_empty() && row.answered == row.asked;
     let Some(question) = waits else {
-        return if started { Does::End } else { Does::Forget };
+        // "An end can be said only while it is unanswered." (rns.proto)
+        return match (started, was_answered) {
+            (false, _) => Does::Forget,
+            (true, false) => Does::End,
+            (true, true) if row.displayed.is_empty() || row.displayed == row.answered => {
+                Does::Forget
+            }
+            (true, true) => Does::Close,
+        };
     };
     let name = &question.name;
     let pressable = !question.options.is_empty() && row.without_options != *name;
@@ -136,7 +151,7 @@ pub(crate) async fn asks(inner: &Inner, etcd: &Etcd, session: &str, id: &str, ag
     };
     let key = format!("{}{id}", under(inner));
     if let Err(why) = write(etcd, &key, 0, &row).await {
-        sacred_error::report::shown(&made(
+        reported(&made(
             503,
             format!("{agent}'s question was not put on the phone"),
             format!("{key}: {why}"),
@@ -174,7 +189,7 @@ pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
                     }
                 }
             }
-            Err(why) => sacred_error::report::shown(&made(
+            Err(why) => reported(&made(
                 503,
                 "the questions on the phone were not read".into(),
                 format!("{}: {why}", under(&inner)),
@@ -217,7 +232,7 @@ async fn stands(inner: Arc<Inner>, key: String) {
 async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
     let id = key.rsplit('/').next().unwrap_or(key);
     let unread = |why: String| {
-        sacred_error::report::shown(&made(
+        reported(&made(
             503,
             "a question on the phone was not brought up to date".into(),
             format!("{key}: {why}"),
@@ -247,7 +262,10 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
         Ok(collection) => collection,
         Err(why) => return unread(why),
     };
-    let waits = collection.as_ref().and_then(|c| waiting(c, id));
+    let waits = collection
+        .as_ref()
+        .and_then(|c| waiting(c, id))
+        .map(|question| question.after(&row.before));
     let does = next(&row, waits.as_ref());
     let did = match (does, &waits) {
         (Does::Rest, _) => return Then::WhenItChanges,
@@ -284,10 +302,15 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
             row.leaves();
             "answered elsewhere, and is started anew".into()
         }),
+        (Does::Close, _) => rns
+            .feed(inner, &row, &Question::closed())
+            .await
+            .map(|()| "answered in its terminal, and stays its 5 minutes".into()),
         (Does::End, _) => rns.end(inner, &row).await.map(|()| "ended".into()),
-        (_, _) => Ok("answered before it was started".into()),
+        (_, _) if row.start.is_empty() => Ok("answered before it was started".into()),
+        (_, _) => Ok("every question is answered, and it stays its 5 minutes".into()),
     };
-    let mut stays = !matches!(does, Does::End | Does::Forget);
+    let mut stays = !matches!(does, Does::Close | Does::End | Does::Forget);
     let then = match did {
         Ok(what) => {
             eprintln!(
@@ -302,10 +325,36 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
             row.leaves();
             Then::AtOnce
         }
+        // 「[Opus 5.6] Answered in the terminal as it was pressed or as its time came: the service ends it.」
+        Err(refused) if !stays && (gone(&refused) || reason(&refused) == "REASON_ANSWERED") => {
+            eprintln!(
+                "laye-front: {}'s question {id} on the phone: {} ends by itself, {}",
+                row.agent,
+                row.start,
+                reason(&refused)
+            );
+            Then::Over
+        }
+        Err(refused) if does == Does::Start && reason(&refused) == "REASON_NAME_TAKEN" => {
+            match rns.going(inner, &row).await {
+                Ok(Some((start, before))) => {
+                    row.start = start;
+                    row.asked.clone_from(&before);
+                    row.answered.clone_from(&before);
+                    row.before = before;
+                    Then::AtOnce
+                }
+                Ok(None) => Then::After(AGAIN_AFTER),
+                Err(refused) => {
+                    reported(&refused);
+                    Then::After(AGAIN_AFTER)
+                }
+            }
+        }
         Err(refused) => {
             let why = reason(&refused);
             if why != row.refused {
-                sacred_error::report::shown(&refused);
+                reported(&refused);
             }
             why.clone_into(&mut row.refused);
             match (&waits, does) {
@@ -337,6 +386,11 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
         Ok(()) if stays => then,
         Ok(()) => Then::Over,
     }
+}
+
+fn reported(failure: &Error) {
+    eprintln!("laye-front: {}: {}", failure.title(), failure.why());
+    sacred_error::report::shown(failure);
 }
 
 impl OnThePhone {
@@ -374,7 +428,7 @@ async fn chosen(
         Err(failure) => {
             // 「[Opus 5.6] Answered in the terminal as it was pressed: nothing waits for the press any more.」
             if !matches!(held.asking(&row.session, id).await, Ok(None)) {
-                sacred_error::report::shown(&failure.pass(format!(
+                reported(&failure.pass(format!(
                     "{option:?}, pressed on the island, was not taken as the answer to {}",
                     row.agent
                 )));
@@ -400,6 +454,25 @@ fn unchanged(kept: bool) -> Result<(), String> {
     }
 }
 
+impl Question {
+    /// 「[Opus 5.6] The service takes a proposal of the same name as the same asking, with the answer it had.」
+    fn after(mut self, before: &str) -> Self {
+        if self.name == before {
+            self.name = say("asked-again", &[("question", &self.name)]);
+        }
+        self
+    }
+
+    fn closed() -> Self {
+        let says = say("answered-in-its-terminal", &[]);
+        Self {
+            name: says.clone(),
+            says,
+            options: Vec::new(),
+        }
+    }
+}
+
 /// 「[Opus 5.6] None is every one of them has its answer.」
 fn waiting(collection: &collected::Collected, id: &str) -> Option<Question> {
     let asked = collection
@@ -409,16 +482,18 @@ fn waiting(collection: &collected::Collected, id: &str) -> Option<Question> {
         .asked
         .as_ref()?;
     let question = asked.question()?;
+    let name = island::line(&question.question, NAME_AT_MOST);
     let pressable = !question.multi_select && question.options.len() <= OPTIONS_AT_MOST;
     Some(Question {
         name: if asked.questions.len() == 1 {
-            say("a-question", &[])
+            name
         } else {
             say(
                 "question-of",
                 &[
                     ("number", &(asked.answers.len() + 1).to_string()),
                     ("of", &asked.questions.len().to_string()),
+                    ("question", &name),
                 ],
             )
         },
@@ -490,21 +565,38 @@ impl Rns {
     }
 
     async fn answer(&self, inner: &Inner, row: &OnThePhone) -> Result<Option<String>, Error> {
-        let asked = v1::AnswerRequest {
-            activity: row.agent.clone(),
-        };
-        let said: v1::AnswerResponse = self
-            .call(
-                inner,
-                "Answer",
-                &asked,
-                &format!("the answer to {} was not read from the phone", row.agent),
-            )
-            .await?;
+        let said = self.said_last(inner, row).await?;
         Ok(said
             .answer
             .filter(|_| said.start == row.start && said.proposal == row.asked)
             .map(|answer| answer.option))
+    }
+
+    /// 「[Opus 5.6] The agent's activity that stays after its answer, and what was answered on it.」
+    async fn going(
+        &self,
+        inner: &Inner,
+        row: &OnThePhone,
+    ) -> Result<Option<(String, String)>, Error> {
+        let said = self.said_last(inner, row).await?;
+        Ok(said.answer.map(|_| (said.start, said.proposal)))
+    }
+
+    async fn said_last(
+        &self,
+        inner: &Inner,
+        row: &OnThePhone,
+    ) -> Result<v1::AnswerResponse, Error> {
+        let asked = v1::AnswerRequest {
+            activity: row.agent.clone(),
+        };
+        self.call(
+            inner,
+            "Answer",
+            &asked,
+            &format!("the answer to {} was not read from the phone", row.agent),
+        )
+        .await
     }
 
     async fn end(&self, inner: &Inner, row: &OnThePhone) -> Result<(), Error> {
@@ -875,7 +967,30 @@ mod tests {
         );
         row.answered = "1".into();
         assert_eq!(next(&row, Some(&second)), Does::Feed);
-        assert_eq!(next(&row, None), Does::End);
+        assert_eq!(
+            next(&row, None),
+            Does::Forget,
+            "answered: the service ends it"
+        );
+        row.displayed = "2".into();
+        assert_eq!(
+            next(&row, None),
+            Does::Close,
+            "the second was answered in the terminal"
+        );
+        row.asked = "2".into();
+        assert_eq!(
+            next(&row, None),
+            Does::End,
+            "asked, and not answered on the phone"
+        );
+    }
+
+    #[test]
+    fn a_question_asked_again_is_another_proposal() {
+        let ship = || question("Ship it?", &["yes", "no"]);
+        assert_eq!(ship().after("Which colour?"), ship());
+        assert_ne!(ship().after("Ship it?").name, "Ship it?");
     }
 
     #[test]

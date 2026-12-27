@@ -35,13 +35,18 @@ control {
   msg: "asks you something"
 }
 
-# 「[Opus 5.6] Under "<agent> asks", the alert as its options come.」
+# 「[Opus 5.6] Under "<agent> asks", the alert as a question's options come.」
 control {
-  name: "a-question"
-  msg: "a question"
+  name: "question-of"
+  msg: "${number} of ${of}: ${question}"
 }
 
 control {
-  name: "question-of"
-  msg: "question ${number} of ${of}"
+  name: "asked-again"
+  msg: "${question} (again)"
+}
+
+control {
+  name: "answered-in-its-terminal"
+  msg: "answered in the terminal"
 }

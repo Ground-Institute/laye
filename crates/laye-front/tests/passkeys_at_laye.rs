@@ -1142,6 +1142,13 @@ async fn activities() -> (String, Heard) {
                         async move {
                             let method = req.uri().path().rsplit('/').next().unwrap().to_string();
                             let body = req.into_body().collect().await.unwrap().to_bytes();
+                            let going = |(called, _): &(String, Bytes)| called == "Start";
+                            if method == "Start" && kept.lock().unwrap().iter().any(going) {
+                                let refused = hyper::Response::builder()
+                                    .status(409)
+                                    .body(Full::new(Bytes::from(NAME_TAKEN)));
+                                return Ok(refused.unwrap());
+                            }
                             let said = match method.as_str() {
                                 "Start" => v1::StartResponse {
                                     start: "laye/Cumulus#1".into(),
@@ -1168,6 +1175,8 @@ async fn activities() -> (String, Heard) {
     });
     (at, heard)
 }
+
+const NAME_TAKEN: &str = r#"{"code":"already_exists","message":"Cumulus was not started","details":[{"type":"google.rpc.ErrorInfo","value":"ChFSRUFTT05fTkFNRV9UQUtFThIbcmVtb3RlLW5vdGlmaWNhdGlvbi1zZXJ2aWNl"}]}"#;
 
 /// 「[Opus 5.6] The person pressed blue on the first question asked with options, and nothing after it.」
 fn pressed(heard: &[(String, Bytes)]) -> laye_front::rns::v1::AnswerResponse {
@@ -1200,17 +1209,21 @@ async fn called(heard: &Heard, before: usize) -> (String, Bytes) {
     panic!("the service was called {before} times, and not once more in 30 seconds");
 }
 
-// "you think you can make a start on the laye side? start and end  ?"
-#[tokio::test(flavor = "multi_thread")]
-async fn a_question_stands_on_the_phone_until_it_is_answered() {
-    use laye_front::rns::v1;
-    use prost::Message;
+struct OnTheIsland {
+    _etcd: Etcd,
+    kept: laye_front::etcd::Etcd,
+    at: SocketAddr,
+    session: Keypair,
+    heard: Heard,
+}
 
-    let etcd = etcd("asks").await;
+/// 「[Opus 5.6] A session called Cumulus, whose person's laye puts its questions on their phone.」
+async fn on_the_island(named: &'static str) -> OnTheIsland {
+    let etcd = etcd(named).await;
     let theirs = laye_me::fresh();
     let (rns, heard) = activities().await;
     let at = laye_asking(
-        "asks",
+        named,
         &etcd.at,
         vec![did(&theirs)],
         Vec::new(),
@@ -1252,7 +1265,26 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     )
     .await;
     assert_eq!(admitted.status, 200, "{}", admitted.text);
+    OnTheIsland { _etcd: etcd, kept, at, session, heard }
+}
 
+async fn off_the_phone(kept: &laye_front::etcd::Etcd) {
+    for _ in 0..100 {
+        if kept.under(laye_front::rns::ON_THE_PHONE).await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the question is off the phone, and is still kept as on it");
+}
+
+// "you think you can make a start on the laye side? start and end  ?"
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_stands_on_the_phone_until_it_is_answered() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, session, heard } = on_the_island("asks").await;
     let questions = json!({ "questions": [
         { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
         { "question": "Ship it?", "options": [{ "label": "yes" }, { "label": "no" }] },
@@ -1268,20 +1300,20 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
 
     let (method, body) = called(&heard, 1).await;
     let feed = v1::FeedRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "question 1 of 2"));
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "1 of 2: Which colour?"));
     let (method, body) = called(&heard, 2).await;
     let first = v1::AskRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), first.of.as_str()), ("Ask", "question 1 of 2"));
+    assert_eq!((method.as_str(), first.of.as_str()), ("Ask", "1 of 2: Which colour?"));
     let shows = format!("{:?}", first.a2ui);
     assert!(shows.contains("red") && shows.contains("blue"), "{shows}");
 
     let (method, body) = called(&heard, 3).await;
     let feed = v1::FeedRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "question 2 of 2"));
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "2 of 2: Ship it?"));
     assert!(format!("{:?}", feed.a2ui).contains("Ship it?"));
     let (method, body) = called(&heard, 4).await;
     let second = v1::AskRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), second.proposal.as_str()), ("Ask", "question 2 of 2"));
+    assert_eq!((method.as_str(), second.proposal.as_str()), ("Ask", "2 of 2: Ship it?"));
     let so_far = signed_get(at, &format!("/laye/asked/{id}"), &session).await;
     assert_eq!(so_far.body["answered"], 1, "blue, pressed on the island, is the first's answer: {}", so_far.text);
 
@@ -1296,13 +1328,49 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     let (method, body) = called(&heard, 5).await;
     let end = v1::EndRequest::decode(body).unwrap();
     assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
-    for _ in 0..100 {
-        if kept.under(laye_front::rns::ON_THE_PHONE).await.unwrap().is_empty() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("the question is off the phone, and is still kept as on it");
+    off_the_phone(&kept).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, session, heard } = on_the_island("asks-next").await;
+    let question = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+    ] })
+    .to_string();
+    let first = form(at, "/laye/asked", &signed(&session), &question).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let (method, body) = called(&heard, 2).await;
+    let asked = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), asked.proposal.as_str()), ("Ask", "Which colour?"));
+    off_the_phone(&kept).await;
+    assert_eq!(heard.lock().unwrap().len(), 3, "an answered activity is not ended by laye");
+
+    let next = form(at, "/laye/asked", &signed(&session), &question).await;
+    assert_eq!(next.status, 200, "{}", next.text);
+    let id = next.body["id"].as_str().unwrap().to_string();
+    let (method, body) = called(&heard, 3).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "Which colour? (again)"));
+    let (method, body) = called(&heard, 4).await;
+    let asked = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), asked.proposal.as_str()), ("Ask", "Which colour? (again)"));
+
+    let answered = form(
+        at,
+        &format!("/laye/asked/{id}/answered"),
+        &signed(&session),
+        &json!({ "answers": { "Which colour?": "red" } }).to_string(),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let (method, body) = called(&heard, 5).await;
+    let end = v1::EndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
+    off_the_phone(&kept).await;
 }
 
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {
