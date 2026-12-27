@@ -38,7 +38,8 @@ const LASTS: u64 = 24 * 60 * 60;
 // "you can have max 5h of live activity on something"
 const ON_THE_PHONE_AT_MOST: u64 = 5 * 60 * 60;
 
-const CATALOG: &str = "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json";
+pub(crate) const CATALOG: &str =
+    "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json";
 
 /// 「[Opus 5.6] The service holds a feed for 20 seconds at most.」
 const HELD: Duration = Duration::from_secs(25);
@@ -411,7 +412,7 @@ fn listens_every(row: &OnThePhone, now: u64) -> Duration {
     }
 }
 
-fn reported(failure: &Error) {
+pub(crate) fn reported(failure: &Error) {
     eprintln!("laye-front: {}: {}", failure.title(), failure.why());
     sacred_error::report::shown(failure);
 }
@@ -642,11 +643,23 @@ impl Rns {
         asked: &impl Message,
         title: &str,
     ) -> Result<A, Error> {
-        let surface = format!("{}{ACTIVITY_SERVICE}{method}", self.at.origin());
+        self.call_of(inner, ACTIVITY_SERVICE, method, asked, title)
+            .await
+    }
+
+    pub(crate) async fn call_of<A: Message + Default>(
+        &self,
+        inner: &Inner,
+        service: &str,
+        method: &str,
+        asked: &impl Message,
+        title: &str,
+    ) -> Result<A, Error> {
+        let surface = format!("{}{service}{method}", self.at.origin());
         let not = |why: String| made(502, title.to_string(), format!("{surface}: {why}"));
         let signed = signed_for(inner, self.at.origin())
             .map_err(|why| not(format!("laye's signature was not made: {why}")))?;
-        let req = Request::post(format!("{ACTIVITY_SERVICE}{method}"))
+        let req = Request::post(format!("{service}{method}"))
             .header(hyper::header::HOST, self.at.host())
             .header(hyper::header::CONTENT_TYPE, "application/proto")
             .header("connect-protocol-version", "1")
@@ -677,7 +690,7 @@ impl Rns {
 
 // "when a start happens, perhaps you can give it one single word, less than 8 characters,"
 /// 「[Opus 5.6] The agent's name as that word: its first word, as far as it fits.」
-fn word(agent: &str) -> String {
+pub(crate) fn word(agent: &str) -> String {
     agent
         .split_whitespace()
         .next()
@@ -787,7 +800,7 @@ fn surface(agent: &str, says: &str, due: u64, pressed_on: Option<&Question>) -> 
 }
 
 /// 「[Opus 5.5] A JSON object as google.protobuf.Struct; anything else is an empty one.」
-fn structed(v: &Value) -> prost_types::Struct {
+pub(crate) fn structed(v: &Value) -> prost_types::Struct {
     prost_types::Struct {
         fields: v
             .as_object()
@@ -812,6 +825,15 @@ fn valued(v: &Value) -> prost_types::Value {
     }
 }
 
+pub(crate) fn json_of_struct(s: &prost_types::Struct) -> Value {
+    Value::Object(
+        s.fields
+            .iter()
+            .map(|(k, v)| (k.clone(), json_of(v)))
+            .collect(),
+    )
+}
+
 fn json_of(v: &prost_types::Value) -> Value {
     use prost_types::value::Kind;
     match &v.kind {
@@ -822,12 +844,7 @@ fn json_of(v: &prost_types::Value) -> Value {
         }
         Some(Kind::StringValue(s)) => Value::String(s.clone()),
         Some(Kind::ListValue(l)) => Value::Array(l.values.iter().map(json_of).collect()),
-        Some(Kind::StructValue(s)) => Value::Object(
-            s.fields
-                .iter()
-                .map(|(k, v)| (k.clone(), json_of(v)))
-                .collect(),
-        ),
+        Some(Kind::StructValue(s)) => json_of_struct(s),
     }
 }
 
@@ -906,13 +923,13 @@ pub fn refused(surface: &str, body: &[u8]) -> Error {
     crate::HERE.receive_a2a(surface, &a2a.to_string())
 }
 
-fn reason(refused: &Error) -> &str {
+pub(crate) fn reason(refused: &Error) -> &str {
     refused
         .code()
         .map_or("REFUSED_WITHOUT_ONE", |code| code.reason.as_str())
 }
 
-fn gone(refused: &Error) -> bool {
+pub(crate) fn gone(refused: &Error) -> bool {
     matches!(
         reason(refused),
         "REASON_ENDED" | "REASON_PAST_ITS_TIME" | "REASON_STARTED_ANEW" | "REASON_NEVER_STARTED"

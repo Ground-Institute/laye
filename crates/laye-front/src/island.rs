@@ -981,6 +981,7 @@ pub async fn show(
     held: &Collections<'_, Etcd>,
     apns: &Apns,
     roots: &[String],
+    through_rns: bool,
     now: u64,
 ) -> (Vec<String>, Vec<serde_json::Value>) {
     // 「[Opus 5.5] One showing at a time: a question is shown as it is asked and pressed, beside」
@@ -995,6 +996,10 @@ pub async fn show(
     // "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
     for c in &mut all {
         c.without_gone(now);
+    }
+    // "Agent to agent messages get their own contract in remote notification service."
+    if through_rns {
+        crate::speaks::without_what_agents_say(held, &mut all).await;
     }
     let stands: Vec<(String, Stands)> = match held.kept.under(STANDS).await {
         Ok(kvs) => kvs
