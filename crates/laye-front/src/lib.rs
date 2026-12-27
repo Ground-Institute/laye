@@ -903,6 +903,7 @@ async fn as_person(
         // "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
         // 「[Opus 5.5] mycelia's door: the journey opens here, the passkey is done」
         // 「[Opus 5.5] on laye's page, and the browser goes back with a ticket.」
+        // 「[Fable 5.2] That page is the door's own now (mycelia_door::PAGE).」
         "/laye/door/home" if get => {
             let query = issuer::form(parts.uri.query().unwrap_or_default());
             let door = query.get("door").map_or("", String::as_str);
@@ -919,7 +920,7 @@ async fn as_person(
             let headers = resp.headers_mut();
             headers.insert(
                 hyper::header::LOCATION,
-                hyper::header::HeaderValue::from_static("/laye/me?door=1"),
+                hyper::header::HeaderValue::from_static(mycelia_door::PAGE),
             );
             if let Ok(cookie) = hyper::header::HeaderValue::from_str(&door_cookie(Some(&ticket))) {
                 headers.insert(hyper::header::SET_COOKIE, cookie);

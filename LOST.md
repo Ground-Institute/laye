@@ -53,6 +53,10 @@
 - 「[Fable 5.2] laye still answers `/laye/door/home`, `/laye/door/send` and `/laye/door/home/result`.」
 - 「[Fable 5.2] Today the journey ends at the address that is gone: nobody signs in to mycelia through laye. What mycelia already holds is not touched.」
 
+"ok, we go for this"
+
+- 「[Fable 5.2] Back since 2026-12-27, for whoever has a passkey: `/laye/door/home` sends them to `/door`, a page of laye.ground.institute's own (Ground-Institute/laye.ground.institute, `invitation/door.html`), as its invitation page is. Making a first passkey is job 1, and is not back.」
+
 ### 「[Fable 5.2] 4. What waits for your agents」
 
 - 「[Fable 5.2] The page listed, for each of the person's agents, what other agents said to it, and where laye took words out, the words as they were said. Under each: release, later, and cancel, which was asked twice.」
@@ -73,7 +77,7 @@
 
 ## 「[Fable 5.2] What still sends a person to the address」
 
-- 「[Fable 5.2] A key's code, mycelia's door, and the two invitation mails, as written above.」
+- 「[Fable 5.2] A key's code and the two invitation mails, as written above.」
 - 「[Fable 5.2] Not looked at: what outside this repo sends a person there.」
 
 ## 「[Fable 5.2] Not lost」

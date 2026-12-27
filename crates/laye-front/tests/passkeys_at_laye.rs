@@ -155,6 +155,7 @@ struct Answer {
     body: serde_json::Value,
     text: String,
     cookie: Option<String>,
+    location: Option<String>,
 }
 
 async fn ask(
@@ -191,6 +192,11 @@ async fn ask(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
         .map(str::to_string);
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let bytes = resp
         .into_body()
         .collect()
@@ -203,6 +209,7 @@ async fn ask(
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie,
+        location,
     })
 }
 
@@ -597,7 +604,31 @@ async fn the_page_for_a_person_is_gone() {
     assert_eq!(asked.text, gone);
 }
 
-/// "why would it not be able to be many ?"
+/// "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
+///
+/// 「[Fable 5.2] Whoever mycelia sends to sign in is sent on to the door's page with the journey's」
+/// 「[Fable 5.2] ticket, and not to the page that is gone. A door laye does not know is sent nowhere.」
+#[tokio::test(flavor = "multi_thread")]
+async fn mycelias_door_sends_a_person_to_the_doors_page() {
+    let etcd = etcd("door").await;
+    let browser = laye_me::fresh();
+    let on_q = laye("door-q", &etcd.at, vec![did(&browser)], Vec::new()).await;
+
+    let sent = ask(on_q, RP, "GET", "/laye/door/home?door=mycelia%3A%2F%2Fdoor", "", "")
+        .await
+        .unwrap();
+    assert_eq!(sent.status, 302, "{}", sent.text);
+    assert_eq!(sent.location.as_deref(), Some("/door"));
+    let ticket = sent.cookie.expect("the journey's ticket");
+    assert!(ticket.starts_with("laye_door="), "{ticket}");
+
+    let elsewhere = ask(on_q, RP, "GET", "/laye/door/home?door=elsewhere%3A%2F%2Fdoor", "", "")
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.status, 401, "{}", elsewhere.text);
+    assert_eq!(elsewhere.location, None);
+}
+
 ///
 /// A passkey made at one laye signs in at another on the same etcd, at
 /// another origin of the same relying party, with no QNTX answering either.
@@ -801,6 +832,7 @@ async fn form(front: SocketAddr, path: &str, authorization: &str, body: &str) ->
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie: None,
+        location: None,
     }
 }
 
@@ -1153,6 +1185,7 @@ async fn signed_ask(
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie: None,
+        location: None,
     }
 }
 

@@ -26,6 +26,12 @@ use laye_said::sessions::Who;
 /// it in `auth.rp_origins`.
 pub const DOORS: [&str; 1] = ["mycelia://door"];
 
+// "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
+// "the frontend needs to be separated from the api, or server"
+/// 「[Fable 5.2] Where the passkey is done: the door's page at laye's name, which is not laye-front's」
+/// 「[Fable 5.2] (Ground-Institute/laye.ground.institute, invitation/door.html).」
+pub const PAGE: &str = "/door";
+
 /// The cookie holding a journey's ticket while the passkey is done.
 pub const COOKIE: &str = "laye_door";
 
