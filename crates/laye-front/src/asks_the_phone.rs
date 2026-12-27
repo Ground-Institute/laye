@@ -38,8 +38,8 @@ pub struct RnsAt {
 }
 
 pub struct Rns {
-    at: Origin,
-    phone: String,
+    pub(crate) at: Origin,
+    pub(crate) phone: String,
 }
 
 /// 「[Opus 5.6] Why an ask has no answer: Again is worth asking once more, Refused is not.」

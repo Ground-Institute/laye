@@ -212,7 +212,7 @@ pub async fn kept_for(
     Ok(serde_json::json!({ "phones": phones, "stands": stands, "started": started }))
 }
 
-fn line(said: &str, at_most: usize) -> String {
+pub(crate) fn line(said: &str, at_most: usize) -> String {
     let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
     let cut: String = said.chars().take(at_most).collect();
     if cut.chars().count() < said.chars().count() {

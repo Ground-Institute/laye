@@ -155,6 +155,7 @@ struct Answer {
     body: serde_json::Value,
     text: String,
     cookie: Option<String>,
+    location: Option<String>,
 }
 
 async fn ask(
@@ -191,6 +192,11 @@ async fn ask(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
         .map(str::to_string);
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let bytes = resp
         .into_body()
         .collect()
@@ -203,6 +209,7 @@ async fn ask(
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie,
+        location,
     })
 }
 
@@ -597,7 +604,31 @@ async fn the_page_for_a_person_is_gone() {
     assert_eq!(asked.text, gone);
 }
 
-/// "why would it not be able to be many ?"
+/// "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
+///
+/// 「[Fable 5.2] Whoever mycelia sends to sign in is sent on to the door's page with the journey's」
+/// 「[Fable 5.2] ticket, and not to the page that is gone. A door laye does not know is sent nowhere.」
+#[tokio::test(flavor = "multi_thread")]
+async fn mycelias_door_sends_a_person_to_the_doors_page() {
+    let etcd = etcd("door").await;
+    let browser = laye_me::fresh();
+    let on_q = laye("door-q", &etcd.at, vec![did(&browser)], Vec::new()).await;
+
+    let sent = ask(on_q, RP, "GET", "/laye/door/home?door=mycelia%3A%2F%2Fdoor", "", "")
+        .await
+        .unwrap();
+    assert_eq!(sent.status, 302, "{}", sent.text);
+    assert_eq!(sent.location.as_deref(), Some("/door"));
+    let ticket = sent.cookie.expect("the journey's ticket");
+    assert!(ticket.starts_with("laye_door="), "{ticket}");
+
+    let elsewhere = ask(on_q, RP, "GET", "/laye/door/home?door=elsewhere%3A%2F%2Fdoor", "", "")
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.status, 401, "{}", elsewhere.text);
+    assert_eq!(elsewhere.location, None);
+}
+
 ///
 /// A passkey made at one laye signs in at another on the same etcd, at
 /// another origin of the same relying party, with no QNTX answering either.
@@ -801,6 +832,7 @@ async fn form(front: SocketAddr, path: &str, authorization: &str, body: &str) ->
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie: None,
+        location: None,
     }
 }
 
@@ -1120,6 +1152,259 @@ async fn a_machine_is_a_persons_once_they_approve_it_on_their_phone() {
     assert!(failed.text.contains("no face is registered"), "{}", failed.text);
 }
 
+type Heard = std::sync::Arc<std::sync::Mutex<Vec<(String, Bytes)>>>;
+
+/// 「[Opus 5.6] RNS's ActivityService as laye calls it: each call kept, and taken.」
+async fn activities() -> (String, Heard) {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let heard = Heard::default();
+    let kept = heard.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let kept = kept.clone();
+            tokio::spawn(async move {
+                let service =
+                    hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let kept = kept.clone();
+                        async move {
+                            let method = req.uri().path().rsplit('/').next().unwrap().to_string();
+                            let body = req.into_body().collect().await.unwrap().to_bytes();
+                            let going = |(called, _): &(String, Bytes)| called == "Start";
+                            if method == "Start" && kept.lock().unwrap().iter().any(going) {
+                                let refused = hyper::Response::builder()
+                                    .status(409)
+                                    .body(Full::new(Bytes::from(NAME_TAKEN)));
+                                return Ok(refused.unwrap());
+                            }
+                            let said = match method.as_str() {
+                                "Start" => v1::StartResponse {
+                                    start: "laye/Cumulus#1".into(),
+                                    at: None,
+                                }
+                                .encode_to_vec(),
+                                "Answer" => pressed(&kept.lock().unwrap()).encode_to_vec(),
+                                _ => Vec::new(),
+                            };
+                            if method != "Answer" {
+                                kept.lock().unwrap().push((method, body));
+                            }
+                            Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(
+                                Bytes::from(said),
+                            )))
+                        }
+                    });
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                    .unwrap();
+            });
+        }
+    });
+    (at, heard)
+}
+
+const NAME_TAKEN: &str = r#"{"code":"already_exists","message":"Cumulus was not started","details":[{"type":"google.rpc.ErrorInfo","value":"ChFSRUFTT05fTkFNRV9UQUtFThIbcmVtb3RlLW5vdGlmaWNhdGlvbi1zZXJ2aWNl"}]}"#;
+
+/// 「[Opus 5.6] The person pressed blue on the first question asked with options, and nothing after it.」
+fn pressed(heard: &[(String, Bytes)]) -> laye_front::rns::v1::AnswerResponse {
+    use laye_front::rns::v1;
+    use prost::Message;
+    let asked: Vec<v1::AskRequest> = heard
+        .iter()
+        .filter(|(method, _)| method == "Ask")
+        .map(|(_, body)| v1::AskRequest::decode(body.clone()).unwrap())
+        .collect();
+    v1::AnswerResponse {
+        start: "laye/Cumulus#1".into(),
+        proposal: asked.last().unwrap().proposal.clone(),
+        answer: (asked.len() == 1).then(|| v1::Answer {
+            option: "blue".into(),
+            action: None,
+            closes: None,
+        }),
+    }
+}
+
+/// 「[Opus 5.6] The call that came after `before` others, waited for.」
+async fn called(heard: &Heard, before: usize) -> (String, Bytes) {
+    for _ in 0..300 {
+        if let Some(call) = heard.lock().unwrap().get(before) {
+            return call.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the service was called {before} times, and not once more in 30 seconds");
+}
+
+struct OnTheIsland {
+    _etcd: Etcd,
+    kept: laye_front::etcd::Etcd,
+    at: SocketAddr,
+    session: Keypair,
+    heard: Heard,
+}
+
+/// 「[Opus 5.6] A session called Cumulus, whose person's laye puts its questions on their phone.」
+async fn on_the_island(named: &'static str) -> OnTheIsland {
+    let etcd = etcd(named).await;
+    let theirs = laye_me::fresh();
+    let (rns, heard) = activities().await;
+    let at = laye_asking(
+        named,
+        &etcd.at,
+        vec![did(&theirs)],
+        Vec::new(),
+        Vec::new(),
+        None,
+        "did:key:z6MkqntxNodeStandsHere",
+        free_addr().await,
+        Some(laye_front::asks_the_phone::RnsAt {
+            origin: rns,
+            phone: "iphone".into(),
+        }),
+    )
+    .await;
+    let laptop = laye_me::fresh();
+    let kept = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let yes = json!({ "person": did(&theirs), "level": "ROOT", "label": "l", "at": 1, "by": "x" });
+    assert!(
+        kept.txn(
+            &[],
+            vec![laye_front::etcd::Op::Put(
+                format!("/keys/{}", did(&laptop)),
+                yes.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
+            )],
+        )
+        .await
+        .unwrap()
+    );
+    let session = laye_me::fresh();
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&laptop),
+        &format!("did={}&label=Cumulus", did(&session).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+    OnTheIsland { _etcd: etcd, kept, at, session, heard }
+}
+
+async fn off_the_phone(kept: &laye_front::etcd::Etcd) {
+    for _ in 0..100 {
+        if kept.under(laye_front::rns::ON_THE_PHONE).await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the question is off the phone, and is still kept as on it");
+}
+
+// "you think you can make a start on the laye side? start and end  ?"
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_stands_on_the_phone_until_it_is_answered() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, session, heard } = on_the_island("asks").await;
+    let questions = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+        { "question": "Ship it?", "options": [{ "label": "yes" }, { "label": "no" }] },
+    ] });
+    let asked = form(at, "/laye/asked", &signed(&session), &questions.to_string()).await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let id = asked.body["id"].as_str().unwrap().to_string();
+
+    let (method, body) = called(&heard, 0).await;
+    let start = v1::StartRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), start.activity.as_str()), ("Start", "Cumulus"));
+    assert!(format!("{:?}", start.a2ui).contains("Which colour?"));
+
+    let (method, body) = called(&heard, 1).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "1 of 2: Which colour?"));
+    let (method, body) = called(&heard, 2).await;
+    let first = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), first.of.as_str()), ("Ask", "1 of 2: Which colour?"));
+    let shows = format!("{:?}", first.a2ui);
+    assert!(shows.contains("red") && shows.contains("blue"), "{shows}");
+
+    let (method, body) = called(&heard, 3).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "2 of 2: Ship it?"));
+    assert!(format!("{:?}", feed.a2ui).contains("Ship it?"));
+    let (method, body) = called(&heard, 4).await;
+    let second = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), second.proposal.as_str()), ("Ask", "2 of 2: Ship it?"));
+    let so_far = signed_get(at, &format!("/laye/asked/{id}"), &session).await;
+    assert_eq!(so_far.body["answered"], 1, "blue, pressed on the island, is the first's answer: {}", so_far.text);
+
+    let answered = form(
+        at,
+        &format!("/laye/asked/{id}/answered"),
+        &signed(&session),
+        &json!({ "answers": { "Ship it?": "yes" } }).to_string(),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let (method, body) = called(&heard, 5).await;
+    let end = v1::EndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
+    off_the_phone(&kept).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, session, heard } = on_the_island("asks-next").await;
+    let question = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+    ] })
+    .to_string();
+    let first = form(at, "/laye/asked", &signed(&session), &question).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let (method, body) = called(&heard, 2).await;
+    let asked = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), asked.proposal.as_str()), ("Ask", "Which colour?"));
+    off_the_phone(&kept).await;
+    assert_eq!(heard.lock().unwrap().len(), 3, "an answered activity is not ended by laye");
+
+    let next = form(at, "/laye/asked", &signed(&session), &question).await;
+    assert_eq!(next.status, 200, "{}", next.text);
+    let id = next.body["id"].as_str().unwrap().to_string();
+    let (method, body) = called(&heard, 3).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "Which colour? (again)"));
+    let (method, body) = called(&heard, 4).await;
+    let asked = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), asked.proposal.as_str()), ("Ask", "Which colour? (again)"));
+
+    let answered = form(
+        at,
+        &format!("/laye/asked/{id}/answered"),
+        &signed(&session),
+        &json!({ "answers": { "Which colour?": "red" } }).to_string(),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let (method, body) = called(&heard, 5).await;
+    let end = v1::EndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
+    off_the_phone(&kept).await;
+}
+
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {
     signed_ask(front, "GET", path, by, "").await
 }
@@ -1153,6 +1438,7 @@ async fn signed_ask(
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie: None,
+        location: None,
     }
 }
 

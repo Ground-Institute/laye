@@ -28,3 +28,25 @@ control {
   name: "machine"
   msg: "Is ${label} yours? Its Claude sessions then speak as you."
 }
+
+# 「[Opus 5.6] The alert's second line, under the agent's name. The question itself is on the activity.」
+control {
+  name: "asks-you-something"
+  msg: "asks you something"
+}
+
+# 「[Opus 5.6] Under "<agent> asks", the alert as a question's options come.」
+control {
+  name: "question-of"
+  msg: "${number} of ${of}: ${question}"
+}
+
+control {
+  name: "asked-again"
+  msg: "${question} (again)"
+}
+
+control {
+  name: "answered-in-its-terminal"
+  msg: "answered in the terminal"
+}
