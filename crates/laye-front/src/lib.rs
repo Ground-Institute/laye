@@ -402,7 +402,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     kept: &keys.etcd,
                     laye: &inner.did,
                 };
-                let (failed, done) = island::show(&held, apns, &inner.roots.all(), now()).await;
+                let (failed, done) = island::show(&held, apns, &inner.roots.all(), inner.rns.is_some(), now()).await;
                 for why in failed {
                     eprintln!(
                         "laye-front: what waits was not shown on the island as it stands: {why}"
@@ -3292,7 +3292,7 @@ async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>)
         eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
         return;
     };
-    let (failed, done) = island::show(held, apns, &inner.roots.all(), now()).await;
+    let (failed, done) = island::show(held, apns, &inner.roots.all(), inner.rns.is_some(), now()).await;
     for why in failed {
         eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
     }

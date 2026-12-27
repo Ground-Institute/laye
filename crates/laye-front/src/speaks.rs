@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::asks_the_phone::Rns;
-use crate::collected::{Act, By, Collected, Collections, secs};
+use crate::collected::{Act, By, Collected, Collections, Said, secs};
 use crate::etcd::{Etcd, Op, Stays};
 use crate::rns::{gone, reason, reported, structed, v1, word};
 use crate::{Inner, island, made, now};
@@ -98,12 +98,16 @@ enum Does {
     Forget,
 }
 
+fn is_said(s: &Said) -> bool {
+    !s.quiet && !s.approval() && s.missed.is_empty()
+}
+
 impl Waits {
     fn of(c: &Collected) -> Option<Self> {
         let messages: Vec<(String, String)> = c
             .waiting
             .iter()
-            .filter(|s| !s.quiet && !s.approval() && s.missed.is_empty())
+            .filter(|s| is_said(s))
             .map(|s| (s.id.clone(), s.says.trim().to_string()))
             .collect();
         (!messages.is_empty()).then(|| Self {
@@ -468,6 +472,16 @@ async fn of_one_person(held: &Collections<'_, Etcd>, c: &Collected, persons: &mu
         of.push(persons.get(did).cloned().flatten());
     }
     matches!(of.as_slice(), [Some(from), Some(to)] if from == to)
+}
+
+/// 「[Opus 5.6] For laye's own island, which would show them a second time.」
+pub(crate) async fn without_what_agents_say(held: &Collections<'_, Etcd>, all: &mut [Collected]) {
+    let mut persons = Persons::new();
+    for c in all {
+        if c.waiting.iter().any(is_said) && of_one_person(held, c, &mut persons).await {
+            c.waiting.retain(|s| !is_said(s));
+        }
+    }
 }
 
 async fn brought(inner: &Inner, rns: &Rns, row: &mut OnThePhone, does: Does) {
