@@ -1154,7 +1154,7 @@ async fn a_machine_is_a_persons_once_they_approve_it_on_their_phone() {
 
 type Heard = std::sync::Arc<std::sync::Mutex<Vec<(String, Bytes)>>>;
 
-/// 「[Opus 5.6] RNS's ActivityService as laye calls it: each call kept, and taken.」
+/// 「[Opus 5.6] RNS as laye calls it: each call kept, and taken.」
 async fn activities() -> (String, Heard) {
     use laye_front::rns::v1;
     use prost::Message;
@@ -1173,7 +1173,12 @@ async fn activities() -> (String, Heard) {
                         let kept = kept.clone();
                         async move {
                             let method = req.uri().path().rsplit('/').next().unwrap().to_string();
+                            let speaks = req.uri().path().starts_with("/rns.v1.A2A2HService/");
                             let body = req.into_body().collect().await.unwrap().to_bytes();
+                            if speaks {
+                                let said = spoken(&method, body, &mut kept.lock().unwrap());
+                                return Ok(hyper::Response::new(Full::new(Bytes::from(said))));
+                            }
                             let going = |(called, _): &(String, Bytes)| called == "Start";
                             if method == "Start" && kept.lock().unwrap().iter().any(going) {
                                 let refused = hyper::Response::builder()
@@ -1228,6 +1233,61 @@ fn pressed(heard: &[(String, Bytes)]) -> laye_front::rns::v1::AnswerResponse {
             closes: None,
         }),
     }
+}
+
+/// 「[Opus 5.6] The person pressed send now on the second one that came up, and nothing else.」
+fn spoken(method: &str, body: Bytes, heard: &mut Vec<(String, Bytes)>) -> Vec<u8> {
+    use laye_front::rns::v1;
+    use prost::Message;
+    let starts: Vec<v1::A2a2hServiceStartRequest> = heard
+        .iter()
+        .filter(|(method, _)| method == "Start")
+        .map(|(_, body)| v1::A2a2hServiceStartRequest::decode(body.clone()).unwrap())
+        .collect();
+    if method != "Answer" {
+        heard.push((method.into(), body));
+        let start = format!("a2a2h:laye/Alder#{}", starts.len() + 1);
+        return match method {
+            "Start" => v1::A2a2hServiceStartResponse { start, at: None }.encode_to_vec(),
+            _ => Vec::new(),
+        };
+    }
+    let after = v1::A2a2hServiceAnswerRequest::decode(body).unwrap().after;
+    let number = 4_000_000_000_000;
+    let presses = match starts.get(1) {
+        Some(second) if after < number => vec![v1::Pressed {
+            number,
+            option: "send now".into(),
+            action: Some(pressed_on(&second.a2ui[0])),
+            at: None,
+        }],
+        _ => Vec::new(),
+    };
+    v1::A2a2hServiceAnswerResponse { start: String::new(), presses }.encode_to_vec()
+}
+
+/// 「[Opus 5.6] A2UI's action, as the island says it of an Approval's press (ios-common, Shown.swift).」
+fn pressed_on(shown: &prost_types::Struct) -> prost_types::Struct {
+    use prost_types::value::Kind;
+    let within = |s: &prost_types::Struct, name: &str| match s.fields[name].kind.clone() {
+        Some(Kind::StructValue(s)) => s,
+        other => panic!("{name} is {other:?}"),
+    };
+    let one = |name: &str, s: prost_types::Struct| prost_types::Struct {
+        fields: [(name.to_string(), prost_types::Value { kind: Some(Kind::StructValue(s)) })]
+            .into_iter()
+            .collect(),
+    };
+    let Some(Kind::ListValue(components)) =
+        within(shown, "createSurface").fields["components"].kind.clone()
+    else {
+        panic!("no components");
+    };
+    let Some(Kind::StructValue(approval)) = components.values[1].kind.clone() else {
+        panic!("no Approval");
+    };
+    let context = within(&within(&within(&approval, "action"), "event"), "context");
+    one("action", one("context", context))
 }
 
 /// 「[Opus 5.6] The call that came after `before` others, waited for.」
@@ -1403,6 +1463,74 @@ async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() 
     let end = v1::EndRequest::decode(body).unwrap();
     assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
     off_the_phone(&kept).await;
+}
+
+// "The live activity starts on the phone. It says A wants to speak to B, and the message."
+// "If the live activity is not on the phone, it comes up again."
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, heard, .. } = on_the_island("speaks").await;
+    let laptop = laye_me::fresh();
+    let person = kept.under("/keys/").await.unwrap().remove(0).1.value;
+    let put = laye_front::etcd::Op::Put(
+        format!("/keys/{}", did(&laptop)),
+        person,
+        laye_front::etcd::Stays::UntilTakenOut,
+    );
+    assert!(kept.txn(&[], vec![put]).await.unwrap());
+    let alder = laye_me::fresh();
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&laptop),
+        &format!("did={}&label=Alder", did(&alder).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+
+    let mut tasks = Vec::new();
+    for (nth, says) in ["The tide is in.", "And going out."].into_iter().enumerate() {
+        let send = json!({
+            "message": { "messageId": format!("say-{nth}"), "role": "ROLE_USER", "parts": [{ "text": says }] },
+            "configuration": { "returnImmediately": true },
+        });
+        let sent =
+            signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
+        assert_eq!(sent.status, 200, "{}", sent.text);
+        tasks.push(sent.body["task"]["id"].as_str().unwrap().to_string());
+
+        let (method, body) = called(&heard, nth).await;
+        assert_eq!(method, "Start");
+        let start = v1::A2a2hServiceStartRequest::decode(body).unwrap();
+        assert_eq!((start.activity.as_str(), start.to.as_str()), ("Alder", "Cumulus"));
+        assert_eq!(start.title, "Alder wants to speak to Cumulus");
+        assert_eq!(start.body, says);
+        let shows = format!("{:?}", start.a2ui);
+        assert!(shows.contains("The tide is in.") && shows.contains(says), "{shows}");
+        assert!(shows.contains("send now") && !shows.contains("delay"), "{shows}");
+    }
+
+    let (method, body) = called(&heard, 2).await;
+    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
+    for task in tasks {
+        let one = signed_get(at, &format!("/a2a/Cumulus/tasks/{task}"), &alder).await;
+        assert_ne!(
+            one.body["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+            "pressed on the island, it no longer waits: {}",
+            one.text
+        );
+    }
+    for _ in 0..100 {
+        if kept.under(laye_front::speaks::SPEAKS).await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("nothing of Alder is on the phone, and it is still kept as on it");
 }
 
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {

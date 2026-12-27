@@ -36,6 +36,7 @@ mod mail;
 pub mod mycelia_door;
 pub mod passkeys;
 pub mod rns;
+pub mod speaks;
 pub mod roots;
 pub mod users;
 pub mod watched;
@@ -236,6 +237,8 @@ struct Inner {
     web: Option<PathBuf>,
     /// 「[Opus 5.6] A question was asked or answered here: rns.rs brings the phone up to date.」
     asks_changed: tokio::sync::watch::Sender<()>,
+    /// 「[Opus 5.6] What waits for an agent changed here: speaks.rs brings the phone up to date.」
+    collected_changed: tokio::sync::watch::Sender<()>,
     /// Journeys home from mycelia's door, and the sessions held for it.
     journeys: mycelia_door::Journeys,
     /// laye's sender to Apple, for its island.
@@ -346,6 +349,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         issued: issuer::Issued::default(),
         invitations: invited,
         asks_changed: tokio::sync::watch::Sender::new(()),
+        collected_changed: tokio::sync::watch::Sender::new(()),
         journeys: mycelia_door::Journeys::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
@@ -449,10 +453,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         }
     });
     let on_the_phone = tokio::spawn(rns::keeps_the_phone(inner.clone()));
+    let speaks_on_the_phone = tokio::spawn(speaks::keeps_the_phone(inner.clone()));
     let run = tokio::spawn(async move {
         // 「[Opus 5.5] The ticking ends with the answering.」
         let _ticker = AbortOnDrop(ticker);
         let _on_the_phone = AbortOnDrop(on_the_phone);
+        let _speaks_on_the_phone = AbortOnDrop(speaks_on_the_phone);
         loop {
             // 「[Opus 5.5] An accept that fails is said, and the next waits a moment: with no」
             // 「[Opus 5.5] descriptor left, accept fails at once, and asking again at once spins.」
@@ -3281,6 +3287,7 @@ async fn asked(
 /// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
 async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
     inner.asks_changed.send_replace(());
+    inner.collected_changed.send_replace(());
     let Some(apns) = &inner.apns else {
         eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
         return;
@@ -3581,10 +3588,13 @@ async fn connector_said(
         )
         .await
     {
-        Ok(task) => json(
-            StatusCode::OK,
-            serde_json::json!({ "task": task_json(&task) }).to_string(),
-        ),
+        Ok(task) => {
+            inner.collected_changed.send_replace(());
+            json(
+                StatusCode::OK,
+                serde_json::json!({ "task": task_json(&task) }).to_string(),
+            )
+        }
         Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
     }
 }
@@ -3672,10 +3682,13 @@ async fn as_collections(
                 )
                 .await
             {
-                Ok(task) => Some(json(
-                    StatusCode::OK,
-                    serde_json::json!({ "task": task_json(&task) }).to_string(),
-                )),
+                Ok(task) => {
+                    inner.collected_changed.send_replace(());
+                    Some(json(
+                        StatusCode::OK,
+                        serde_json::json!({ "task": task_json(&task) }).to_string(),
+                    ))
+                }
                 Err(why) => failed(why),
             };
         }

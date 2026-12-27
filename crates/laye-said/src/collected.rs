@@ -39,9 +39,9 @@ pub const NEWS: &str = "/news/";
 pub const TASKS: &str = "/tasks/";
 /// 「[Opus 5.5] Who a person is shown as: `/people/<person>`, as laye-front's passkeys keeps it.」
 const PEOPLE: &str = "/people/";
-/// How long what is collected waits: the longest QNTX names (waitOf), as laye
-/// holds no agent's model.
-pub const WAIT: u64 = 6 * 3600;
+// "It cannot be delayed here. It releases itself in 8 hours anyway."
+/// 「[Opus 5.6] How long what an agent says waits, where laye's settings do not say (`wait_hours`).」
+pub const WAIT: u64 = 8 * 3600;
 /// How long a delivery stands on the row for its agent to take.
 pub const ON_THE_ROW: u64 = 24 * 3600;
 /// How often a write is tried again when another laye wrote between.
@@ -593,6 +593,18 @@ pub fn stamp(at: u64) -> String {
         .unwrap_or_default()
 }
 
+// "a user setting in my mind"
+static WAITS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// 「[Opus 5.6] Holds the wait of laye's settings, once, as laye starts. False when one is held already.」
+pub fn keep_wait(secs: u64) -> bool {
+    WAITS.set(secs).is_ok()
+}
+
+pub fn wait() -> u64 {
+    WAITS.get().copied().unwrap_or(WAIT)
+}
+
 /// 「[Opus 5.5] The person's zone, from laye's settings (`night_zone`): their night is」
 /// 「[Opus 5.5] theirs. Without one, nothing wakes later for the night.」
 static NIGHT: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
@@ -719,10 +731,10 @@ impl Collected {
         else {
             return 0;
         };
-        let mut due = secs(&first.at) + WAIT;
+        let mut due = secs(&first.at) + wait();
         let delivered = secs(&self.delivered);
         if delivered > 0 {
-            due = due.max(delivered + WAIT);
+            due = due.max(delivered + wait());
         }
         // 「[Opus 5.5] A wake in the person's night rolls over to their morning; a time the」
         // 「[Opus 5.5] person held it to is theirs, and is not moved.」
@@ -733,7 +745,7 @@ impl Collected {
     }
 
     fn settle(&mut self) {
-        self.waits = "6h0m0s".into();
+        self.waits = format!("{}h{}m0s", wait() / 3600, wait() % 3600 / 60);
         self.due = match self.due_at() {
             0 => self.missed().to_string(),
             due => stamp(due),
@@ -1435,7 +1447,7 @@ impl<K: Store> Collections<'_, K> {
                 Act::Hold { .. } | Act::Later => {
                     held.held_until = stamp(match act {
                         Act::Hold { until } => *until,
-                        _ => held.due_at().max(now) + WAIT,
+                        _ => held.due_at().max(now) + wait(),
                     });
                     for one in &mut held.waiting {
                         one.missed.clear();
@@ -2701,7 +2713,7 @@ mod asks {
         assert_eq!(wakes_at(at(ams, 2026, 11, 29, 7, 59), ams), eight);
     }
 
-    // 「[Opus 5.5] Something said at 20:53 waits six hours: 02:53, in the night, so 08:00.」
+    // 「[Opus 5.5] Something said at 20:53 waits eight hours: 04:53, in the night, so 08:00.」
     // 「[Opus 5.5] A time the person held it to is theirs, and stays.」
     #[test]
     fn what_is_collected_in_the_evening_wakes_in_the_morning() {
@@ -2714,7 +2726,7 @@ mod asks {
             }],
             ..Default::default()
         };
-        assert_eq!(c.due_in(None), at(ams, 2026, 11, 29, 2, 53));
+        assert_eq!(c.due_in(None), at(ams, 2026, 11, 29, 4, 53));
         assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 8, 0));
         c.held_until = stamp(at(ams, 2026, 11, 29, 9, 30));
         assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 9, 30));
