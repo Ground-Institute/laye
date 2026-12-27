@@ -32,9 +32,11 @@ pub mod v1 {
 
 const ACTIVITY_SERVICE: &str = "/rns.v1.ActivityService/";
 
-// "for the activity cli specifically the default is 25 minutes."
-// "if it expires, its gone, and you would need to do activity start again"
-const LASTS: u64 = 25 * 60;
+// "day is fine, make it day, sure"
+const LASTS: u64 = 24 * 60 * 60;
+
+// "you can have max 5h of live activity on something"
+const ON_THE_PHONE_AT_MOST: u64 = 5 * 60 * 60;
 
 const CATALOG: &str = "https://github.com/teranos/elements/blob/main/catalog/v1/catalog.json";
 
@@ -45,6 +47,8 @@ const HELD: Duration = Duration::from_secs(25);
 const AGAIN_AFTER: Duration = Duration::from_secs(15);
 
 const LISTENS_EVERY: Duration = Duration::from_secs(2);
+const JUST_ASKED: u64 = 10 * 60;
+const LISTENS_LATER_EVERY: Duration = Duration::from_secs(10);
 
 /// 「[Opus 5.6] The island's slot 4 is 4a, 4b, 4c and 4d.」
 const OPTIONS_AT_MOST: usize = 4;
@@ -68,6 +72,8 @@ struct OnThePhone {
     session: String,
     agent: String,
     ends: u64,
+    /// 「[Opus 5.6] This start's end. A question that waits longer is started anew then.」
+    start_ends: u64,
     /// 「[Opus 5.6] The service's name of the start. Empty until it is started.」
     start: String,
     // 「[Opus 5.6] Each the name of a question (Question.name), empty where there is none.」
@@ -208,7 +214,6 @@ pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
 enum Then {
     AtOnce,
     After(Duration),
-    WhenItChanges,
     Over,
 }
 
@@ -223,7 +228,6 @@ async fn stands(inner: Arc<Inner>, key: String) {
             Then::Over => return,
             Then::AtOnce => continue,
             Then::After(wait) => wait,
-            Then::WhenItChanges => Duration::from_secs(LASTS),
         };
         drop(tokio::time::timeout(after, changed.changed()).await);
     }
@@ -254,6 +258,15 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
     if row.ends <= now() {
         return Then::Over;
     }
+    if row.start.is_empty() {
+        row.start_ends = row.ends.min(now() + ON_THE_PHONE_AT_MOST);
+    } else if row.start_ends <= now() {
+        row.leaves();
+        return match write(etcd, key, kv.mod_revision, &row).await {
+            Ok(()) => Then::AtOnce,
+            Err(why) => unread(why),
+        };
+    }
     let held = collected::Collections {
         kept: etcd,
         laye: &inner.did,
@@ -268,9 +281,11 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
         .map(|question| question.after(&row.before));
     let does = next(&row, waits.as_ref());
     let did = match (does, &waits) {
-        (Does::Rest, _) => return Then::WhenItChanges,
+        (Does::Rest, _) => {
+            return Then::After(Duration::from_secs(row.start_ends.saturating_sub(now())));
+        }
         (Does::Listen, Some(question)) => match rns.answer(inner, &row).await {
-            Ok(None) => return Then::After(LISTENS_EVERY),
+            Ok(None) => return Then::After(listens_every(&row, now())),
             Ok(Some(option)) => {
                 let collection = collection.as_ref().map(|c| c.id.as_str());
                 if chosen(inner, &held, &row, id, collection, &option).await {
@@ -385,6 +400,14 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
         Err(why) => unread(why),
         Ok(()) if stays => then,
         Ok(()) => Then::Over,
+    }
+}
+
+fn listens_every(row: &OnThePhone, now: u64) -> Duration {
+    if now + LASTS < row.ends + JUST_ASKED {
+        LISTENS_EVERY
+    } else {
+        LISTENS_LATER_EVERY
     }
 }
 
@@ -674,12 +697,12 @@ fn starting(phone: &str, row: &OnThePhone, question: &Question) -> v1::StartRequ
         a2ui: vec![structed(&surface(
             &row.agent,
             &question.says,
-            row.ends,
+            row.start_ends,
             None,
         ))],
         // "When the time expires, it's gone"
         ends: Some(prost_types::Timestamp {
-            seconds: i64::try_from(row.ends).unwrap_or(i64::MAX),
+            seconds: i64::try_from(row.start_ends).unwrap_or(i64::MAX),
             nanos: 0,
         }),
     }
@@ -692,7 +715,7 @@ fn feeding(row: &OnThePhone, question: &Question) -> v1::FeedRequest {
         a2ui: vec![structed(&surface(
             &row.agent,
             &question.says,
-            row.ends,
+            row.start_ends,
             None,
         ))],
     }
@@ -706,7 +729,7 @@ fn asking(row: &OnThePhone, question: &Question) -> v1::AskRequest {
         a2ui: vec![structed(&surface(
             &row.agent,
             &question.says,
-            row.ends,
+            row.start_ends,
             Some(question),
         ))],
     }
@@ -926,7 +949,8 @@ mod tests {
         OnThePhone {
             session: "did:key:z6MkSession".into(),
             agent: agent.into(),
-            ends: 1_797_805_500,
+            ends: 1_797_873_900,
+            start_ends: 1_797_805_500,
             start: "did:key:z6MkLaye/Cumulus#0123456789abcdef".into(),
             ..OnThePhone::default()
         }
@@ -983,6 +1007,17 @@ mod tests {
             next(&row, None),
             Does::End,
             "asked, and not answered on the phone"
+        );
+    }
+
+    #[test]
+    fn a_question_is_listened_for_less_often_once_it_waits_long() {
+        let row = asked_by("Cumulus");
+        let asked_at = row.ends - LASTS;
+        assert_eq!(listens_every(&row, asked_at), LISTENS_EVERY);
+        assert_eq!(
+            listens_every(&row, asked_at + JUST_ASKED),
+            LISTENS_LATER_EVERY
         );
     }
 

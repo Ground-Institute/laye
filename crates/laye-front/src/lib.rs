@@ -3196,10 +3196,15 @@ async fn asked(
                     );
                 }
             };
+            let became = if here.answers.is_empty() {
+                "is no longer waited for, and has no answer"
+            } else {
+                "was answered in its terminal"
+            };
             return match held.asked_here(subject, id, here.answers, now()).await {
                 Ok(true) => {
                     eprintln!(
-                        "laye-front: {subject}'s question {id} was answered in its terminal: the phone no longer shows it"
+                        "laye-front: {subject}'s question {id} {became}: the phone no longer shows it"
                     );
                     shown_now(inner, &held).await;
                     json(
