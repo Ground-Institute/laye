@@ -434,11 +434,11 @@ async fn looks(
         }
         row.remembers(waits, now());
         let does = next(&row, waits, now());
-        if does == Does::Forget {
+        brought(inner, rns, &mut row, does).await;
+        if next(&row, waits, now()) == Does::Forget {
             etcd.txn(&[], vec![Op::Delete(key)]).await?;
             continue;
         }
-        brought(inner, rns, &mut row, does).await;
         if row != was {
             keep(etcd, &key, &row).await?;
         }
