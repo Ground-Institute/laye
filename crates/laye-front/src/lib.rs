@@ -78,6 +78,10 @@ const RETRY: Duration = Duration::from_secs(1);
 
 /// 「[Opus 5.6] How many ticks between bringing C what goes to it: five minutes.」
 const BROUGHT_TO_C: u64 = 300;
+
+/// 「[Opus 5.6] How many ticks until C is told again who signs in, unchanged: an hour.」
+const SAID_AGAIN: u64 = 3600;
+
 /// 「[Fable 5.2] How often a laye that goes by the User asks again who is root as it starts,」
 /// 「[Fable 5.2] a second apart, while etcd does not answer.」
 const ROOT_READS_AT_START: u32 = 60;
@@ -219,6 +223,26 @@ struct Held {
     subject: String,
 }
 
+#[derive(Default)]
+struct SignsAtC {
+    signs: Option<String>,
+    told: Vec<u8>,
+    /// 「[Opus 5.6] The tick C is told again at, changed or not.」
+    again: u64,
+}
+
+impl SignsAtC {
+    /// 「[Opus 5.6] Whether C is told this now. Until it is taken, it counts as not told.」
+    fn is_said_now(&mut self, said: &[u8], tick: u64) -> bool {
+        if tick < self.again && (self.told == said || self.told.is_empty()) {
+            return false;
+        }
+        self.told.clear();
+        self.again = tick + BROUGHT_TO_C;
+        true
+    }
+}
+
 struct Inner {
     config: Config,
     /// 「[Fable 5.2] Who is root at this laye (roots.rs): asked here, and nowhere of the settings.」
@@ -246,6 +270,8 @@ struct Inner {
     apns: Option<apns::Apns>,
     /// 「[Opus 5.5] C, asked first of names and what is said to them.」
     c: Option<c_first::C>,
+    /// 「[Opus 5.6] Who C was told signs in, and who signs what C says of them.」
+    signs_at_c: Mutex<SignsAtC>,
     /// 「[Opus 5.6] What waits there on the person whose phone this laye holds.」
     kept_at_c: kept_at_c::KeptAtC,
     /// 「[Fable 5.2] The person's NATS, handed what is released.」
@@ -355,6 +381,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         asks_changed: tokio::sync::watch::Sender::new(()),
         collected_changed: tokio::sync::watch::Sender::new(()),
         journeys: mycelia_door::Journeys::default(),
+        signs_at_c: Mutex::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
     // 「[Fable 5.2] goes by the User has nobody as root until it is read once: on q, 2026-11-29,」
@@ -417,6 +444,9 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                         "laye-front: what was done to a Live Activity was not told to Provenance: {why}"
                     );
                 }
+            }
+            if ticks.is_multiple_of(5) {
+                say_who_signs_in(&inner, ticks).await;
             }
             if ticks.is_multiple_of(BROUGHT_TO_C) {
                 bring_to_c(&inner, &GOES_TO_C).await;
@@ -562,7 +592,15 @@ fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
                 .and_then(|rest| rest.strip_prefix('='))
         })
         .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
-    laye_said::sessions::who(token, &inner.did, now())
+    laye_said::sessions::of_any(&signs_here(inner), |laye| laye_said::sessions::who(token, laye, now()))
+}
+
+// "and users and login"
+/// 「[Opus 5.6] Whose sessions are taken here: this laye's own, and C's, once C said it signs people in by」
+/// 「[Opus 5.6] the passkeys this laye told it.」
+fn signs_here(inner: &Inner) -> Vec<String> {
+    let at_c = inner.signs_at_c.lock().unwrap_or_else(|p| p.into_inner());
+    std::iter::once(inner.did.clone()).chain(at_c.signs.clone()).collect()
 }
 
 /// A cookie the request carries, by name.
@@ -587,12 +625,12 @@ fn collecting_for(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
     // A bearer is mycelia's door ticket, or the session laye's app holds and
     // its island presents (APP_SESSION).
     match bearer {
-        Some(token) => {
-            laye_said::sessions::door_who(token.trim(), &inner.did, now()).or_else(|door| {
-                laye_said::sessions::who(token.trim(), &inner.did, now())
+        Some(token) => laye_said::sessions::of_any(&signs_here(inner), |laye| {
+            laye_said::sessions::door_who(token.trim(), laye, now()).or_else(|door| {
+                laye_said::sessions::who(token.trim(), laye, now())
                     .map_err(|session| format!("{door}; {session}"))
             })
-        }
+        }),
         None => session_asking(inner, parts),
     }
 }
@@ -822,6 +860,7 @@ async fn as_person(
                 .sign_in_finish(
                     body,
                     |kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()),
+                    &signs_here(inner),
                     &inner.did,
                     &inner.key,
                     now(),
@@ -3099,6 +3138,46 @@ async fn bring_to_c(inner: &Inner, these: &[&str]) {
     }
 }
 
+// "and users and login"
+/// 「[Opus 5.6] Says C who signs in, whole, within seconds of it changing here: somebody no longer let in」
+/// 「[Opus 5.6] here is not signed in there either. Unchanged, it is said again each hour. Not taken, it is」
+/// 「[Opus 5.6] said again after BROUGHT_TO_C.」
+async fn say_who_signs_in(inner: &Inner, tick: u64) {
+    let (Some(c), Some(keys)) = (&inner.c, &inner.passkeys) else {
+        return;
+    };
+    let laye = laye_of(inner);
+    let these = match keys
+        .let_in(|kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()))
+        .await
+    {
+        Ok(these) if these.is_empty() => return,
+        Ok(these) => these,
+        Err(why) => {
+            eprintln!("laye-front: who signs in at C was not read: {why}");
+            return;
+        }
+    };
+    let said = match serde_json::to_vec(&these) {
+        Ok(said) => said,
+        Err(why) => {
+            eprintln!("laye-front: who signs in at C was not written: {why}");
+            return;
+        }
+    };
+    if !inner.signs_at_c.lock().unwrap_or_else(|p| p.into_inner()).is_said_now(&said, tick) {
+        return;
+    }
+    match c.let_in(&inner.key, &inner.did, &said, now()).await {
+        Ok(signs) => {
+            eprintln!("laye-front: C signs in {} passkeys, as {signs}", these.len());
+            let mut at_c = inner.signs_at_c.lock().unwrap_or_else(|p| p.into_inner());
+            *at_c = SignsAtC { signs: Some(signs), told: said, again: tick + SAID_AGAIN };
+        }
+        Err(why) => eprintln!("laye-front: C was not told who signs in: {why}"),
+    }
+}
+
 // "the problem is simple comprehension, i dont have it the way its given to me"
 /// 「[Opus 5.5] Who C admitted and the names it holds are kept here too (names as_c_holds), so an」
 /// 「[Opus 5.5] agent C admitted is known here by its name. False where there is no C, or C was not」
@@ -4222,6 +4301,21 @@ mod tests {
     use super::*;
 
     // "raw did sessions should be demanded to have a name before they can even think of spamming me"
+    // 「[Opus 5.6] Somebody let in no longer is said to C at once, and what does not change is not said」
+    // 「[Opus 5.6] again before the hour: each time said, C is awake.」
+    #[test]
+    fn who_signs_in_at_c_is_said_as_it_changes() {
+        let mut at_c = SignsAtC::default();
+        assert!(at_c.is_said_now(b"two", 5));
+        assert!(!at_c.is_said_now(b"two", 10), "not taken, it waits");
+        assert!(at_c.is_said_now(b"two", 5 + BROUGHT_TO_C));
+        at_c = SignsAtC { signs: Some("did:key:zC".into()), told: b"two".to_vec(), again: 1000 + SAID_AGAIN };
+        assert!(!at_c.is_said_now(b"two", 1005));
+        assert!(at_c.is_said_now(b"one", 1010), "somebody is out");
+        at_c = SignsAtC { signs: None, told: b"one".to_vec(), again: 1000 + SAID_AGAIN };
+        assert!(at_c.is_said_now(b"one", 1000 + SAID_AGAIN));
+    }
+
     #[test]
     fn a_key_is_put_before_a_person_by_a_name_or_not_at_all() {
         let did = "did:key:z6MkgZi4";

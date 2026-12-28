@@ -351,17 +351,35 @@ impl Passkeys {
         laye_said::passkeys::begin(&self.etcd, &self.at, key, body, now).await
     }
 
+    /// 「[Opus 5.6] Whose passkeys still sign in here, by credential id, as C is told them: without what」
+    /// 「[Opus 5.6] admitted them, which is asked here and nowhere else.」
+    pub async fn let_in(
+        &self,
+        still: impl Fn(&Passkey) -> Result<(), String>,
+    ) -> Result<std::collections::BTreeMap<String, Passkey>, String> {
+        let mut these = std::collections::BTreeMap::new();
+        for (key, kv) in self.etcd.under(PASSKEYS).await? {
+            let mut kept: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+            if still(&kept).is_ok() {
+                kept.binding = None;
+                these.insert(key.strip_prefix(PASSKEYS).unwrap_or(&key).to_string(), kept);
+            }
+        }
+        Ok(these)
+    }
+
     /// The passkey answered, and what admitted its person asked again. Answered with their
     /// 「[Fable 5.2] session, and the passkey as kept.」
     pub async fn sign_in_finish(
         &self,
         body: &[u8],
         still: impl Fn(&Passkey) -> Result<(), String>,
+        begun_by: &[String],
         laye: &str,
         key: &Keypair,
         now: u64,
     ) -> (Answer, Option<Passkey>) {
-        match laye_said::passkeys::finish(&self.etcd, &self.at, &[laye.to_string()], body, still, now).await {
+        match laye_said::passkeys::finish(&self.etcd, &self.at, begun_by, body, still, now).await {
             Ok(kept) => (session_for(&kept, laye, key, now, "asserted"), Some(kept)),
             Err((status, why)) => (refused(status, why), None),
         }

@@ -439,14 +439,7 @@ pub async fn signed_in<S: Store>(
 
 /// 「[Opus 5.6] Who a bearer is, when one of these layes issued it: C itself, or the laye behind it.」
 pub fn who_bears_of(token: &str, layes: &[String], now: u64) -> Result<Who, String> {
-    let mut why = String::new();
-    for laye in layes {
-        match who_bears(token, laye, now) {
-            Ok(who) => return Ok(who),
-            Err(not) => why = not,
-        }
-    }
-    Err(why)
+    laye_said::sessions::of_any(layes, |laye| who_bears(token, laye, now))
 }
 
 // "laye decides who a person is, by one id"
@@ -696,7 +689,7 @@ pub async fn answer<S: Store, N: Store>(
                 }
             };
             match laye_said::passkeys::only_these(held.kept, &these).await {
-                Ok((came, went)) => Answer::Said(200, json!({ "came": came, "went": went, "signs_in": these.len() }).to_string()),
+                Ok((came, went)) => Answer::Said(200, json!({ "came": came, "went": went, "signs_in": these.len(), "signs": held.laye }).to_string()),
                 Err(why) => Answer::failed(if these.is_empty() { 400 } else { 503 }, made(if these.is_empty() { 400 } else { 503 }, "who signs in here was not changed", why)),
             }
         }
