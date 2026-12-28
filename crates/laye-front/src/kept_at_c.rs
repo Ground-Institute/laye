@@ -13,6 +13,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
 use hyper::{Method, Request, StatusCode};
+use laye_said::jwt::{self, Claims};
 use sacred_error::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -125,7 +126,18 @@ fn pressed(did: &str, collection: &str, act: &Act) -> Result<Value, String> {
 /// 「[Opus 5.6] whose C takes.」
 fn request(inner: &Inner, c: &Origin, method: Method, path: &str, body: Bytes) -> Result<Request<Full<Bytes>>, String> {
     let route = inner.roots.all().into_iter().next().ok_or("nobody is root here, and C is asked as them")?;
-    let session = crate::passkeys::session_of(&route, &route, laye_said::sessions::ROOT, &inner.did, &inner.key, now(), 3600 + 60)?;
+    let now = now();
+    let claims = Claims {
+        iss: inner.did.clone(),
+        sub: route.clone(),
+        aud: vec![laye_said::sessions::SESSION_AUD.into()],
+        exp: now + 3600 + 60,
+        iat: now,
+        jti: jwt::fresh_jti(),
+        label: laye_said::sessions::ROOT.into(),
+        route,
+    };
+    let session = jwt::sign(&inner.key, &claims).map_err(|e| e.to_string())?;
     Request::builder()
         .method(method)
         .uri(path)
