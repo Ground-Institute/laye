@@ -41,6 +41,12 @@ const NIGHT_ZONE: &str = "NIGHT_ZONE";
 /// 「[Opus 5.6] How long what an agent says waits, in seconds, where the person sets it. Unset, it is laye's own.」
 const WAIT_SECONDS: &str = "WAIT_SECONDS";
 
+// "and users and login"
+/// 「[Opus 5.6] Set where people sign in at this laye too: the relying party their passkeys are made for, and」
+/// 「[Opus 5.6] the origins that ask for one, as laye.toml names them. Unset, the laye behind it signs them in.」
+const PASSKEYS_OF: &str = "PASSKEYS_OF";
+const PASSKEYS_AT: &str = "PASSKEYS_AT";
+
 /// 「[Opus 5.6] Where a press was made, as the laye that holds the phone says it: the island.」
 const PRESSED_ON: &str = "x-laye-pressed-on";
 
@@ -68,6 +74,68 @@ impl AtC {
             .ok()
             .map(|claims| claims.iss)
     }
+
+    // "c should not care about a bad sender"
+    /// 「[Opus 5.6] Why an answer to a sign-in is none C or the laye behind it began, by its challenge」
+    /// 「[Opus 5.6] alone: refused here, C is not woken for it.」
+    pub fn no_sign_in(body: &str, of: &str, at: &str, c_key: &str, behind: &str) -> Option<String> {
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let own = match own_of(c_key) {
+            Ok(own) => own,
+            Err(why) => return Some(why),
+        };
+        laye_said::passkeys::is_to_one_begun(body.as_bytes(), &passkeys_at(of, at), &layes(&own.did, behind), now).err()
+    }
+
+    /// 「[Opus 5.6] A journey from mycelia's door, begun: the cookie that carries it. None for a door laye sends」
+    /// 「[Opus 5.6] nobody back to.」
+    pub fn journey(door: &str, c_key: &str) -> Option<String> {
+        let own = own_of(c_key).ok()?;
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let ticket = laye_said::door::open(&own.keypair, door, now).ok()?;
+        Some(laye_said::door::cookie(Some(&ticket)))
+    }
+
+    /// 「[Opus 5.6] Why a request on the way to being signed in is nobody's, by what it carries alone: a session」
+    /// 「[Opus 5.6] or a journey no laye taken here signed. C is not woken for it.」
+    pub fn nobodys(path: &str, cookies: &str, ticket: &str, c_key: &str, behind: &str) -> Option<String> {
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let own = match own_of(c_key) {
+            Ok(own) => own,
+            Err(why) => return Some(why),
+        };
+        let taken = layes(&own.did, behind);
+        if path == "/laye/door/home/result" {
+            return laye_said::door::opened(ticket, &taken, now).err();
+        }
+        said::who_in_cookies(cookies, &taken, now).err()
+    }
+
+    /// 「[Opus 5.6] A sign-in begun for the passkeys the browser says are its own. None when it names none:」
+    /// 「[Opus 5.6] then C says which there are.」
+    pub fn begun(body: &str, of: &str, at: &str, c_key: &str) -> Option<String> {
+        let ids = laye_said::passkeys::named_in(body.as_bytes());
+        if ids.is_empty() {
+            return None;
+        }
+        let own = own_of(c_key).ok()?;
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let begun = laye_said::passkeys::begin_for(&ids, &passkeys_at(of, at), &own.keypair, now);
+        (begun.status == 200).then(|| begun.body.to_string())
+    }
+}
+
+fn listed(these: &str) -> Vec<String> {
+    these.split(',').map(str::trim).filter(|one| !one.is_empty()).map(str::to_string).collect()
+}
+
+fn passkeys_at(of: &str, at: &str) -> laye_said::passkeys::PasskeysAt {
+    laye_said::passkeys::PasskeysAt { rp_id: of.to_string(), origins: listed(at) }
+}
+
+/// 「[Opus 5.6] Whose sessions and sign-ins are taken here: C's own, and those of the laye behind it.」
+fn layes(own: &str, behind: &str) -> Vec<String> {
+    std::iter::once(own.to_string()).chain(listed(behind)).collect()
 }
 
 /// 「[Opus 5.5] Where a signature is taken for: laye's name, and each a laye in front of a node」
@@ -127,23 +195,27 @@ fn keep(recent: &Recent, line: String) {
     held.push_back(line);
 }
 
+/// 「[Opus 5.6] Who a laye is, by its key: the same in the Worker and in its Durable Object.」
+fn own_of(c_key: &str) -> std::result::Result<Own, String> {
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(c_key.trim())
+        .map_err(|e| format!("C_KEY is not base64: {e}"))?;
+    let keypair = laye_me::load(&key).map_err(|e| format!("C_KEY is not a laye key: {e}"))?;
+    let did = keypair
+        .public()
+        .try_into_ed25519()
+        .map(|public| laye_me::didkey::encode(&public.to_bytes()))
+        .map_err(|e| format!("C_KEY is not an ed25519 key: {e}"))?;
+    Ok(Own {
+        peer: keypair.public().to_peer_id().to_string(),
+        keypair,
+        did,
+    })
+}
+
 impl Peer {
     fn own(&self) -> Result<Own> {
-        let key = base64::engine::general_purpose::STANDARD
-            .decode(self.env.secret("C_KEY")?.to_string().trim())
-            .map_err(|e| worker::Error::RustError(format!("C_KEY is not base64: {e}")))?;
-        let keypair = laye_me::load(&key)
-            .map_err(|e| worker::Error::RustError(format!("C_KEY is not a laye key: {e}")))?;
-        let did = keypair
-            .public()
-            .try_into_ed25519()
-            .map(|public| laye_me::didkey::encode(&public.to_bytes()))
-            .map_err(|e| worker::Error::RustError(format!("C_KEY is not an ed25519 key: {e}")))?;
-        Ok(Own {
-            peer: keypair.public().to_peer_id().to_string(),
-            keypair,
-            did,
-        })
+        own_of(&self.env.secret("C_KEY")?.to_string()).map_err(worker::Error::RustError)
     }
 
     /// 「[Opus 5.6] The peer, started when somebody dials and nobody was connected.」
@@ -189,10 +261,14 @@ impl Peer {
     /// 「[Opus 5.5] What a session says at laye's name, answered by C from what it keeps,」
     /// 「[Opus 5.5] or handed on to the laye behind C.」
     async fn said(&self, req: &mut Request, asked: said::Asked<'_>) -> Result<Response> {
-        let did = match self.own() {
-            Ok(own) => own.did,
+        let own = match self.own() {
+            Ok(own) => own,
             Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
         };
+        if let said::Asked::SignIn(asked) = asked {
+            return self.signing_in(req, &own, asked).await;
+        }
+        let did = own.did;
         let kept = kept::Kept(kept::InStorage(self.state.storage()));
         let too = self.env.var("SIGNED_AT_TOO").map(|t| t.to_string()).unwrap_or_default();
         let origins = signed_at(&self.env.var("LAYE")?.to_string(), &too);
@@ -208,8 +284,8 @@ impl Peer {
             else {
                 return handed_on("1");
             };
-            let from = self.env.var("SESSIONS_FROM")?.to_string();
-            let who = match said::who_bears(bearer.trim(), &from, now) {
+            let from = layes(&did, &self.env.var("SESSIONS_FROM")?.to_string());
+            let who = match said::who_bears_of(bearer.trim(), &from, now) {
                 Ok(who) => who,
                 Err(why) => return failure(401, said::made(401, "the session was not taken", why)),
             };
@@ -322,6 +398,62 @@ impl Peer {
         let mut resp = answered(answer)?;
         if let Some(why) = why {
             resp.headers_mut().set(KEPT_WHY, &why)?;
+        }
+        Ok(resp)
+    }
+
+    // "and users and login"
+    /// 「[Opus 5.6] A person signs in at C with their passkey: begun, or answered. Where C signs nobody in, it」
+    /// 「[Opus 5.6] is the laye behind it that does.」
+    async fn signing_in(&self, req: &mut Request, own: &Own, asked: said::SignIn) -> Result<Response> {
+        let (Ok(of), Ok(at)) = (self.env.var(PASSKEYS_OF), self.env.var(PASSKEYS_AT)) else {
+            return handed_on("1");
+        };
+        let at = passkeys_at(&of.to_string(), &at.to_string());
+        let kept = kept::Kept(kept::InStorage(self.state.storage()));
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let body = req.bytes().await?;
+        let taken = layes(&own.did, &self.env.var("SESSIONS_FROM")?.to_string());
+        let cookies = req.headers().get("Cookie")?.unwrap_or_default();
+        let who = || said::who_in_cookies(&cookies, &taken, now);
+        let url = req.url()?;
+        let named = |name: &str| {
+            url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap_or_default()
+        };
+        let mut set_door = None;
+        let answer = match asked {
+            said::SignIn::Begin => laye_said::passkeys::begin(&kept, &at, &own.keypair, &body, now).await,
+            said::SignIn::Finish => {
+                said::signed_in(&kept, &at, &taken, &own.did, &own.keypair, &body, now).await
+            }
+            said::SignIn::Me => match who() {
+                Ok(who) => said::me(&kept, &who).await,
+                Err(why) => laye_said::passkeys::refused(401, why),
+            },
+            // 「[Opus 5.6] The Worker sends them on (src/sentry.ts signingIn): it needs nothing that is kept.」
+            said::SignIn::Home => return handed_on("1"),
+            said::SignIn::Send => match who() {
+                Ok(who) => {
+                    let ticket = laye_said::passkeys::in_cookies(&cookies, laye_said::door::COOKIE).unwrap_or_default();
+                    let sent = laye_said::door::send(&kept, ticket, &taken, &who, &own.did, &own.keypair, now).await;
+                    set_door = Some(laye_said::door::cookie(None));
+                    match sent {
+                        Ok(to) => laye_said::passkeys::Answer { status: 200, body: serde_json::json!({ "to": to }), session: None },
+                        Err((status, why)) => laye_said::passkeys::refused(status, why),
+                    }
+                }
+                Err(why) => laye_said::passkeys::refused(401, why),
+            },
+            said::SignIn::Result => {
+                said::collected_by_door(&kept, &named("home"), &named("door"), &taken, now).await
+            }
+        };
+        let mut resp = Response::from_json(&answer.body)?.with_status(answer.status);
+        if let Some(cookie) = set_door {
+            resp.headers_mut().append("Set-Cookie", &cookie)?;
+        }
+        if let Some(session) = answer.session {
+            resp.headers_mut().append("Set-Cookie", &laye_said::passkeys::cookie(Some(&session)))?;
         }
         Ok(resp)
     }

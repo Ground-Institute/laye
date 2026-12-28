@@ -25,85 +25,20 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::etcd::{Etcd, Op, Stays};
-use crate::jwt;
+pub use laye_said::passkeys::{
+    Answer, PASSKEYS, Passkey, PasskeysAt, SESSION_COOKIE, SESSION_LIFE, Shown, session_of,
+};
+use laye_said::passkeys::{
+    ATTESTED, CEREMONY_LIFE, EDDSA, ES256, auth_data, client_data, field, for_us, owner_of,
+    refused, session_for,
+};
 
-/// Where a passkey is kept, by its credential id in base64url: `/passkeys/<id>`.
-pub const PASSKEYS: &str = "/passkeys/";
 /// What a person is shown as: `/people/<person>`.
 pub const PEOPLE: &str = "/people/";
-/// How long a ceremony may take, as QNTX allows one (ceremonyTimeout).
-const CEREMONY_LIFE: u64 = 300;
-/// How long a person's session lasts.
-pub const SESSION_LIFE: u64 = 3600;
 /// 「[Opus 5.5] How long the session laye's app is given for its key lasts: the phone's.」
 /// "My phone?"
 /// "Like a week"
 pub const APP_SESSION_LIFE: u64 = 7 * 24 * 3600;
-/// The cookie a person's session is carried in.
-pub const SESSION_COOKIE: &str = "laye_person";
-/// Whom a person's session is for: laye, and no node.
-const SESSION_AUD: &str = "laye person";
-/// How often a sign-in's record is written again when another laye wrote between.
-const TRIES: usize = 5;
-
-/// COSE algorithms laye takes: EdDSA and ES256.
-const EDDSA: i64 = -8;
-const ES256: i64 = -7;
-
-/// The flags an authenticator sets (WebAuthn §6.1).
-const USER_PRESENT: u8 = 0x01;
-const USER_VERIFIED: u8 = 0x04;
-const ATTESTED: u8 = 0x40;
-
-/// laye's relying party, and the origins that may ask for its passkeys.
-#[derive(Clone, Debug, Deserialize)]
-pub struct PasskeysAt {
-    /// The relying party every passkey is made for: laye.ground.institute.
-    pub rp_id: String,
-    /// The origins a ceremony may come from: https://laye.ground.institute,
-    /// https://l.sbvh.nl. Those beside the relying party's own are named in
-    /// its /.well-known/webauthn.
-    pub origins: Vec<String>,
-}
-
-/// One passkey, as etcd keeps it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Passkey {
-    /// Who it speaks for: the root identity or the invited account.
-    pub person: String,
-    /// ROOT or USER, as QNTX's levels are.
-    pub level: String,
-    /// What reached the person, re-verified at each sign-in. None for a root
-    /// that is a did:key, whose signature was the whole proof.
-    #[serde(default)]
-    pub binding: Option<SignedBinding>,
-    /// The COSE algorithm the key signs with.
-    pub alg: i64,
-    /// The public key, base64: 32 bytes for EdDSA, 65 (SEC1) for ES256.
-    pub public_key: String,
-    pub sign_count: u32,
-    /// The keys each device derives from the passkey (the PRF), the enrolling
-    /// one first.
-    pub owners: Vec<String>,
-    pub rp_id: String,
-    /// The laye that made it.
-    pub by: String,
-    pub at: u64,
-}
-
-/// What a person is shown as, as the provider showed them when they proved
-/// their account (QNTX `/auth/binding/result`): their name, their picture,
-/// and the account it came from.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-pub struct Shown {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub picture: String,
-    #[serde(default)]
-    pub account: String,
-}
-
 enum Asked {
     /// A passkey made for this person.
     Enrol {
@@ -112,8 +47,6 @@ enum Asked {
         binding: Option<Box<SignedBinding>>,
         shown: Option<Box<Shown>>,
     },
-    /// A passkey answering, whoever's it is.
-    SignIn,
 }
 
 struct Ceremony {
@@ -127,103 +60,8 @@ pub struct Passkeys {
     ceremonies: Mutex<HashMap<String, Ceremony>>,
 }
 
-/// What laye answers: a status and its body, and a session to set.
-pub struct Answer {
-    pub status: u16,
-    pub body: serde_json::Value,
-    pub session: Option<String>,
-}
-
-fn refused(status: u16, why: impl Into<String>) -> Answer {
-    Answer {
-        status,
-        body: json!({ "error": why.into() }),
-        session: None,
-    }
-}
-
 /// What the first half proved: who, at which level, by which binding.
 pub type FirstHalf = (String, &'static str, Option<SignedBinding>);
-
-/// A response's base64url field, decoded.
-fn field(v: &serde_json::Value, path: &[&str]) -> Result<Vec<u8>, String> {
-    let mut at = v;
-    for name in path {
-        at = at
-            .get(name)
-            .ok_or_else(|| format!("the response carries no {}", path.join(".")))?;
-    }
-    let text = at
-        .as_str()
-        .ok_or_else(|| format!("{} is not a string", path.join(".")))?;
-    B64URL
-        .decode(text.trim_end_matches('='))
-        .map_err(|e| format!("{} is not base64url: {e}", path.join(".")))
-}
-
-/// What a ceremony's client data says, held to what laye asked: the kind, a
-/// challenge laye issued, an origin laye takes, not framed by another.
-struct ClientData {
-    challenge: String,
-    hash: [u8; 32],
-}
-
-fn client_data(raw: &[u8], kind: &str, origins: &[String]) -> Result<ClientData, String> {
-    #[derive(Deserialize)]
-    struct Said {
-        #[serde(rename = "type")]
-        kind: String,
-        challenge: String,
-        origin: String,
-        #[serde(default, rename = "crossOrigin")]
-        cross_origin: bool,
-    }
-    let said: Said =
-        serde_json::from_slice(raw).map_err(|e| format!("the client data does not read: {e}"))?;
-    if said.kind != kind {
-        return Err(format!("the client data is a {}, not a {kind}", said.kind));
-    }
-    if !origins.contains(&said.origin) {
-        return Err(format!(
-            "{} is not an origin laye's passkeys answer at",
-            said.origin
-        ));
-    }
-    if said.cross_origin {
-        return Err("the passkey answered inside a frame of another origin".into());
-    }
-    Ok(ClientData {
-        challenge: said.challenge,
-        hash: Sha256::digest(raw).into(),
-    })
-}
-
-/// The authenticator data's head: the relying party it is for, its flags,
-/// its counter.
-struct AuthData<'a> {
-    rp_id_hash: &'a [u8],
-    flags: u8,
-    sign_count: u32,
-    rest: &'a [u8],
-}
-
-fn auth_data(raw: &[u8]) -> Result<AuthData<'_>, String> {
-    if raw.len() < 37 {
-        return Err("the authenticator data is shorter than 37 bytes".into());
-    }
-    let (rp_id_hash, rest) = raw.split_at(32);
-    let flags = rest.first().copied().unwrap_or_default();
-    let count: [u8; 4] = rest
-        .get(1..5)
-        .and_then(|c| c.try_into().ok())
-        .ok_or("the authenticator data has no counter")?;
-    Ok(AuthData {
-        rp_id_hash,
-        flags,
-        sign_count: u32::from_be_bytes(count),
-        rest: rest.get(5..).unwrap_or_default(),
-    })
-}
 
 fn int_of(v: &Value) -> Option<i128> {
     match v {
@@ -282,46 +120,6 @@ fn cose_key(raw: &[u8]) -> Result<(i64, Vec<u8>), String> {
             "laye takes EdDSA on Ed25519 and ES256 on P-256, and this is {alg} (kty {kty:?}, crv {crv:?})"
         )),
     }
-}
-
-/// Whether `signature` is the key's over `message`.
-fn verifies(alg: i64, key: &[u8], message: &[u8], signature: &[u8]) -> bool {
-    match alg {
-        EDDSA => libp2p_identity::ed25519::PublicKey::try_from_bytes(key)
-            .is_ok_and(|k| k.verify(message, signature)),
-        ES256 => {
-            use p256::ecdsa::signature::Verifier;
-            let (Ok(k), Ok(s)) = (
-                p256::ecdsa::VerifyingKey::from_sec1_bytes(key),
-                p256::ecdsa::Signature::from_der(signature),
-            ) else {
-                return false;
-            };
-            k.verify(message, &s).is_ok()
-        }
-        _ => false,
-    }
-}
-
-/// The key a device derived from the passkey, proven by its signature over
-/// the challenge as laye sent it (QNTX `verifiedOwnerDID`). None when the
-/// browser offered none.
-fn owner_of(body: &serde_json::Value, challenge: &str) -> Result<Option<String>, String> {
-    let Some(did) = body
-        .get("user_did")
-        .and_then(|d| d.as_str())
-        .filter(|d| !d.is_empty())
-    else {
-        return Ok(None);
-    };
-    let signature = field(body, &["user_did_signature"])?;
-    let key = laye_me::didkey::decode(did).map_err(|e| format!("{did} is not a did:key: {e}"))?;
-    let public = libp2p_identity::ed25519::PublicKey::try_from_bytes(&key)
-        .map_err(|e| format!("{did} is not an ed25519 key: {e}"))?;
-    if !public.verify(challenge.as_bytes(), &signature) {
-        return Err(format!("the signature is not {did}'s over the challenge"));
-    }
-    Ok(Some(did.to_string()))
 }
 
 impl Passkeys {
@@ -479,7 +277,7 @@ impl Passkeys {
             return Err(bad("the attestation carries no authenticator data".into()));
         };
         let auth = auth_data(&raw_auth).map_err(bad)?;
-        self.for_us(&auth).map_err(bad)?;
+        for_us(&self.at, &auth).map_err(bad)?;
         if auth.flags & ATTESTED == 0 {
             return Err(bad("the authenticator data carries no credential".into()));
         }
@@ -520,6 +318,7 @@ impl Passkeys {
             rp_id: self.at.rp_id.clone(),
             by: laye.to_string(),
             at: now,
+            shown: None,
         };
         let at = format!("{PASSKEYS}{}", B64URL.encode(id));
         let value = serde_json::to_vec(&kept).map_err(|e| (500, e.to_string()))?;
@@ -535,212 +334,44 @@ impl Passkeys {
         }
     }
 
-    fn for_us(&self, auth: &AuthData<'_>) -> Result<(), String> {
-        let ours: [u8; 32] = Sha256::digest(self.at.rp_id.as_bytes()).into();
-        if auth.rp_id_hash != ours {
-            return Err(format!("the passkey is not {}'s", self.at.rp_id));
-        }
-        if auth.flags & USER_PRESENT == 0 || auth.flags & USER_VERIFIED == 0 {
-            return Err("the authenticator did not verify the person".into());
-        }
-        Ok(())
+    /// 「[Opus 5.6] A sign-in, begun and answered as at C (laye-said passkeys.rs).」
+    pub async fn sign_in_begin(&self, body: &[u8], key: &Keypair, now: u64) -> Answer {
+        laye_said::passkeys::begin(&self.etcd, &self.at, key, body, now).await
     }
 
-    /// A sign-in: the passkeys this browser made here, or, where it holds
-    /// none, every passkey laye keeps. Each is named with the transports a
-    /// platform passkey answers on: Firefox 156 below macOS 26.4 sends a
-    /// sign-in whose allow list names neither internal nor hybrid to its
-    /// security-key stack (QNTX credentials.go).
-    pub async fn sign_in_begin(&self, body: &[u8], now: u64) -> Answer {
-        #[derive(Deserialize, Default)]
-        struct Named {
-            #[serde(default)]
-            ids: Vec<String>,
-        }
-        let asked: Named = serde_json::from_slice(body).unwrap_or_default();
-        let ids = if asked.ids.is_empty() {
-            match self.etcd.under(PASSKEYS).await {
-                Ok(all) => all
-                    .into_iter()
-                    .filter_map(|(key, _)| key.strip_prefix(PASSKEYS).map(str::to_string))
-                    .collect(),
-                Err(why) => return refused(503, why),
+    /// 「[Opus 5.6] Whose passkeys still sign in here, by credential id, as C is told them: without what」
+    /// 「[Opus 5.6] admitted them, which is asked here and nowhere else.」
+    pub async fn let_in(
+        &self,
+        still: impl Fn(&Passkey) -> Result<(), String>,
+    ) -> Result<std::collections::BTreeMap<String, Passkey>, String> {
+        let mut these = std::collections::BTreeMap::new();
+        for (key, kv) in self.etcd.under(PASSKEYS).await? {
+            let mut kept: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+            if still(&kept).is_ok() {
+                kept.binding = None;
+                these.insert(key.strip_prefix(PASSKEYS).unwrap_or(&key).to_string(), kept);
             }
-        } else {
-            asked.ids
-        };
-        let allowed: Vec<serde_json::Value> = ids
-            .iter()
-            .filter(|id| B64URL.decode(id.as_bytes()).is_ok())
-            .map(|id| json!({ "type": "public-key", "id": id, "transports": ["internal", "hybrid"] }))
-            .collect();
-        let challenge = self.begin(Asked::SignIn, now);
-        Answer {
-            status: 200,
-            body: json!({ "publicKey": {
-                "challenge": challenge,
-                "rpId": self.at.rp_id,
-                "timeout": CEREMONY_LIFE * 1000,
-                "userVerification": "required",
-                "allowCredentials": allowed,
-            }}),
-            session: None,
         }
+        Ok(these)
     }
 
-    /// The passkey answered, checked against what etcd keeps of it, and what
-    /// 「[Fable 5.2] admitted its person asked again. Answered with their session, and the」
-    /// 「[Fable 5.2] passkey as kept.」
+    /// The passkey answered, and what admitted its person asked again. Answered with their
+    /// 「[Fable 5.2] session, and the passkey as kept.」
     pub async fn sign_in_finish(
         &self,
         body: &[u8],
         still: impl Fn(&Passkey) -> Result<(), String>,
+        begun_by: &[String],
         laye: &str,
         key: &Keypair,
         now: u64,
     ) -> (Answer, Option<Passkey>) {
-        let body: serde_json::Value = match serde_json::from_slice(body) {
-            Ok(b) => b,
-            Err(e) => {
-                return (
-                    refused(400, format!("the response does not read: {e}")),
-                    None,
-                );
-            }
-        };
-        match self.answered(&body, still, now).await {
+        match laye_said::passkeys::finish(&self.etcd, &self.at, begun_by, body, still, now).await {
             Ok(kept) => (session_for(&kept, laye, key, now, "asserted"), Some(kept)),
             Err((status, why)) => (refused(status, why), None),
         }
     }
-
-    async fn answered(
-        &self,
-        body: &serde_json::Value,
-        still: impl Fn(&Passkey) -> Result<(), String>,
-        now: u64,
-    ) -> Result<Passkey, (u16, String)> {
-        let bad = |why: String| (400, why);
-        let raw_client = field(body, &["response", "clientDataJSON"]).map_err(bad)?;
-        let client = client_data(&raw_client, "webauthn.get", &self.at.origins).map_err(bad)?;
-        if !matches!(self.finish(&client.challenge, now), Some(Asked::SignIn)) {
-            return Err((401, "laye began no such sign-in, or it is over".into()));
-        }
-        let raw_auth = field(body, &["response", "authenticatorData"]).map_err(bad)?;
-        let auth = auth_data(&raw_auth).map_err(bad)?;
-        self.for_us(&auth).map_err(bad)?;
-        let signature = field(body, &["response", "signature"]).map_err(bad)?;
-        let at = format!(
-            "{PASSKEYS}{}",
-            B64URL.encode(field(body, &["rawId"]).map_err(bad)?)
-        );
-        let owner = owner_of(body, &client.challenge).map_err(bad)?;
-        let mut signed = raw_auth.clone();
-        signed.extend_from_slice(&client.hash);
-        for _ in 0..TRIES {
-            let Some(held) = self.etcd.get(&at).await.map_err(|why| (503, why))? else {
-                return Err((401, "laye keeps no such passkey".into()));
-            };
-            let mut kept: Passkey = serde_json::from_slice(&held.value)
-                .map_err(|e| (500, format!("the passkey kept at {at} does not read: {e}")))?;
-            let public_key = B64
-                .decode(&kept.public_key)
-                .map_err(|e| (500, format!("the key kept at {at} is not base64: {e}")))?;
-            if !verifies(kept.alg, &public_key, &signed, &signature) {
-                return Err((401, "the signature is not this passkey's".into()));
-            }
-            // §7.2 step 22: a counter that did not advance is a sign it was copied.
-            if (auth.sign_count != 0 || kept.sign_count != 0) && auth.sign_count <= kept.sign_count
-            {
-                return Err((
-                    401,
-                    "this passkey's counter did not advance, a sign it was copied".into(),
-                ));
-            }
-            still(&kept).map_err(|why| (403, why))?;
-            kept.sign_count = auth.sign_count;
-            // The same passkey on one more device is recorded, not refused.
-            if let Some(owner) = &owner
-                && !kept.owners.contains(owner)
-            {
-                kept.owners.push(owner.clone());
-            }
-            let value = serde_json::to_vec(&kept).map_err(|e| (500, e.to_string()))?;
-            match self
-                .etcd
-                .txn(
-                    &[(&at, held.mod_revision)],
-                    vec![Op::Put(at.clone(), value, Stays::UntilTakenOut)],
-                )
-                .await
-            {
-                Ok(true) => return Ok(kept),
-                Ok(false) => continue,
-                Err(why) => return Err((503, why)),
-            }
-        }
-        Err((503, format!("{at} kept changing under laye")))
-    }
-}
-
-fn session_for(kept: &Passkey, laye: &str, key: &Keypair, now: u64, how: &str) -> Answer {
-    match session(kept, laye, key, now) {
-        Ok(token) => Answer {
-            status: 200,
-            body: json!({
-                "person": kept.person,
-                "level": kept.level,
-                "passkey": how,
-                "until": now + SESSION_LIFE,
-            }),
-            session: Some(token),
-        },
-        Err(why) => refused(500, format!("the session was not signed: {why}")),
-    }
-}
-
-/// A person's session: laye's signature naming them, for laye, short-lived.
-fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String, String> {
-    session_of(
-        &kept.person,
-        &kept.person,
-        &kept.level,
-        "",
-        laye,
-        key,
-        now,
-        SESSION_LIFE,
-    )
-}
-
-/// A session for person at level: what a passkey's yes gets, and what laye's
-/// app gets for its key and the account it is bound to (lib.rs, APP_SESSION).
-/// 「[Opus 5.5] `person` is the id of their User, and `route` is what they came in by.」
-/// 「[Opus 5.6] `by_key` is the did:key that signed in, empty for a passkey's.」
-pub fn session_of(
-    person: &str,
-    route: &str,
-    level: &str,
-    by_key: &str,
-    laye: &str,
-    key: &Keypair,
-    now: u64,
-    life: u64,
-) -> Result<String, String> {
-    jwt::sign(
-        key,
-        &jwt::Claims {
-            iss: laye.to_string(),
-            sub: person.to_string(),
-            aud: vec![SESSION_AUD.into()],
-            exp: now + life,
-            iat: now,
-            jti: laye_said::sessions::named_by(by_key, &jwt::fresh_jti()),
-            label: level.to_string(),
-            route: route.to_string(),
-        },
-    )
-    .map_err(|e| e.to_string())
 }
 
 /// What a person is shown as, when laye was told.

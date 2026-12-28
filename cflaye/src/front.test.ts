@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch } from "./front";
+import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -313,4 +313,11 @@ test("one no key admits at is not woken while there is a next one", () => {
   assert.deepEqual(whoIsAsked(here, next, false), [next]);
   assert.deepEqual(whoIsAsked(here, next, true), [here, next]);
   assert.deepEqual(whoIsAsked(here, null, false), [here], "alone, it answers for itself");
+});
+
+// "and users and login"
+test("who somebody is, and mycelia's session, are remembered for nobody", () => {
+  const kept = (path: string) => keeps(new URL(`https://laye.ground.institute${path}`), "GET");
+  for (const path of ["/laye/passkey/me", "/laye/door/home?door=x", "/laye/door/home/result?home=x"]) assert.equal(kept(path), false, path);
+  assert.equal(kept("/am/statusline/01a1"), true);
 });

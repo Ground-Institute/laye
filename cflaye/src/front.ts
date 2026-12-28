@@ -299,7 +299,13 @@ export const KEPT = "x-c-kept";
 const KEPT_AT = "x-c-kept-at";
 
 export function keeps(url: URL, method: string): boolean {
-  return method === "GET" && url.pathname !== "/laye/collected" && url.pathname !== WATCH;
+  return method === "GET" && url.pathname !== "/laye/collected" && url.pathname !== WATCH && !signsIn(url);
+}
+
+// 「[Opus 5.6] Who somebody is, and the session mycelia collects once: each is that asker's alone, by what no」
+// 「[Opus 5.6] signature says, so it is given to nobody twice.」
+function signsIn(url: URL): boolean {
+  return url.pathname.startsWith("/laye/passkey/") || url.pathname.startsWith("/laye/door/");
 }
 
 export type Shared = { match(at: Request): Promise<Response | undefined>; put(at: Request, answered: Response): Promise<void> };

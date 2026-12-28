@@ -33,6 +33,11 @@ type Env = {
   NEXT?: Fetcher;
   NEXT_AT?: string;
   SIGNED_AT_TOO?: string;
+  // 「[Opus 5.6] Set where people sign in here too (src/lib.rs PASSKEYS_OF).」
+  PASSKEYS_OF?: string;
+  PASSKEYS_AT?: string;
+  C_KEY: string;
+  SESSIONS_FROM: string;
   // 「[Opus 5.6] "yes" where this is a person's own laye (src/lib.rs KEEPS_OWN).」
   KEEPS_OWN?: string;
   NODE?: string;
@@ -224,6 +229,38 @@ function keptAt(where: string, why: string | null) {
   if (why) span.setAttribute("said.kept_why", why);
 }
 
+// "c should not care about a bad sender"
+const SIGN_IN = "/laye/passkey/signin/";
+
+// 「[Opus 5.6] What the Worker says of a sign-in without waking C: one begun for the passkeys the browser」
+// 「[Opus 5.6] names, the way to the page for whom mycelia sent, and no to what no laye began or signed.」
+// 「[Opus 5.6] Null is C's to say.」
+async function signingIn(request: Request, env: Env, url: URL): Promise<Response | null> {
+  const { PASSKEYS_OF: of, PASSKEYS_AT: at, C_KEY: key, SESSIONS_FROM: behind } = env;
+  const { pathname: path, searchParams: asked } = url;
+  if (!of || !at) return null;
+  const no = (status: number, error: string) => Response.json({ error }, { status });
+  if (path === `${SIGN_IN}begin`) {
+    const begun = AtC.begun(await request.clone().text(), of, at, key);
+    return begun ? new Response(begun, { headers: { "Content-Type": "application/json" } }) : null;
+  }
+  if (path === `${SIGN_IN}finish`) {
+    const why = AtC.no_sign_in(await request.clone().text(), of, at, key, behind);
+    return why ? no(401, why) : null;
+  }
+  if (path === "/laye/door/home") {
+    const door = asked.get("door") ?? "";
+    const journey = AtC.journey(door, key);
+    if (!journey) return no(401, `laye sends nobody back to "${door}"`);
+    return new Response(null, { status: 302, headers: { Location: "/door", "Set-Cookie": journey } });
+  }
+  if (path === "/laye/passkey/me" || path === "/laye/door/send" || path === "/laye/door/home/result") {
+    const why = AtC.nobodys(path, request.headers.get("Cookie") ?? "", asked.get("home") ?? "", key, behind);
+    return why ? no(path === "/laye/door/home/result" ? 404 : 401, why) : null;
+  }
+  return null;
+}
+
 async function answer(request: Request, env: Env): Promise<Response> {
   const kept = keptBy(env);
   const url = new URL(request.url);
@@ -231,6 +268,9 @@ async function answer(request: Request, env: Env): Promise<Response> {
   // 「[Fable 5.2] At laye's own name C stands in front: what it does not answer itself」
   // 「[Fable 5.2] goes on, as it came, to the laye that name's record points at.」
   const peer = env.PEER.get(env.PEER.idFromName(env.NAME));
+  // 「[Opus 5.6] At C's own name too: there it is asked by the CFLaye in front of it (src/front.ts inTurn).」
+  const signsIn = AtC.at_c(request.method, url.pathname) ? await signingIn(request, env, url) : null;
+  if (signsIn) return signsIn;
   if (handedOn(url, env.LAYE)) {
     const here: Asks = (asked) => peer.fetch(asked);
     const { NEXT, NEXT_AT } = env;
