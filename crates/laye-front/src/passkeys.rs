@@ -356,7 +356,7 @@ impl Passkeys {
         Ok(these)
     }
 
-    /// The passkey answered, and what admitted its person asked again. Answered with their
+    /// 「[Opus 5.6] The passkey answered, and what admitted its person asked again. Answered with their」
     /// 「[Fable 5.2] session, and the passkey as kept.」
     pub async fn sign_in_finish(
         &self,
