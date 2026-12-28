@@ -479,7 +479,7 @@ pub async fn session_as<S: Store>(kept: &S, passkey: &passkeys::Passkey, laye: &
     if answer.session.is_none() {
         return answer;
     }
-    match passkeys::session_of(&id, &passkey.person, &passkey.level, laye, key, now, passkeys::SESSION_LIFE) {
+    match passkeys::session_of(&id, &passkey.person, &passkey.level, "", laye, key, now, passkeys::SESSION_LIFE) {
         Ok(session) => answer.session = Some(session),
         Err(why) => return passkeys::refused(500, format!("the session was not signed: {why}")),
     }
@@ -1485,6 +1485,8 @@ mod tests {
                 route: person.into(),
                 level: "USER".into(),
                 until: NOW + 600,
+                key: String::new(),
+                at: 0,
             };
             let Answer::Said(200, shown) =
                 person_answer(&held, Asked::Collected, &who, b"", NOW).await

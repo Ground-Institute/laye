@@ -317,6 +317,23 @@ impl Invitations {
         })
     }
 
+    // "delete account"
+    /// 「[Opus 5.6] One who deletes their account leaves: no invitation lets any of their accounts be in from then on,」
+    /// 「[Opus 5.6] as if each was kicked. A new invitation lets them in as anybody.」
+    pub(crate) fn left(&self, accounts: &[String], now: u64) -> Result<(), String> {
+        self.change(|all| {
+            for inv in all.iter_mut() {
+                for seat in inv.claimed.iter_mut().filter(|c| accounts.contains(&c.account)) {
+                    seat.kicked_at.get_or_insert(now);
+                }
+                if inv.accepted_by.as_ref().is_some_and(|by| accounts.contains(by)) {
+                    inv.kicked_at.get_or_insert(now);
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// The account an invitation lets in among the bindings presented, which
     /// is from then on the one that invitation is for.
     /// 「[Fable 5.2] One who claimed a link before comes in by the account alone. A link's」

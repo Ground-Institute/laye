@@ -175,7 +175,7 @@ mod tests {
     const NOW: u64 = 1_798_480_000;
 
     fn signed_in() -> Who {
-        Who { person: "sbvh".into(), route: "github:1".into(), level: "ROOT".into(), until: 0 }
+        Who { person: "sbvh".into(), route: "github:1".into(), level: "ROOT".into(), until: 0, key: String::new(), at: 0 }
     }
 
     #[test]

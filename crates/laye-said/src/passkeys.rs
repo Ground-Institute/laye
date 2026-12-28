@@ -505,6 +505,7 @@ fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String
         &kept.person,
         &kept.person,
         &kept.level,
+        "",
         laye,
         key,
         now,
@@ -529,10 +530,12 @@ pub fn cookie(session: Option<&str>) -> String {
 /// 「[Opus 5.6] A session for person at level: what a passkey's yes gets, and what laye's」
 /// 「[Opus 5.6] app gets for its key and the account it is bound to (lib.rs, APP_SESSION).」
 /// 「[Opus 5.5] `person` is the id of their User, and `route` is what they came in by.」
+/// 「[Opus 5.6] `by_key` is the did:key that signed in, empty for a passkey's.」
 pub fn session_of(
     person: &str,
     route: &str,
     level: &str,
+    by_key: &str,
     laye: &str,
     key: &Keypair,
     now: u64,
@@ -546,7 +549,7 @@ pub fn session_of(
             aud: vec![crate::sessions::SESSION_AUD.into()],
             exp: now + life,
             iat: now,
-            jti: jwt::fresh_jti(),
+            jti: crate::sessions::named_by(by_key, &jwt::fresh_jti()),
             label: level.to_string(),
             route: route.to_string(),
         },

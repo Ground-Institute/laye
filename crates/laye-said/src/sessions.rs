@@ -23,6 +23,9 @@ pub struct Who {
     pub route: String,
     pub level: String,
     pub until: u64,
+    /// 「[Opus 5.6] The key that signed in, empty where the session does not say one, and when it was issued.」
+    pub key: String,
+    pub at: u64,
 }
 
 /// 「[Opus 5.5] Who a passkey session is, when `laye` issued it and it still lasts.」
@@ -35,6 +38,17 @@ pub fn who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
 pub fn door_who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
     door_person_of(token, laye, now)?;
     read_who(token)
+}
+
+// "a user is allowed to log out a session from there"
+/// 「[Opus 5.6] The id of a session a key signed in for: the key, and what makes the session one of its own.」
+pub fn named_by(key: &str, fresh: &str) -> String {
+    if key.is_empty() { fresh.to_string() } else { format!("{key}/{fresh}") }
+}
+
+/// 「[Opus 5.6] The key a session's id names, empty where it names none.」
+fn by_key(jti: &str) -> &str {
+    jti.split_once('/').map_or("", |(key, _)| key)
 }
 
 /// 「[Opus 5.6] Who a session is, when any of these layes issued it: read for each in turn, and why not is」
@@ -62,6 +76,8 @@ fn read_who(token: &str) -> Result<Who, String> {
         route,
         level: claims.label,
         until: claims.exp,
+        key: by_key(&claims.jti).to_string(),
+        at: claims.iat,
     })
 }
 
@@ -117,7 +133,7 @@ mod tests {
         let (q, c, other) = (laye_me::fresh(), laye_me::fresh(), laye_me::fresh());
         let did = |key: &laye_me::Keypair| laye_me::didkey::encode(&key.public().try_into_ed25519().unwrap().to_bytes());
         let session = |key: &laye_me::Keypair| {
-            crate::passkeys::session_of("sbvh", "github:1", ROOT, &did(key), key, 100, 60).unwrap()
+            crate::passkeys::session_of("sbvh", "github:1", ROOT, "", &did(key), key, 100, 60).unwrap()
         };
         let taken = [did(&q), did(&c)];
         for key in [&q, &c] {
