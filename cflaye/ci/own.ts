@@ -154,9 +154,9 @@ try {
   // 「[Opus 5.6] With no laye behind it, a person signs in at C with their passkey, and their session is C's own.」
   const id = Buffer.from("this device").toString("base64url");
   const passkey = generateKeyPairSync("ed25519");
-  const letIn = (ids: string[]) => {
+  const letIn = (ids: string[], by = signsIn, want = 200) => {
     const kept = { person: "github:1", level: "ROOT", alg: -8, public_key: passkey.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64"), sign_count: 0, owners: [], rp_id: LAYE, by: signsIn.did, at: 1, shown: { name: "Alice", picture: "", account: "alice" } };
-    return ask("who signs in here", "/laye/kept/let-in", post(signed(person), JSON.stringify(Object.fromEntries(ids.map((one) => [one, kept])))));
+    return ask("who signs in here", "/laye/kept/let-in", post(signed(by), JSON.stringify(Object.fromEntries(ids.map((one) => [one, kept])))), want);
   };
   const answers = (challenge: string) => {
     const client = JSON.stringify({ type: "webauthn.get", challenge, origin: `https://${LAYE}` });
@@ -173,6 +173,9 @@ try {
     if (answered.status !== want) throw new Error(`a sign-in wanted ${want}, and was answered ${answered.status}`);
     return answered.headers.get("Set-Cookie")?.split(";")[0]?.split("=")[1] ?? "";
   };
+  // 「[Opus 5.6] A key that admits agents is held by agents: it says nothing of who a person is.」
+  await letIn([id], person, 403);
+  await letIn([id], slate, 403);
   await letIn([id]);
   const all = await begin([]);
   if (all.allowCredentials[0]?.id !== id) throw new Error("C does not say which passkeys sign in here");

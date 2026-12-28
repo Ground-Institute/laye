@@ -1,5 +1,5 @@
-//! The door mycelia holds the person's session through, as QNTX's way home
-//! from a door (server/auth/homeward.go), at laye.
+//! 「[Opus 5.6] The door mycelia holds the person's session through, as QNTX's way home」
+//! 「[Opus 5.6] from a door (server/auth/homeward.go), at laye.」
 
 // "it needs to move to laye anyways"
 // "ag's presses go to laye, through a laye door for mycelia."
@@ -23,8 +23,8 @@ use crate::begun::{self, Begun};
 use crate::sessions::{DOOR_AUD, Who};
 use crate::{Op, Stays, Store, jwt};
 
-/// The doors laye sends a person back to: mycelia's, as QNTX's am.toml names
-/// it in `auth.rp_origins`.
+/// 「[Opus 5.6] The doors laye sends a person back to: mycelia's, as QNTX's am.toml names」
+/// 「[Opus 5.6] it in `auth.rp_origins`.」
 pub const DOORS: [&str; 1] = ["mycelia://door"];
 
 // "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
@@ -33,21 +33,21 @@ pub const DOORS: [&str; 1] = ["mycelia://door"];
 /// 「[Fable 5.2] (Ground-Institute/laye.ground.institute, invitation/door.html).」
 pub const PAGE: &str = "/door";
 
-/// The cookie holding a journey's ticket while the passkey is done.
+/// 「[Opus 5.6] The cookie holding a journey's ticket while the passkey is done.」
 pub const COOKIE: &str = "laye_door";
 
-/// How long a door's session lasts: as long as the node's door session
-/// (`session_expiry_hours = 168` in q's and l's am.toml).
+/// 「[Opus 5.6] How long a door's session lasts: as long as the node's door session」
+/// 「[Opus 5.6] (`session_expiry_hours = 168` in q's and l's am.toml).」
 pub const LIFE: u64 = 168 * 3600;
 
-/// How long a journey waits for the passkey and for its door: ten minutes, as QNTX's homewardTTL.
+/// 「[Opus 5.6] How long a journey waits for the passkey and for its door: ten minutes, as QNTX's homewardTTL.」
 pub const JOURNEY: u64 = 600;
 
 /// 「[Opus 5.6] The session held for a door: `/door/<its ticket's nonce>`. Collected, it is held empty until」
 /// 「[Opus 5.6] the ticket is over, so the ticket is spent once.」
 pub const HELD: &str = "/door/";
 
-/// What a door collects: the session, whose it is, and until when.
+/// 「[Opus 5.6] What a door collects: the session, whose it is, and until when.」
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Collected {
     pub token: String,
@@ -66,7 +66,7 @@ pub fn cookie(ticket: Option<&str>) -> String {
     format!("{COOKIE}={ticket}; Path=/laye; HttpOnly; Secure; SameSite=Lax; Max-Age={lasts}")
 }
 
-/// A journey home from `door`: the ticket the browser carries.
+/// 「[Opus 5.6] A journey home from `door`: the ticket the browser carries.」
 pub fn open(key: &Keypair, door: &str, now: u64) -> Result<String, String> {
     if !DOORS.contains(&door) {
         return Err(format!("laye sends nobody back to {door:?}"));
@@ -86,8 +86,8 @@ pub fn opened(ticket: &str, begun_by: &[String], now: u64) -> Result<(&'static s
     Err(why)
 }
 
-/// The person signed in on the journey `ticket`: a session for its door is
-/// held, and where the browser goes back to is answered.
+/// 「[Opus 5.6] The person signed in on the journey `ticket`: a session for its door is」
+/// 「[Opus 5.6] held, and where the browser goes back to is answered.」
 pub async fn send<K: Store>(
     kept: &K,
     ticket: &str,
@@ -124,7 +124,7 @@ pub async fn send<K: Store>(
     }
 }
 
-/// The door collecting its session, once: only the door the journey began at.
+/// 「[Opus 5.6] The door collecting its session, once: only the door the journey began at.」
 pub async fn collect<K: Store>(
     kept: &K,
     ticket: &str,
