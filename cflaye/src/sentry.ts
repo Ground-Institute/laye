@@ -33,6 +33,11 @@ type Env = {
   NEXT?: Fetcher;
   NEXT_AT?: string;
   SIGNED_AT_TOO?: string;
+  // 「[Opus 5.6] Set where people sign in here too (src/lib.rs PASSKEYS_OF).」
+  PASSKEYS_OF?: string;
+  PASSKEYS_AT?: string;
+  C_KEY: string;
+  SESSIONS_FROM: string;
   // 「[Opus 5.6] "yes" where this is a person's own laye (src/lib.rs KEEPS_OWN).」
   KEEPS_OWN?: string;
   NODE?: string;
@@ -224,6 +229,23 @@ function keptAt(where: string, why: string | null) {
   if (why) span.setAttribute("said.kept_why", why);
 }
 
+// "c should not care about a bad sender"
+const SIGN_IN = "/laye/passkey/signin/";
+const bodyOf = async (request: Request, path: string): Promise<string> => (path.startsWith(SIGN_IN) ? request.clone().text() : "");
+
+// 「[Opus 5.6] What the Worker says of a sign-in without waking C: one begun for the passkeys the browser」
+// 「[Opus 5.6] names, and no to an answer to one nobody began. Null is C's to say.」
+function signingIn(env: Env, path: string, body: string): Response | null {
+  const { PASSKEYS_OF: of, PASSKEYS_AT: at } = env;
+  if (!of || !at || !path.startsWith(SIGN_IN)) return null;
+  if (path === `${SIGN_IN}begin`) {
+    const begun = AtC.begun(body, of, at, env.C_KEY);
+    return begun ? new Response(begun, { headers: { "Content-Type": "application/json" } }) : null;
+  }
+  const why = AtC.no_sign_in(body, of, at, env.C_KEY, env.SESSIONS_FROM);
+  return why ? Response.json({ error: why }, { status: 401 }) : null;
+}
+
 async function answer(request: Request, env: Env): Promise<Response> {
   const kept = keptBy(env);
   const url = new URL(request.url);
@@ -257,6 +279,8 @@ async function answer(request: Request, env: Env): Promise<Response> {
     // 「[Opus 5.5] hold goes on as it came, its body read once by C and once there.」
     if (AtC.at_c(request.method, url.pathname)) {
       const asIt = request.clone();
+      const signsIn = signingIn(env, url.pathname, await bodyOf(request, url.pathname));
+      if (signsIn) return signsIn;
       const once = remembersNotHeld(url, request.method);
       if (once && notHeld.has(url.href)) return fetch(handedOnByC(asIt));
       const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));

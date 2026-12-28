@@ -296,13 +296,8 @@ pub fn is_to_one_begun(body: &[u8], at: &PasskeysAt, begun_by: &[String], now: u
 /// sign-in whose allow list names neither internal nor hybrid to its
 /// security-key stack (QNTX credentials.go).
 pub async fn begin<K: Store>(kept: &K, at: &PasskeysAt, key: &Keypair, body: &[u8], now: u64) -> Answer {
-    #[derive(Deserialize, Default)]
-    struct Named {
-        #[serde(default)]
-        ids: Vec<String>,
-    }
-    let asked: Named = serde_json::from_slice(body).unwrap_or_default();
-    let ids = if asked.ids.is_empty() {
+    let named = named_in(body);
+    let ids = if named.is_empty() {
         match kept.under(PASSKEYS).await {
             Ok(all) => all
                 .into_iter()
@@ -311,8 +306,24 @@ pub async fn begin<K: Store>(kept: &K, at: &PasskeysAt, key: &Keypair, body: &[u
             Err(why) => return refused(503, why),
         }
     } else {
-        asked.ids
+        named
     };
+    begin_for(&ids, at, key, now)
+}
+
+/// 「[Opus 5.6] The passkeys this browser says it made. Named, a sign-in begins without what is kept being」
+/// 「[Opus 5.6] read, so C sleeps on.」
+pub fn named_in(body: &[u8]) -> Vec<String> {
+    #[derive(Deserialize, Default)]
+    struct Named {
+        #[serde(default)]
+        ids: Vec<String>,
+    }
+    serde_json::from_slice::<Named>(body).unwrap_or_default().ids
+}
+
+/// 「[Opus 5.6] A sign-in begun for these passkeys.」
+pub fn begin_for(ids: &[String], at: &PasskeysAt, key: &Keypair, now: u64) -> Answer {
     let allowed: Vec<serde_json::Value> = ids
         .iter()
         .filter(|id| B64URL.decode(id.as_bytes()).is_ok())
@@ -334,7 +345,6 @@ pub async fn begin<K: Store>(kept: &K, at: &PasskeysAt, key: &Keypair, body: &[u
         session: None,
     }
 }
-
 
 /// The passkey answered, checked against what laye keeps of it, and what
 /// admitted its person asked again: the passkey as kept, else why not.
@@ -495,6 +505,15 @@ fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String
         now,
         SESSION_LIFE,
     )
+}
+
+/// The cookie a person's session is carried in.
+pub const SESSION_COOKIE: &str = "laye_person";
+
+/// 「[Opus 5.6] The cookie that carries a session, or, with none, the one that takes it away.」
+pub fn cookie(session: Option<&str>) -> String {
+    let (session, lasts) = session.map_or(("", 0), |session| (session, SESSION_LIFE));
+    format!("{SESSION_COOKIE}={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={lasts}")
 }
 
 /// A session for person at level: what a passkey's yes gets, and what laye's

@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::etcd::{Etcd, Op, Stays};
 pub use laye_said::passkeys::{
-    Answer, PASSKEYS, Passkey, PasskeysAt, SESSION_LIFE, session_of,
+    Answer, PASSKEYS, Passkey, PasskeysAt, SESSION_COOKIE, SESSION_LIFE, session_of,
 };
 use laye_said::passkeys::{
     ATTESTED, CEREMONY_LIFE, EDDSA, ES256, auth_data, client_data, field, for_us, owner_of,
@@ -39,8 +39,6 @@ pub const PEOPLE: &str = "/people/";
 /// "My phone?"
 /// "Like a week"
 pub const APP_SESSION_LIFE: u64 = 7 * 24 * 3600;
-/// The cookie a person's session is carried in.
-pub const SESSION_COOKIE: &str = "laye_person";
 /// What a person is shown as, as the provider showed them when they proved
 /// their account (QNTX `/auth/binding/result`): their name, their picture,
 /// and the account it came from.

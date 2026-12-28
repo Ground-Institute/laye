@@ -611,19 +611,7 @@ fn door_cookie(ticket: Option<&str>) -> String {
     }
 }
 
-fn session_cookie(token: Option<&str>) -> String {
-    match token {
-        Some(token) => format!(
-            "{}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={}",
-            passkeys::SESSION_COOKIE,
-            passkeys::SESSION_LIFE
-        ),
-        None => format!(
-            "{}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
-            passkeys::SESSION_COOKIE
-        ),
-    }
-}
+use laye_said::passkeys::cookie as session_cookie;
 
 /// laye's page for a person, and what it asks: their passkeys and their
 /// session, at laye's own name and at every origin its passkeys answer at.
