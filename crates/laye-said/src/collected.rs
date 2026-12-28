@@ -774,6 +774,22 @@ impl Collected {
             0
         }
     }
+
+    /// 「[Opus 5.6] What goes once it is due, by id. An approval waits on the person's」
+    /// 「[Opus 5.6] answer, and is never released for being due: what goes is the rest.」
+    fn go_by_themselves(&self) -> Vec<String> {
+        self.waiting
+            .iter()
+            .filter(|s| !s.approval() && s.missed.is_empty())
+            .map(|s| s.id.clone())
+            .collect()
+    }
+
+    /// 「[Opus 5.6] When something of it goes by itself. None where nothing of it does.」
+    pub fn next_goes(&self) -> Option<u64> {
+        let due = self.due_at();
+        (due > 0 && !self.go_by_themselves().is_empty()).then_some(due)
+    }
 }
 
 // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
@@ -925,6 +941,7 @@ pub struct Collections<'a, K: Store> {
 }
 
 /// What a person does to what waits for an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Delivered now: the ids among it, or all; as the person wrote it, or as
     /// laye puts it together.
@@ -2062,40 +2079,42 @@ impl<K: Store> Collections<'_, K> {
             }
         };
         for held in all {
-            let due = held.due_at();
-            if due == 0 || now < due {
-                continue;
-            }
-            // An approval waits on the person's answer, and is never
-            // released for being due: what goes is the rest.
-            let ids: Vec<String> = held
-                .waiting
-                .iter()
-                .filter(|s| !s.approval() && s.missed.is_empty())
-                .map(|s| s.id.clone())
-                .collect();
-            if ids.is_empty() {
-                continue;
-            }
-            let release = Act::Release {
-                ids,
-                says: None,
-                into: None,
-            };
-            // One kept before a collection was its own has no id: it is
-            // taken apart, and what was due of it goes by what it is.
-            let collection = (!held.id.is_empty()).then_some(held.id.as_str());
-            if let Err(failure) = self
-                .act(&held.did, collection, &release, By::due(), now)
-                .await
-            {
-                // Kept with what waits, as QNTX keeps a failure (failedToDeliver).
-                let why = format!("{}: {}", failure.title(), failure.why());
-                failed.push(format!("{}: {why}", held.to));
-                self.failed(&held.did, &held.id, &why, now).await;
+            if let Err(why) = self.deliver_if_due(&held, now).await {
+                failed.push(why);
             }
         }
         failed
+    }
+
+    // "It releases by itself. Everything A said reaches agent B."
+    /// 「[Opus 5.6] The one collection, delivered where it is due now. Whether it was, or why it was not.」
+    pub async fn deliver_if_due(&self, held: &Collected, now: u64) -> Result<bool, String> {
+        let due = held.due_at();
+        if due == 0 || now < due {
+            return Ok(false);
+        }
+        let ids = held.go_by_themselves();
+        if ids.is_empty() {
+            return Ok(false);
+        }
+        let release = Act::Release {
+            ids,
+            says: None,
+            into: None,
+        };
+        // 「[Opus 5.6] One kept before a collection was its own has no id: it is」
+        // 「[Opus 5.6] taken apart, and what was due of it goes by what it is.」
+        let collection = (!held.id.is_empty()).then_some(held.id.as_str());
+        if let Err(failure) = self
+            .act(&held.did, collection, &release, By::due(), now)
+            .await
+        {
+            // 「[Opus 5.6] Kept with what waits, as QNTX keeps a failure (failedToDeliver).」
+            let why = format!("{}: {}", failure.title(), failure.why());
+            self.failed(&held.did, &held.id, &why, now).await;
+            return Err(format!("{}: {why}", held.to));
+        }
+        Ok(true)
     }
 
     async fn failed(&self, did: &str, id: &str, why: &str, now: u64) {

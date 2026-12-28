@@ -50,6 +50,11 @@ fn now() -> u64 {
     (js_sys::Date::now() / 1000.0) as u64
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn now_ms() -> u64 {
+    js_sys::Date::now() as u64
+}
+
 impl<R: Rows> Store for Kept<R> {
     async fn get(&self, key: &str) -> Result<Option<Kv>, String> {
         let now = now();
@@ -157,7 +162,7 @@ impl Held {
 }
 
 /// 「[Opus 5.6] How often C takes out what is over, in milliseconds: an hour.」
-const TAKEN_OUT_EVERY: i64 = 3_600_000;
+const TAKEN_OUT_EVERY: u64 = 3_600_000;
 
 // "almost c down"
 /// 「[Opus 5.6] The most rows C reads, and so takes out, each time it wakes for it. Cloudflare's free plan」
@@ -174,11 +179,20 @@ pub struct Pass {
     pub out: usize,
     /// 「[Opus 5.6] Whether it left a row that ends.」
     ends: bool,
+    /// 「[Opus 5.6] When the last page was read, in milliseconds since 1970: C also wakes for what is due」
+    /// 「[Opus 5.6] (src/said.rs deliver_own_due), and reads no page sooner for it.」
+    #[serde(default)]
+    at: u64,
 }
 
 impl Pass {
     pub fn is_whole(&self) -> bool {
         self.after.is_empty()
+    }
+
+    /// 「[Opus 5.6] Milliseconds until the next page may be read. 0 is now.」
+    fn rests(&self, now: u64) -> u64 {
+        (self.at + TAKEN_OUT_EVERY).saturating_sub(now)
     }
 }
 
@@ -213,7 +227,14 @@ impl InStorage {
     /// 「[Opus 5.6] again until the pass is whole, and while a row is left that ends, so a C nothing is said」
     /// 「[Opus 5.6] to sleeps.」
     pub async fn take_out_over(&self) -> Result<Pass, String> {
-        let pass = without_over(self, self.pass().await?, now()).await?;
+        let so_far = self.pass().await?;
+        let rests = so_far.rests(now_ms());
+        if rests > 0 {
+            self.wakes_by(now_ms() + rests).await?;
+            return Ok(so_far);
+        }
+        let mut pass = without_over(self, so_far, now()).await?;
+        pass.at = now_ms();
         self.0
             .put(PASS, &pass)
             .await
@@ -235,14 +256,22 @@ impl InStorage {
     }
 
     async fn ask_for_alarm(&self) -> Result<(), String> {
+        self.wakes_by(now_ms() + TAKEN_OUT_EVERY).await
+    }
+
+    /// 「[Opus 5.6] C wakes at `at`, in milliseconds since 1970, or sooner where it already does: a Durable」
+    /// 「[Opus 5.6] Object has one alarm, for all that C wakes for.」
+    pub async fn wakes_by(&self, at: u64) -> Result<(), String> {
         let asked = self.0.get_alarm().await;
-        if asked.map_err(|e| format!("whether C wakes to take out what is over was not read: {e}"))?.is_some() {
+        let asked = asked.map_err(|e| format!("when C wakes was not read: {e}"))?;
+        if asked.is_some_and(|sooner| u64::try_from(sooner).is_ok_and(|sooner| sooner <= at)) {
             return Ok(());
         }
+        let from_now = i64::try_from(at.saturating_sub(now_ms())).unwrap_or(i64::MAX);
         self.0
-            .set_alarm(TAKEN_OUT_EVERY)
+            .set_alarm(from_now)
             .await
-            .map_err(|e| format!("C was not asked to wake to take out what is over: {e}"))
+            .map_err(|e| format!("C was not asked to wake: {e}"))
     }
 
     /// 「[Opus 5.6] What storage lists, as rows.」
@@ -445,6 +474,12 @@ pub(crate) mod tests {
         assert_eq!(left, ["/names/slate", "/seen/later", "/tasks/1"]);
         let again = without_over(&kept.0, whole, now()).await.unwrap();
         assert_eq!((again.read, again.out), (3, 0), "the next pass begins at the first key");
+
+        // 「[Opus 5.6] Woken for what is due, C reads no page before its time.」
+        assert_eq!(Pass::default().rests(1_796_000_000_000), 0, "a C that never read a page reads one");
+        let read = Pass { at: 1_796_000_000_000, ..again };
+        assert_eq!(read.rests(1_796_000_000_000), 3_600_000);
+        assert_eq!(read.rests(1_796_003_600_000), 0);
     }
 
     // "can't we have it work in a way that we dont need to build the same parser twice?"

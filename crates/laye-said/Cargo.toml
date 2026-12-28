@@ -19,6 +19,10 @@ chrono-tz = { version = "=0.10.4", default-features = false }
 # 「[Opus 5.5] A signature a request carries (jwt.rs): EdDSA by the key its did:key names.」
 base64 = "=0.22.1"
 libp2p-identity = { version = "=0.2.14", features = ["ed25519"] }
+# 「[Opus 5.6] A passkey signs with ES256 where its device has no EdDSA (passkeys.rs).」
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "std"] }
+# 「[Opus 5.6] A passkey a browser made says what it is in CBOR (made.rs).」
+ciborium = "=0.2.2"
 thiserror.workspace = true
 
 # 「[Opus 5.5] rand 0.8 draws from getrandom 0.2, which reaches crypto.getRandomValues on」

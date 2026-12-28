@@ -30,6 +30,31 @@ const ALONE: &str = "x-c-alone";
 /// 「[Fable 5.2] On C's answer to a send it kept: why it was C's to keep (src/said.rs between).」
 const KEPT_WHY: &str = "x-c-kept-why";
 
+// "yeah, but the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+/// 「[Opus 5.6] Set in a deployment's wrangler.jsonc where it is a person's own laye: what one of their agents」
+/// 「[Opus 5.6] says to another is kept here, and is asked of no laye behind it.」
+const KEEPS_OWN: &str = "KEEPS_OWN";
+
+/// 「[Opus 5.6] The person's zone: what is due in their night goes in their morning (laye-said, wakes_at).」
+const NIGHT_ZONE: &str = "NIGHT_ZONE";
+
+/// 「[Opus 5.6] How long what an agent says waits, in seconds, where the person sets it. Unset, it is laye's own.」
+const WAIT_SECONDS: &str = "WAIT_SECONDS";
+
+// "and users and login"
+/// 「[Opus 5.6] Set where people sign in at this laye too: the relying party their passkeys are made for, and」
+/// 「[Opus 5.6] the origins that ask for one, as laye.toml names them. Unset, the laye behind it signs them in.」
+const PASSKEYS_OF: &str = "PASSKEYS_OF";
+const PASSKEYS_AT: &str = "PASSKEYS_AT";
+// "I should be running on my laye, me being myself as my own operator with my own agents."
+/// 「[Opus 5.6] The name a person's own laye signs its operator in at by itself, with a passkey made for it.」
+const OWN_NAME: &str = "OWN_NAME";
+/// 「[Opus 5.6] Who operates it, as another laye shows them.」
+const OPERATOR: &str = "OPERATOR";
+
+/// 「[Opus 5.6] Where a press was made, as the laye that holds the phone says it: the island.」
+const PRESSED_ON: &str = "x-laye-pressed-on";
+
 const IDENTIFY: &str = "/laye/1.0.0";
 
 // "but these are' layes' what  if laye adds another one"
@@ -54,6 +79,87 @@ impl AtC {
             .ok()
             .map(|claims| claims.iss)
     }
+
+    // "c should not care about a bad sender"
+    /// 「[Opus 5.6] Why an answer to a sign-in is none C or the laye behind it began, by its challenge」
+    /// 「[Opus 5.6] alone: refused here, C is not woken for it.」
+    pub fn no_sign_in(body: &str, origin: &str, of: &str, at: &str, own_name: &str, c_key: &str, behind: &str) -> Option<String> {
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let own = match own_of(c_key) {
+            Ok(own) => own,
+            Err(why) => return Some(why),
+        };
+        let (at, by) = asked_at(origin, of, at, own_name, &own.did, behind);
+        laye_said::passkeys::is_to_one_begun(body.as_bytes(), &at, &by, now).err()
+    }
+
+    /// 「[Opus 5.6] A journey from mycelia's door, begun: the cookie that carries it. None for a door laye sends」
+    /// 「[Opus 5.6] nobody back to.」
+    pub fn journey(door: &str, own_name: &str, c_key: &str) -> Option<String> {
+        let own = own_of(c_key).ok()?;
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let ticket = laye_said::door::open(&own.keypair, &doors_of(own_name), door, now).ok()?;
+        Some(laye_said::door::cookie(Some(&ticket)))
+    }
+
+    /// 「[Opus 5.6] Why a request on the way to being signed in is nobody's, by what it carries alone: a session」
+    /// 「[Opus 5.6] or a journey no laye taken here signed. C is not woken for it.」
+    pub fn nobodys(path: &str, cookies: &str, ticket: &str, own_name: &str, c_key: &str, behind: &str) -> Option<String> {
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let own = match own_of(c_key) {
+            Ok(own) => own,
+            Err(why) => return Some(why),
+        };
+        let taken = layes(&own.did, behind);
+        if path == "/laye/door/home/result" {
+            let to = doors_of(own_name);
+            return laye_said::door::opened(ticket, &laye_said::door::Doors { to: &to, begun_by: &taken }, now).err();
+        }
+        said::who_in_cookies(cookies, &taken, now).err()
+    }
+
+    /// 「[Opus 5.6] A sign-in begun for the passkeys the browser says are its own. None when it names none:」
+    /// 「[Opus 5.6] then C says which there are.」
+    pub fn begun(body: &str, origin: &str, of: &str, at: &str, own_name: &str, c_key: &str) -> Option<String> {
+        let ids = laye_said::passkeys::named_in(body.as_bytes());
+        if ids.is_empty() {
+            return None;
+        }
+        let own = own_of(c_key).ok()?;
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let begun = laye_said::passkeys::begin_for(&ids, &asked_at(origin, of, at, own_name, &own.did, "").0, &own.keypair, now);
+        (begun.status == 200).then(|| begun.body.to_string())
+    }
+}
+
+fn listed(these: &str) -> Vec<String> {
+    these.split(',').map(str::trim).filter(|one| !one.is_empty()).map(str::to_string).collect()
+}
+
+fn passkeys_at(of: &str, at: &str) -> laye_said::passkeys::PasskeysAt {
+    laye_said::passkeys::PasskeysAt { rp_id: of.to_string(), origins: listed(at) }
+}
+
+/// 「[Opus 5.6] Where a person signs in, by the origin that asks, and whose sign-ins are taken there: at this」
+/// 「[Opus 5.6] laye's own name its own passkeys and nobody else's word, else those of the laye it is asked through.」
+fn asked_at(origin: &str, of: &str, at: &str, own_name: &str, own: &str, behind: &str) -> (laye_said::passkeys::PasskeysAt, Vec<String>) {
+    // 「[Opus 5.6] By its name alone: the origin whole is under the passkey's signature, and read there.」
+    let from = worker::Url::parse(origin).ok().and_then(|url| url.host_str().map(str::to_string));
+    if !own_name.is_empty() && from.as_deref() == Some(own_name) {
+        return (passkeys_at(own_name, &format!("https://{own_name}")), vec![own.to_string()]);
+    }
+    (passkeys_at(of, at), layes(own, behind))
+}
+
+/// 「[Opus 5.6] The doors a person is sent back to: mycelia's, and this laye's own.」
+fn doors_of(own_name: &str) -> Vec<String> {
+    let own = (!own_name.is_empty()).then(|| laye_said::own::door_of(own_name));
+    laye_said::door::mycelias().into_iter().chain(own).collect()
+}
+
+/// 「[Opus 5.6] Whose sessions and sign-ins are taken here: C's own, and those of the laye behind it.」
+fn layes(own: &str, behind: &str) -> Vec<String> {
+    std::iter::once(own.to_string()).chain(listed(behind)).collect()
 }
 
 /// 「[Opus 5.5] Where a signature is taken for: laye's name, and each a laye in front of a node」
@@ -113,23 +219,27 @@ fn keep(recent: &Recent, line: String) {
     held.push_back(line);
 }
 
+/// 「[Opus 5.6] Who a laye is, by its key: the same in the Worker and in its Durable Object.」
+fn own_of(c_key: &str) -> std::result::Result<Own, String> {
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(c_key.trim())
+        .map_err(|e| format!("C_KEY is not base64: {e}"))?;
+    let keypair = laye_me::load(&key).map_err(|e| format!("C_KEY is not a laye key: {e}"))?;
+    let did = keypair
+        .public()
+        .try_into_ed25519()
+        .map(|public| laye_me::didkey::encode(&public.to_bytes()))
+        .map_err(|e| format!("C_KEY is not an ed25519 key: {e}"))?;
+    Ok(Own {
+        peer: keypair.public().to_peer_id().to_string(),
+        keypair,
+        did,
+    })
+}
+
 impl Peer {
     fn own(&self) -> Result<Own> {
-        let key = base64::engine::general_purpose::STANDARD
-            .decode(self.env.secret("C_KEY")?.to_string().trim())
-            .map_err(|e| worker::Error::RustError(format!("C_KEY is not base64: {e}")))?;
-        let keypair = laye_me::load(&key)
-            .map_err(|e| worker::Error::RustError(format!("C_KEY is not a laye key: {e}")))?;
-        let did = keypair
-            .public()
-            .try_into_ed25519()
-            .map(|public| laye_me::didkey::encode(&public.to_bytes()))
-            .map_err(|e| worker::Error::RustError(format!("C_KEY is not an ed25519 key: {e}")))?;
-        Ok(Own {
-            peer: keypair.public().to_peer_id().to_string(),
-            keypair,
-            did,
-        })
+        own_of(&self.env.secret("C_KEY")?.to_string()).map_err(worker::Error::RustError)
     }
 
     /// 「[Opus 5.6] The peer, started when somebody dials and nobody was connected.」
@@ -175,10 +285,14 @@ impl Peer {
     /// 「[Opus 5.5] What a session says at laye's name, answered by C from what it keeps,」
     /// 「[Opus 5.5] or handed on to the laye behind C.」
     async fn said(&self, req: &mut Request, asked: said::Asked<'_>) -> Result<Response> {
-        let did = match self.own() {
-            Ok(own) => own.did,
+        let own = match self.own() {
+            Ok(own) => own,
             Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
         };
+        if let said::Asked::SignIn(asked) = asked {
+            return self.signing_in(req, &own, asked).await;
+        }
+        let did = own.did;
         let kept = kept::Kept(kept::InStorage(self.state.storage()));
         let too = self.env.var("SIGNED_AT_TOO").map(|t| t.to_string()).unwrap_or_default();
         let origins = signed_at(&self.env.var("LAYE")?.to_string(), &too);
@@ -194,8 +308,8 @@ impl Peer {
             else {
                 return handed_on("1");
             };
-            let from = self.env.var("SESSIONS_FROM")?.to_string();
-            let who = match said::who_bears(bearer.trim(), &from, now) {
+            let from = layes(&did, &self.env.var("SESSIONS_FROM")?.to_string());
+            let who = match said::who_bears_of(bearer.trim(), &from, now) {
                 Ok(who) => who,
                 Err(why) => return failure(401, said::made(401, "the session was not taken", why)),
             };
@@ -208,9 +322,14 @@ impl Peer {
             }
             let body = req.bytes().await?;
             let changes = matches!(asked, said::Asked::Act { .. });
+            let on_the_island = req.headers().get(PRESSED_ON)?.as_deref() == Some("the island");
+            let asked = match asked {
+                said::Asked::Act { named, .. } if on_the_island => said::Asked::Act { named, from: "the island" },
+                asked => asked,
+            };
             let answer = said::person_answer(&held, asked, &who, &body, now).await;
             if changes && matches!(answer, said::Answer::Said(200, _)) {
-                self.tell_watchers(&held).await;
+                self.changed(&held, now).await;
             }
             return answered(answer);
         }
@@ -221,7 +340,8 @@ impl Peer {
                 Ok(None) => return handed_on("1"),
                 Err(refused) => return answered(refused),
             };
-        let alone = req.headers().has(ALONE)?;
+        let own = self.keeps_own();
+        let alone = own || req.headers().has(ALONE)?;
         let body = req.bytes().await?;
         let held = laye_said::collected::Collections {
             kept: &kept,
@@ -270,7 +390,13 @@ impl Peer {
             said::Asked::Send { name } | said::Asked::SendAlone { name } => Some(name),
             _ => None,
         };
-        let answer = said::answer(&held, &names, asked, &signed.subject, &body, now).await;
+        let answer = if matches!(asked, said::Asked::LetIn) {
+            let own_name = self.env.var(OWN_NAME).ok().map(|name| name.to_string());
+            let signs_people_in = listed(&self.env.var("SESSIONS_FROM")?.to_string());
+            said::let_in(&kept, &signed.subject, &signs_people_in, &did, own_name.as_deref(), &body).await
+        } else {
+            said::answer(&held, &names, asked, &signed.subject, &body, now).await
+        };
         // "the receiver should be able to deal with not nice callers"
         // 「[Opus 5.5] Only what C answers is taken, before the answer leaves: no other request is」
         // 「[Opus 5.5] let in while C's storage is asked (kept.rs). What C hands on is presented」
@@ -282,9 +408,12 @@ impl Peer {
             return answered(refused);
         }
         if changes && matches!(answer, said::Answer::Said(200, _)) {
-            self.tell_watchers(&held).await;
+            self.changed(&held, now).await;
         }
         let why = match (sent_to, &answer) {
+            (Some(_), said::Answer::Said(200, _)) if own => {
+                Some("it is the laye of the person whose agent said it".to_string())
+            }
             (Some(_), said::Answer::Said(200, _)) if alone => {
                 Some("their own laye did not take it".to_string())
             }
@@ -303,6 +432,81 @@ impl Peer {
         Ok(resp)
     }
 
+    // "and users and login"
+    /// 「[Opus 5.6] A person signs in at C with their passkey: begun, or answered. Where C signs nobody in, it」
+    /// 「[Opus 5.6] is the laye behind it that does.」
+    async fn signing_in(&self, req: &mut Request, own: &Own, asked: said::SignIn) -> Result<Response> {
+        let (Ok(of), Ok(at)) = (self.env.var(PASSKEYS_OF), self.env.var(PASSKEYS_AT)) else {
+            return handed_on("1");
+        };
+        let own_name = self.env.var(OWN_NAME).map(|name| name.to_string()).unwrap_or_default();
+        let origin = req.headers().get("Origin")?.unwrap_or_default();
+        let behind = self.env.var("SESSIONS_FROM")?.to_string();
+        let (at, by) = asked_at(&origin, &of.to_string(), &at.to_string(), &own_name, &own.did, &behind);
+        let kept = kept::Kept(kept::InStorage(self.state.storage()));
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let body = req.bytes().await?;
+        let taken = layes(&own.did, &behind);
+        let to = doors_of(&own_name);
+        let doors = laye_said::door::Doors { to: &to, begun_by: &taken };
+        let cookies = req.headers().get("Cookie")?.unwrap_or_default();
+        let who = || said::who_in_cookies(&cookies, &taken, now);
+        let url = req.url()?;
+        let named = |name: &str| {
+            url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap_or_default()
+        };
+        let mut set_door = None;
+        let operator = self.env.var(OPERATOR).map(|who| who.to_string()).unwrap_or_default();
+        let its = laye_said::own::Own { at: &at, operator: &operator, laye: &own.did, key: &own.keypair };
+        let answer = match asked {
+            // 「[Opus 5.6] A passkey is made here for this laye's own name alone, and asked for from there.」
+            said::SignIn::Own | said::SignIn::Made if own_name.is_empty() || at.rp_id != own_name => {
+                laye_said::passkeys::refused(404, format!("no passkey is made here for {origin:?}"))
+            }
+            said::SignIn::Own => {
+                let ticket: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                its.begin(&kept, ticket["home"].as_str().unwrap_or_default(), now).await
+            }
+            said::SignIn::Made => match its.finish(&kept, &body, now).await {
+                Ok(passkey) => said::session_as(&kept, &passkey, &own.did, &own.keypair, now, "enrolled").await,
+                Err((status, why)) => laye_said::passkeys::refused(status, why),
+            },
+            said::SignIn::Begin => laye_said::passkeys::begin(&kept, &at, &own.keypair, &body, now).await,
+            said::SignIn::Finish => {
+                said::signed_in(&kept, &at, &by, &own.did, &own.keypair, &body, now).await
+            }
+            said::SignIn::Me => match who() {
+                Ok(who) => said::me(&kept, &who).await,
+                Err(why) => laye_said::passkeys::refused(401, why),
+            },
+            // 「[Opus 5.6] The Worker sends them on (src/sentry.ts signingIn): it needs nothing that is kept.」
+            said::SignIn::Home => return handed_on("1"),
+            said::SignIn::Send => match who() {
+                Ok(who) => {
+                    let ticket = laye_said::passkeys::in_cookies(&cookies, laye_said::door::COOKIE).unwrap_or_default();
+                    let sent = laye_said::door::send(&kept, ticket, &doors, &who, &own.did, &own.keypair, now).await;
+                    set_door = Some(laye_said::door::cookie(None));
+                    match sent {
+                        Ok(to) => laye_said::passkeys::Answer { status: 200, body: serde_json::json!({ "to": to }), session: None },
+                        Err((status, why)) => laye_said::passkeys::refused(status, why),
+                    }
+                }
+                Err(why) => laye_said::passkeys::refused(401, why),
+            },
+            said::SignIn::Result => {
+                said::collected_by_door(&kept, &named("home"), &named("door"), &doors, now).await
+            }
+        };
+        let mut resp = Response::from_json(&answer.body)?.with_status(answer.status);
+        if let Some(cookie) = set_door {
+            resp.headers_mut().append("Set-Cookie", &cookie)?;
+        }
+        if let Some(session) = answer.session {
+            resp.headers_mut().append("Set-Cookie", &laye_said::passkeys::cookie(Some(&session)))?;
+        }
+        Ok(resp)
+    }
+
     // "so comms stay online, even when working on a QNTX heavily"
     /// 「[Opus 5.5] A person watching what waits on them: a WebSocket C keeps while C」
     /// 「[Opus 5.5] sleeps, tagged with who they are, handed what waits on them now.」
@@ -316,6 +520,36 @@ impl Peer {
         })?;
         pair.server.send_with_str(waits_on(held, person, level).await)?;
         Response::from_websocket(pair.client)
+    }
+
+    fn keeps_own(&self) -> bool {
+        self.env.var(KEEPS_OWN).is_ok_and(|v| v.to_string() == "yes")
+    }
+
+    /// 「[Opus 5.6] What waits changed: each who watches is handed it, and C wakes when the next of it is due.」
+    async fn changed(&self, held: &Held_<'_>, now: u64) {
+        self.tell_watchers(held).await;
+        if self.keeps_own()
+            && let Err(why) = self.deliver_due(held, now).await
+        {
+            console_error!("what is due does not go by itself: {why}");
+        }
+    }
+
+    // "It releases by itself. Everything A said reaches agent B."
+    /// 「[Opus 5.6] What is due goes, and C asks to be woken for the next. It sleeps until then.」
+    async fn deliver_due(&self, held: &Held_<'_>, now: u64) -> std::result::Result<(), String> {
+        let due = said::deliver_own_due(held, now).await;
+        for why in &due.not {
+            console_error!("what was collected and due was not delivered: {why}");
+        }
+        if due.gone > 0 {
+            self.tell_watchers(held).await;
+        }
+        match due.next {
+            Some(at) => kept::InStorage(self.state.storage()).wakes_by(at.saturating_mul(1000)).await,
+            None => Ok(()),
+        }
     }
 
     /// 「[Opus 5.5] Each person watching is handed what waits on them, whole, as it is now.」
@@ -454,6 +688,23 @@ impl DurableObject for Peer {
         if let Ok(name) = env.var("NAME") {
             said::named_as(&name.to_string());
         }
+        // 「[Opus 5.6] One isolate is one deployment, so the zone it holds already is this one.」
+        if let Ok(zone) = env.var(NIGHT_ZONE) {
+            match zone.to_string().parse() {
+                Ok(zone) => {
+                    laye_said::collected::keep_night(zone);
+                }
+                Err(why) => console_error!("{NIGHT_ZONE} is no zone, and nothing waits for the morning: {why}"),
+            }
+        }
+        if let Ok(wait) = env.var(WAIT_SECONDS) {
+            match wait.to_string().parse() {
+                Ok(seconds) => {
+                    laye_said::collected::keep_wait(seconds);
+                }
+                Err(why) => console_error!("{WAIT_SECONDS} is no number of seconds, and laye's own stands: {why}"),
+            }
+        }
         Self {
             state,
             env,
@@ -464,6 +715,19 @@ impl DurableObject for Peer {
     // "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
     /// 「[Opus 5.6] C wakes to take out what is over. What it could not is said, and Cloudflare asks again.」
     async fn alarm(&self) -> Result<Response> {
+        if self.keeps_own() {
+            let did = self.own()?.did;
+            let kept = kept::Kept(kept::InStorage(self.state.storage()));
+            let held = laye_said::collected::Collections {
+                kept: &kept,
+                laye: &did,
+            };
+            let now = (js_sys::Date::now() / 1000.0) as u64;
+            if let Err(why) = self.deliver_due(&held, now).await {
+                console_error!("C was not asked to wake for what is due: {why}");
+                return Err(worker::Error::RustError(why));
+            }
+        }
         match kept::InStorage(self.state.storage()).take_out_over().await {
             Ok(pass) => Response::ok(format!("{} read, {} taken out", pass.read, pass.out)),
             Err(why) => {
