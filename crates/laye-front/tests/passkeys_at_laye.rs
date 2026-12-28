@@ -1516,9 +1516,13 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
         assert!(shows.contains("send now") && !shows.contains("delay"), "{shows}");
     }
 
+    // "a press should not take it off my phone"
     let (method, body) = called(&heard, 2).await;
-    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
+    let fed = v1::A2a2hServiceFeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), fed.activity.as_str()), ("Feed", "Alder"));
+    let shows = format!("{:?}", fed.a2ui);
+    assert!(shows.contains("released to Cumulus") && shows.contains("And going out."), "{shows}");
+    assert!(!shows.contains("send now"), "nothing is left to decide: {shows}");
     for task in tasks {
         let one = signed_get(at, &format!("/a2a/Cumulus/tasks/{task}"), &alder).await;
         assert_ne!(
@@ -1527,6 +1531,19 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
             one.text
         );
     }
+
+    // 「[Fable 5.2] Cumulus takes it from its row: that is the end of it on the phone.」
+    let on_the_row = kept.under(laye_front::collected::NEWS).await.unwrap();
+    let [(news, _)] = on_the_row.as_slice() else {
+        panic!("what was let go is one item on the row of Cumulus: {}", on_the_row.len());
+    };
+    let id = news.to_string();
+    let id = id.strip_prefix(laye_front::collected::NEWS).unwrap();
+    let whole = signed_get(at, &format!("/am/statusline/{id}"), &session).await;
+    assert_eq!(whole.status, 200, "{}", whole.text);
+    let (method, body) = called(&heard, 3).await;
+    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
     for _ in 0..100 {
         if kept.under(laye_front::speaks::SPEAKS).await.unwrap().is_empty() {
             return;
