@@ -14,7 +14,9 @@ pub mod governance;
 #[cfg(test)]
 mod held_in_tests;
 pub mod jwt;
+pub mod made;
 pub mod names;
+pub mod own;
 pub mod passkeys;
 pub mod people;
 pub mod sessions;

@@ -120,6 +120,10 @@ pub enum SignIn {
     Send,
     /// 「[Opus 5.6] `GET /laye/door/home/result`: mycelia collects its session.」
     Result,
+    /// 「[Opus 5.6] `POST /laye/passkey/enrol/begin`, at C's own name: its operator is there, shown by another laye.」
+    Own,
+    /// 「[Opus 5.6] `POST /laye/passkey/enrol/finish`: the passkey as made for C's own name.」
+    Made,
 }
 
 /// 「[Opus 5.5] What a request asks of C, by its method and path.」
@@ -213,6 +217,8 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
         ("GET", "/laye/door/home") => Some(SignIn::Home),
         ("POST", "/laye/door/send") => Some(SignIn::Send),
         ("GET", "/laye/door/home/result") => Some(SignIn::Result),
+        ("POST", "/laye/passkey/enrol/begin") => Some(SignIn::Own),
+        ("POST", "/laye/passkey/enrol/finish") => Some(SignIn::Made),
         _ => None,
     };
     if let Some(asked) = signs_in {
@@ -428,7 +434,7 @@ pub fn of_a_person(asked: &Asked<'_>) -> bool {
 // "so LGI doesnt own my own users, those stay mine."
 /// 「[Opus 5.6] Who signs in here, whole, as a laye whose sessions are taken here says it, and nobody else.」
 /// 「[Opus 5.6] A key that admits agents does not: an agent holds it, and would sign itself in as its person.」
-pub async fn let_in<S: Store>(kept: &S, subject: &str, signs_people_in: &[String], laye: &str, body: &[u8]) -> Answer {
+pub async fn let_in<S: Store>(kept: &S, subject: &str, signs_people_in: &[String], laye: &str, own: Option<&str>, body: &[u8]) -> Answer {
     let not = |status: u16, title: String, why: String| Answer::failed(status, made(status, title, why));
     if !signs_people_in.iter().any(|one| one == subject) {
         return not(403, format!("{subject} signs nobody in, and does not say who signs in here"), String::new());
@@ -437,7 +443,7 @@ pub async fn let_in<S: Store>(kept: &S, subject: &str, signs_people_in: &[String
         Ok(these) => these,
         Err(why) => return not(400, "who signs in here is {\"<credential id>\": <passkey>, ...}".into(), why.to_string()),
     };
-    match passkeys::only_these(kept, &these).await {
+    match passkeys::only_these(kept, own, &these).await {
         Ok((came, went)) => {
             Answer::Said(200, json!({ "came": came, "went": went, "signs_in": these.len(), "signs": laye }).to_string())
         }
@@ -460,11 +466,16 @@ pub async fn signed_in<S: Store>(
         Ok(passkey) => passkey,
         Err((status, why)) => return passkeys::refused(status, why),
     };
+    session_as(kept, &passkey, laye, key, now, "asserted").await
+}
+
+/// 「[Opus 5.6] The session a passkey gets at C: who it is of, by the one id laye knows them by.」
+pub async fn session_as<S: Store>(kept: &S, passkey: &passkeys::Passkey, laye: &str, key: &laye_me::Keypair, now: u64, how: &str) -> passkeys::Answer {
     let id = match laye_said::people::human(kept, &passkey.person).await {
         Ok(id) => id,
         Err(why) => return passkeys::refused(503, why),
     };
-    let mut answer = passkeys::session_for(&passkey, laye, key, now, "asserted");
+    let mut answer = passkeys::session_for(passkey, laye, key, now, how);
     if answer.session.is_none() {
         return answer;
     }
@@ -503,8 +514,8 @@ pub async fn me<S: Store>(kept: &S, who: &Who) -> passkeys::Answer {
 }
 
 /// 「[Opus 5.6] The session mycelia's door collects, and who it admits, as the laye on q answers it.」
-pub async fn collected_by_door<S: Store>(kept: &S, ticket: &str, door: &str, begun_by: &[String], now: u64) -> passkeys::Answer {
-    let got = match laye_said::door::collect(kept, ticket, door, begun_by, now).await {
+pub async fn collected_by_door<S: Store>(kept: &S, ticket: &str, door: &str, doors: &laye_said::door::Doors<'_>, now: u64) -> passkeys::Answer {
+    let got = match laye_said::door::collect(kept, ticket, door, doors, now).await {
         Ok(got) => got,
         Err((status, why)) => return passkeys::refused(status, why),
     };

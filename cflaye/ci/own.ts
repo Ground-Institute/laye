@@ -17,8 +17,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const PORT = 8790;
+const through = process.argv[2] === "through";
+// 「[Opus 5.6] A port each: on GitHub the walk before this one was still answering at it, 2026-12-28 20:28 UTC.」
+const PORT = through ? 8796 : 8790;
 const LAYE = "laye.localhost";
+const OWN = "c.localhost";
 const WAIT = 12;
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 type Key = { did: string; key: KeyObject; kept: string };
@@ -53,7 +56,7 @@ const signed = (k: Key) => `Signed ${token(k, { sub: k.did, aud: `https://${LAYE
 const [itself, signsIn, person, slate, alder] = [fresh(), fresh(), fresh(), fresh(), fresh()];
 const session = `Bearer ${token(signsIn, { sub: "alice", route: "github:1", label: "ROOT", aud: "laye person" })}`;
 
-const vars = { LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}` };
+const vars = { LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}`, OWN_NAME: OWN, OPERATOR: "github:1", SIGNED_AT_TOO: OWN };
 const root = join(import.meta.dir, "..");
 const dir = mkdtempSync(join(tmpdir(), "own-"));
 // 「[Opus 5.6] As cflaye/wrangler.jsonc says it, but for what a laye is told itself.」
@@ -64,7 +67,6 @@ async function as(name: string, more: object, besides: object): Promise<string> 
   writeFileSync(file, JSON.stringify({ ...rest, name, main: join(root, "src/sentry.ts"), vars: { ...cflaye.vars, ...more, NAME: name }, ...besides }));
   return file;
 }
-const through = process.argv[2] === "through";
 const told = through
   ? ["-c", await as("lgi", { LAYE, NEXT_AT: "c.localhost", ADMITTERS: "", SIGNED_AT_TOO: "", SESSIONS_FROM: signsIn.did, C_KEY: fresh().kept }, { services: [{ binding: "NEXT", service: "c" }] }), "-c", await as("c", vars, {})]
   : Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`]);
@@ -122,6 +124,82 @@ async function onTheWatch(what: string, since: number, is: (list: any) => boolea
 }
 
 const waiting = (list: any): string[] => list.collected.flatMap((c: any) => c.waiting.map((w: any) => w.says));
+
+// 「[Opus 5.6] CBOR, as much as an attestation is made of (RFC 8949).」
+const head = (kind: number, n: number) => Buffer.from(n < 24 ? [(kind << 5) | n] : n < 256 ? [(kind << 5) | 24, n] : [(kind << 5) | 25, n >> 8, n & 255]);
+const int = (n: number) => (n < 0 ? head(1, -1 - n) : head(0, n));
+const bytes = (b: Uint8Array) => Buffer.concat([head(2, b.length), b]);
+const text = (t: string) => Buffer.concat([head(3, t.length), Buffer.from(t)]);
+const map = (...of: Buffer[]) => Buffer.concat([head(5, of.length / 2), ...of]);
+const url64 = (b: Uint8Array | string) => Buffer.from(b).toString("base64url");
+const sha = (b: Uint8Array | string) => createHash("sha256").update(b).digest();
+
+async function atItsOwnName(_: unknown, atLaye: string, letIn: (ids: string[]) => Promise<unknown>, theirs: string): Promise<void> {
+  const to = async (what: string, path: string, want: number, host = OWN, cookies = "", body?: object) => {
+    const headers = { Host: host, Origin: `https://${host}`, ...(cookies ? { Cookie: cookies } : {}) };
+    const answered = await fetch(`http://localhost:${PORT}${path}`, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body), redirect: "manual" });
+    const said = await answered.text();
+    console.log(`at ${host}, ${what}: ${answered.status} ${said.slice(0, 200)}`);
+    if (answered.status !== want) throw new Error(`${what}: wanted ${want}, was answered ${answered.status}`);
+    return { said: said ? JSON.parse(said) : {}, sets: answered.headers.getSetCookie().map((one) => one.split(";")[0]).join("; "), to: answered.headers.get("Location") ?? "" };
+  };
+  const begins = (ids: string[]) => to("a sign-in begins", "/laye/passkey/signin/begin", 200, OWN, "", { ids });
+  if ((await begins([])).said.publicKey.allowCredentials.length !== 0) throw new Error("another laye's passkey is asked for at C's own name");
+
+  const shown = await to("who has no passkey here is shown by the laye it knows", "/laye/door/own", 302);
+  const sent = new URL(shown.to);
+  if (sent.host !== LAYE) throw new Error(`its operator is sent to ${shown.to}`);
+  const showing = async () => {
+    const begun = await to("a journey to C's own door", sent.pathname + sent.search, 302, LAYE);
+    const back = await to("signed in there, they are sent back", "/laye/door/send", 200, LAYE, `laye_person=${atLaye}; ${begun.sets}`, {});
+    if (!back.said.to.startsWith(`https://${OWN}/door?home=`)) throw new Error(`they are sent back to ${back.said.to}`);
+    return back.said.to.split("home=")[1];
+  };
+  const elsewhere = await fetch(`http://localhost:${PORT}/laye/passkey/enrol/begin`, { method: "POST", headers: { Host: LAYE, Origin: `https://${LAYE}` }, body: JSON.stringify({ home: await showing() }) });
+  if (elsewhere.ok) throw new Error("C makes a passkey at laye's name");
+  await to("nobody makes one unshown", "/laye/passkey/enrol/begin", 404, OWN, "", { home: "made-up" });
+  const asked = (await to("C asks for its passkey to be made", "/laye/passkey/enrol/begin", 200, OWN, "", { home: await showing() })).said;
+  if (asked.publicKey.rp.id !== OWN) throw new Error(`the passkey would be ${asked.publicKey.rp.id}'s`);
+
+  const [passkey, owner, id] = [fresh(), fresh(), randomBytes(16)];
+  const pub = (k: Key) => Buffer.from(k.kept, "base64").subarray(-32);
+  const cose = map(int(1), int(1), int(3), int(-8), int(-1), int(6), int(-2), bytes(pub(passkey)));
+  const auth = Buffer.concat([sha(OWN), Buffer.from([0x45, 0, 0, 0, 0]), Buffer.alloc(16), Buffer.from([0, id.length]), id, cose]);
+  const client = (type: string, challenge: string) => JSON.stringify({ type, challenge, origin: `https://${OWN}` });
+  const owned = (challenge: string) => ({ user_did: owner.did, user_did_signature: url64(sign(null, Buffer.from(challenge), owner.key)) });
+  const made = {
+    person: asked.person, rawId: url64(id), ...owned(asked.publicKey.challenge),
+    response: { clientDataJSON: url64(client("webauthn.create", asked.publicKey.challenge)), attestationObject: url64(map(text("fmt"), text("none"), text("attStmt"), map(), text("authData"), bytes(auth))) },
+  };
+  await to("it is made", "/laye/passkey/enrol/finish", 200, OWN, "", made);
+  await to("it is made once", "/laye/passkey/enrol/finish", 409, OWN, "", made);
+  await to("and nobody is shown here again", "/laye/passkey/enrol/begin", 409, OWN, "", { home: await showing() });
+
+  // 「[Opus 5.6] The laye behind C says whom it lets in: C's own passkey is none of that, and stays.」
+  await letIn([theirs]);
+  const all = (await begins([])).said.publicKey;
+  if (all.allowCredentials.length !== 1 || all.allowCredentials[0].id !== url64(id)) throw new Error("C's own passkey is not the one asked for there");
+  const answers = (challenge: string) => {
+    const [said, by] = [client("webauthn.get", challenge), Buffer.concat([sha(OWN), Buffer.from([5, 0, 0, 0, 0])])];
+    return { rawId: url64(id), ...owned(challenge), response: { clientDataJSON: url64(said), authenticatorData: url64(by), signature: url64(sign(null, Buffer.concat([by, sha(said)]), passkey.key)) } };
+  };
+  const answer = answers((await begins([url64(id)])).said.publicKey.challenge);
+  const inside = await to("the operator signs in", "/laye/passkey/signin/finish", 200, OWN, "", answer);
+  await to("once", "/laye/passkey/signin/finish", 401, OWN, "", answer);
+  const me = (await to("who they are", "/laye/passkey/me", 200, OWN, inside.sets)).said;
+  if (me.person !== "github:1" || me.name !== "Alice") throw new Error("C does not know its operator");
+
+  const door = encodeURIComponent("mycelia://door");
+  const begun = await to("mycelia sends them", `/laye/door/home?door=${door}`, 302);
+  const back = await to("they go back to mycelia", "/laye/door/send", 200, OWN, `${inside.sets}; ${begun.sets}`, {});
+  const got = (await to("mycelia collects its session", `/laye/door/home/result?home=${back.said.to.split("home=")[1]}&door=${door}`, 200)).said;
+  const list = await fetch(`http://localhost:${PORT}/laye/collected`, { headers: { Host: OWN, Authorization: `Bearer ${got.session}` } });
+  console.log(`at ${OWN}, what waits, by mycelia's session: ${list.status} ${(await list.text()).slice(0, 200)}`);
+  if (list.status !== 200) throw new Error("C does not show its operator what waits");
+  const watch = Bun.spawnSync(["curl", "-sSN", "--max-time", "2", "-H", `Host: ${OWN}`, "-H", `Authorization: Bearer ${got.session}`, `http://localhost:${PORT}/laye/collected/watch`]);
+  console.log(`at ${OWN}, the watch: ${watch.stdout.toString().slice(0, 200)}`);
+  if (!watch.stdout.toString().startsWith('data: {"collected":')) throw new Error("mycelia is not told at C's own name what waits");
+}
 
 try {
   for (let up = false; !up; ) {
@@ -231,6 +309,11 @@ try {
   if (collected.name !== "Alice" || collected.admitted_as !== "github:1") throw new Error("mycelia is not told who it holds");
   await ask("what waits, by mycelia's session", "/laye/collected", { headers: { Authorization: `Bearer ${collected.session}` } });
   await at(result, 404);
+
+  // "I should be running on my laye, me being myself as my own operator with my own agents."
+  // 「[Opus 5.6] At C's own name: shown once by the laye C knows, its operator makes C's passkey, and from then on」
+  // 「[Opus 5.6] signs in there with nobody else asked.」
+  if (!through) await atItsOwnName(journey, atC, letIn, id);
 
   await finish(answer, 401);
   await finish(answers(randomBytes(88).toString("base64url")), 401);

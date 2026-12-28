@@ -40,6 +40,9 @@ type Env = {
   SESSIONS_FROM: string;
   // 「[Opus 5.6] "yes" where this is a person's own laye (src/lib.rs KEEPS_OWN).」
   KEEPS_OWN?: string;
+  // 「[Opus 5.6] The name it signs its operator in at by itself, and who that is (src/lib.rs OWN_NAME, OPERATOR).」
+  OWN_NAME?: string;
+  OPERATOR?: string;
   NODE?: string;
   SENTRY_DSN?: string;
 };
@@ -239,23 +242,30 @@ async function signingIn(request: Request, env: Env, url: URL): Promise<Response
   const { PASSKEYS_OF: of, PASSKEYS_AT: at, C_KEY: key, SESSIONS_FROM: behind } = env;
   const { pathname: path, searchParams: asked } = url;
   if (!of || !at) return null;
+  const own = env.OWN_NAME ?? "";
+  const origin = request.headers.get("Origin") ?? "";
   const no = (status: number, error: string) => Response.json({ error }, { status });
   if (path === `${SIGN_IN}begin`) {
-    const begun = AtC.begun(await request.clone().text(), of, at, key);
+    const begun = AtC.begun(await request.clone().text(), origin, of, at, own, key);
     return begun ? new Response(begun, { headers: { "Content-Type": "application/json" } }) : null;
   }
   if (path === `${SIGN_IN}finish`) {
-    const why = AtC.no_sign_in(await request.clone().text(), of, at, key, behind);
+    const why = AtC.no_sign_in(await request.clone().text(), origin, of, at, own, key, behind);
     return why ? no(401, why) : null;
+  }
+  // "LGI being laye.ground.institute's laye that my C laye recognises, just like how another operator's laye could recognise it"
+  // 「[Opus 5.6] Until it has a passkey of its own, its operator is shown to it by the laye it knows them from.」
+  if (own && path === "/laye/door/own" && url.hostname === own) {
+    return Response.redirect(`https://${of}/laye/door/home?door=${encodeURIComponent(`https://${own}/door`)}`, 302);
   }
   if (path === "/laye/door/home") {
     const door = asked.get("door") ?? "";
-    const journey = AtC.journey(door, key);
+    const journey = AtC.journey(door, own, key);
     if (!journey) return no(401, `laye sends nobody back to "${door}"`);
     return new Response(null, { status: 302, headers: { Location: "/door", "Set-Cookie": journey } });
   }
   if (path === "/laye/passkey/me" || path === "/laye/door/send" || path === "/laye/door/home/result") {
-    const why = AtC.nobodys(path, request.headers.get("Cookie") ?? "", asked.get("home") ?? "", key, behind);
+    const why = AtC.nobodys(path, request.headers.get("Cookie") ?? "", asked.get("home") ?? "", own, key, behind);
     return why ? no(path === "/laye/door/home/result" ? 404 : 401, why) : null;
   }
   return null;
@@ -269,7 +279,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
   // 「[Fable 5.2] goes on, as it came, to the laye that name's record points at.」
   const peer = env.PEER.get(env.PEER.idFromName(env.NAME));
   // 「[Opus 5.6] At C's own name too: there it is asked by the CFLaye in front of it (src/front.ts inTurn).」
-  const signsIn = AtC.at_c(request.method, url.pathname) ? await signingIn(request, env, url) : null;
+  const signsIn = AtC.at_c(request.method, url.pathname) || url.pathname === "/laye/door/own" ? await signingIn(request, env, url) : null;
   if (signsIn) return signsIn;
   if (handedOn(url, env.LAYE)) {
     const here: Asks = (asked) => peer.fetch(asked);
