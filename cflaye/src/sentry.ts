@@ -231,19 +231,34 @@ function keptAt(where: string, why: string | null) {
 
 // "c should not care about a bad sender"
 const SIGN_IN = "/laye/passkey/signin/";
-const bodyOf = async (request: Request, path: string): Promise<string> => (path.startsWith(SIGN_IN) ? request.clone().text() : "");
 
 // 「[Opus 5.6] What the Worker says of a sign-in without waking C: one begun for the passkeys the browser」
-// 「[Opus 5.6] names, and no to an answer to one nobody began. Null is C's to say.」
-function signingIn(env: Env, path: string, body: string): Response | null {
-  const { PASSKEYS_OF: of, PASSKEYS_AT: at } = env;
-  if (!of || !at || !path.startsWith(SIGN_IN)) return null;
+// 「[Opus 5.6] names, the way to the page for whom mycelia sent, and no to what no laye began or signed.」
+// 「[Opus 5.6] Null is C's to say.」
+async function signingIn(request: Request, env: Env, url: URL): Promise<Response | null> {
+  const { PASSKEYS_OF: of, PASSKEYS_AT: at, C_KEY: key, SESSIONS_FROM: behind } = env;
+  const { pathname: path, searchParams: asked } = url;
+  if (!of || !at) return null;
+  const no = (status: number, error: string) => Response.json({ error }, { status });
   if (path === `${SIGN_IN}begin`) {
-    const begun = AtC.begun(body, of, at, env.C_KEY);
+    const begun = AtC.begun(await request.clone().text(), of, at, key);
     return begun ? new Response(begun, { headers: { "Content-Type": "application/json" } }) : null;
   }
-  const why = AtC.no_sign_in(body, of, at, env.C_KEY, env.SESSIONS_FROM);
-  return why ? Response.json({ error: why }, { status: 401 }) : null;
+  if (path === `${SIGN_IN}finish`) {
+    const why = AtC.no_sign_in(await request.clone().text(), of, at, key, behind);
+    return why ? no(401, why) : null;
+  }
+  if (path === "/laye/door/home") {
+    const door = asked.get("door") ?? "";
+    const journey = AtC.journey(door, key);
+    if (!journey) return no(401, `laye sends nobody back to "${door}"`);
+    return new Response(null, { status: 302, headers: { Location: "/door", "Set-Cookie": journey } });
+  }
+  if (path === "/laye/passkey/me" || path === "/laye/door/send" || path === "/laye/door/home/result") {
+    const why = AtC.nobodys(path, request.headers.get("Cookie") ?? "", asked.get("home") ?? "", key, behind);
+    return why ? no(path === "/laye/door/home/result" ? 404 : 401, why) : null;
+  }
+  return null;
 }
 
 async function answer(request: Request, env: Env): Promise<Response> {
@@ -279,7 +294,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
     // 「[Opus 5.5] hold goes on as it came, its body read once by C and once there.」
     if (AtC.at_c(request.method, url.pathname)) {
       const asIt = request.clone();
-      const signsIn = signingIn(env, url.pathname, await bodyOf(request, url.pathname));
+      const signsIn = await signingIn(request, env, url);
       if (signsIn) return signsIn;
       const once = remembersNotHeld(url, request.method);
       if (once && notHeld.has(url.href)) return fetch(handedOnByC(asIt));

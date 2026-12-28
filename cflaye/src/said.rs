@@ -105,6 +105,23 @@ impl Answer {
     }
 }
 
+/// 「[Opus 5.6] What is asked on the way to being signed in, by the passkey and back through mycelia's door.」
+#[derive(Clone, Copy, PartialEq)]
+pub enum SignIn {
+    /// 「[Opus 5.6] `POST /laye/passkey/signin/begin`」
+    Begin,
+    /// 「[Opus 5.6] `POST /laye/passkey/signin/finish`: their passkey answered.」
+    Finish,
+    /// 「[Opus 5.6] `GET /laye/passkey/me`: who their session is.」
+    Me,
+    /// 「[Opus 5.6] `GET /laye/door/home`: mycelia sent them here.」
+    Home,
+    /// 「[Opus 5.6] `POST /laye/door/send`: signed in, they go back to it.」
+    Send,
+    /// 「[Opus 5.6] `GET /laye/door/home/result`: mycelia collects its session.」
+    Result,
+}
+
 /// 「[Opus 5.5] What a request asks of C, by its method and path.」
 pub enum Asked<'a> {
     /// 「[Opus 5.5] `POST /a2a/<Name>/message:send`」
@@ -133,10 +150,8 @@ pub enum Asked<'a> {
     /// 「[Opus 5.6] `POST /laye/kept/let-in`: whose passkeys sign in here, whole, as the laye that lets」
     /// 「[Opus 5.6] people in says them.」
     LetIn,
-    /// 「[Opus 5.6] `POST /laye/passkey/signin/begin`: a person signs in, by no session and no signature yet.」
-    SignInBegin,
-    /// 「[Opus 5.6] `POST /laye/passkey/signin/finish`: their passkey answered.」
-    SignInFinish,
+    /// 「[Opus 5.6] A person signs in, by no session and no signature yet (src/lib.rs signing_in).」
+    SignIn(SignIn),
     /// 「[Opus 5.5] `GET /laye/collected`: what waits for the agents a person sees.」
     Collected,
     /// 「[Opus 5.5] `POST /laye/collected/act`, or `/laye/collected/<act>` as ag presses it:」
@@ -191,11 +206,17 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
     if method == "POST" && path == "/laye/kept/let-in" {
         return Some(Asked::LetIn);
     }
-    if method == "POST" && path == "/laye/passkey/signin/begin" {
-        return Some(Asked::SignInBegin);
-    }
-    if method == "POST" && path == "/laye/passkey/signin/finish" {
-        return Some(Asked::SignInFinish);
+    let signs_in = match (method, path) {
+        ("POST", "/laye/passkey/signin/begin") => Some(SignIn::Begin),
+        ("POST", "/laye/passkey/signin/finish") => Some(SignIn::Finish),
+        ("GET", "/laye/passkey/me") => Some(SignIn::Me),
+        ("GET", "/laye/door/home") => Some(SignIn::Home),
+        ("POST", "/laye/door/send") => Some(SignIn::Send),
+        ("GET", "/laye/door/home/result") => Some(SignIn::Result),
+        _ => None,
+    };
+    if let Some(asked) = signs_in {
+        return Some(Asked::SignIn(asked));
     }
     if method == "GET" && path == "/laye/collected" {
         return Some(Asked::Collected);
@@ -435,6 +456,51 @@ pub async fn signed_in<S: Store>(
         said.insert("user".into(), if id == passkey.person { serde_json::Value::Null } else { json!(id) });
     }
     answer
+}
+
+/// 「[Opus 5.6] Who the session in a request's cookies is, when one of these layes issued it.」
+pub fn who_in_cookies(cookies: &str, layes: &[String], now: u64) -> Result<Who, String> {
+    let session = passkeys::in_cookies(cookies, passkeys::SESSION_COOKIE)
+        .ok_or_else(|| laye_said::governance::say("no-persons-session-is-presented", &[]))?;
+    laye_said::sessions::of_any(layes, |laye| laye_said::sessions::who(session, laye, now))
+}
+
+/// 「[Opus 5.6] Who a session is, as the page that signed them in shows them.」
+pub async fn me<S: Store>(kept: &S, who: &Who) -> passkeys::Answer {
+    let shown = match passkeys::shown_by_passkey(kept, &who.route).await {
+        Ok(shown) => shown,
+        Err(why) => return passkeys::refused(503, why),
+    };
+    let user = (who.person != who.route).then_some(&who.person);
+    passkeys::Answer {
+        status: 200,
+        body: json!({
+            "person": who.route, "user": user, "goes_by": shown.goes_by, "level": who.level, "until": who.until,
+            "name": shown.name, "picture": shown.picture, "account": shown.account,
+        }),
+        session: None,
+    }
+}
+
+/// 「[Opus 5.6] The session mycelia's door collects, and who it admits, as the laye on q answers it.」
+pub async fn collected_by_door<S: Store>(kept: &S, ticket: &str, door: &str, begun_by: &[String], now: u64) -> passkeys::Answer {
+    let got = match laye_said::door::collect(kept, ticket, door, begun_by, now).await {
+        Ok(got) => got,
+        Err((status, why)) => return passkeys::refused(status, why),
+    };
+    // 「[Opus 5.6] The ticket is spent: what they are shown as not read is no reason to keep the session from it.」
+    let shown = passkeys::shown_by_passkey(kept, &got.person).await.unwrap_or_else(|why| {
+        worker::console_error!("{} is not shown to mycelia's door: {why}", got.person);
+        passkeys::Shown::default()
+    });
+    passkeys::Answer {
+        status: 200,
+        body: json!({
+            "admitted_as": got.person, "name": shown.name, "picture": shown.picture,
+            "until": got.until, "session": got.token,
+        }),
+        session: None,
+    }
 }
 
 /// 「[Opus 5.6] Who a bearer is, when one of these layes issued it: C itself, or the laye behind it.」
@@ -694,7 +760,7 @@ pub async fn answer<S: Store, N: Store>(
             }
         }
         // 「[Opus 5.6] Asked by nobody known yet: answered before a signature is read (src/lib.rs signing_in).」
-        Asked::SignInBegin | Asked::SignInFinish => Answer::HandOn,
+        Asked::SignIn(_) => Answer::HandOn,
         Asked::Export => {
             if !names.admitters.iter().any(|a| a == subject) {
                 return Answer::failed(

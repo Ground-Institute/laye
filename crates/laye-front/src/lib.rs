@@ -34,7 +34,6 @@ mod issuer;
 pub mod itself;
 mod kept_at_c;
 mod mail;
-pub mod mycelia_door;
 pub mod passkeys;
 pub mod rns;
 pub mod speaks;
@@ -264,8 +263,6 @@ struct Inner {
     asks_changed: tokio::sync::watch::Sender<()>,
     /// 「[Opus 5.6] What waits for an agent changed here: speaks.rs brings the phone up to date.」
     collected_changed: tokio::sync::watch::Sender<()>,
-    /// Journeys home from mycelia's door, and the sessions held for it.
-    journeys: mycelia_door::Journeys,
     /// laye's sender to Apple, for its island.
     apns: Option<apns::Apns>,
     /// 「[Opus 5.5] C, asked first of names and what is said to them.」
@@ -380,7 +377,6 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         invitations: invited,
         asks_changed: tokio::sync::watch::Sender::new(()),
         collected_changed: tokio::sync::watch::Sender::new(()),
-        journeys: mycelia_door::Journeys::default(),
         signs_at_c: Mutex::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
@@ -635,20 +631,7 @@ fn collecting_for(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
     }
 }
 
-fn door_cookie(ticket: Option<&str>) -> String {
-    match ticket {
-        Some(ticket) => format!(
-            "{}={ticket}; Path=/laye; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
-            mycelia_door::COOKIE,
-            mycelia_door::JOURNEY
-        ),
-        None => format!(
-            "{}=; Path=/laye; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
-            mycelia_door::COOKIE
-        ),
-    }
-}
-
+use laye_said::door::cookie as door_cookie;
 use laye_said::passkeys::cookie as session_cookie;
 
 /// laye's page for a person, and what it asks: their passkeys and their
@@ -936,11 +919,11 @@ async fn as_person(
         // "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
         // 「[Opus 5.5] mycelia's door: the journey opens here, the passkey is done」
         // 「[Opus 5.5] on laye's page, and the browser goes back with a ticket.」
-        // 「[Fable 5.2] That page is the door's own now (mycelia_door::PAGE).」
+        // 「[Fable 5.2] That page is the door's own now (laye_said::door::PAGE).」
         "/laye/door/home" if get => {
             let query = issuer::form(parts.uri.query().unwrap_or_default());
             let door = query.get("door").map_or("", String::as_str);
-            let ticket = match inner.journeys.open(door, now()) {
+            let ticket = match laye_said::door::open(&inner.key, door, now()) {
                 Ok(ticket) => ticket,
                 Err(why) => {
                     return Some(json(
@@ -953,7 +936,7 @@ async fn as_person(
             let headers = resp.headers_mut();
             headers.insert(
                 hyper::header::LOCATION,
-                hyper::header::HeaderValue::from_static(mycelia_door::PAGE),
+                hyper::header::HeaderValue::from_static(laye_said::door::PAGE),
             );
             if let Ok(cookie) = hyper::header::HeaderValue::from_str(&door_cookie(Some(&ticket))) {
                 headers.insert(hyper::header::SET_COOKIE, cookie);
@@ -970,11 +953,18 @@ async fn as_person(
                     ));
                 }
             };
-            let ticket = cookie_of(parts, mycelia_door::COOKIE).unwrap_or_default();
+            let ticket = cookie_of(parts, laye_said::door::COOKIE).unwrap_or_default();
             let (status, body) =
-                match inner
-                    .journeys
-                    .send(ticket, &who, &inner.did, &inner.key, now())
+                match laye_said::door::send(
+                    &keys.etcd,
+                    ticket,
+                    &signs_here(inner),
+                    &who,
+                    &inner.did,
+                    &inner.key,
+                    now(),
+                )
+                .await
                 {
                     Ok(to) => (200, serde_json::json!({ "to": to })),
                     Err((status, why)) => (status, serde_json::json!({ "error": why })),
@@ -989,7 +979,8 @@ async fn as_person(
             let query = issuer::form(parts.uri.query().unwrap_or_default());
             let ticket = query.get("home").map_or("", String::as_str);
             let door = query.get("door").map_or("", String::as_str);
-            let (status, body) = match inner.journeys.collect(ticket, door, now()) {
+            let collected = laye_said::door::collect(&keys.etcd, ticket, door, &signs_here(inner), now()).await;
+            let (status, body) = match collected {
                 Ok(got) => {
                     let shown = shown_for(inner, keys, &got.person).await;
                     (
@@ -3147,7 +3138,7 @@ async fn say_who_signs_in(inner: &Inner, tick: u64) {
         return;
     };
     let laye = laye_of(inner);
-    let these = match keys
+    let mut these = match keys
         .let_in(|kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()))
         .await
     {
@@ -3158,6 +3149,18 @@ async fn say_who_signs_in(inner: &Inner, tick: u64) {
             return;
         }
     };
+    // 「[Opus 5.6] And what each is shown as, as it is kept here: C asks no node for it.」
+    for kept in these.values_mut() {
+        let mut shown = match passkeys::shown_of(&keys.etcd, &kept.person).await {
+            Ok(shown) => shown.unwrap_or_default(),
+            Err(why) => {
+                eprintln!("laye-front: who signs in at C was not read: {why}");
+                return;
+            }
+        };
+        shown.goes_by = user_and_name_of(&keys.etcd, &kept.person).await.1;
+        kept.shown = Some(shown);
+    }
     let said = match serde_json::to_vec(&these) {
         Ok(said) => said,
         Err(why) => {

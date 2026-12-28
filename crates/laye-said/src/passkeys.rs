@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::{Op, Stays, Store, jwt};
+use crate::{Op, Stays, Store, begun, jwt};
 
 /// Where a passkey is kept, by its credential id in base64url: `/passkeys/<id>`.
 pub const PASSKEYS: &str = "/passkeys/";
@@ -71,6 +71,38 @@ pub struct Passkey {
     /// The laye that made it.
     pub by: String,
     pub at: u64,
+    /// 「[Opus 5.6] What its person is shown as, as the laye that lets them in tells another. Where it is made,」
+    /// 「[Opus 5.6] it is kept with the person.」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Shown>,
+}
+
+/// What a person is shown as, as the provider showed them when they proved
+/// their account (QNTX `/auth/binding/result`): their name, their picture,
+/// and the account it came from. 「[Opus 5.6] And the name they said they go by at laye.」
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Shown {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub picture: String,
+    #[serde(default)]
+    pub account: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub goes_by: String,
+}
+
+/// 「[Opus 5.6] What a person is shown as here, by the passkeys kept: nothing where none says.」
+pub async fn shown_by_passkey<K: Store>(kept: &K, person: &str) -> Result<Shown, String> {
+    for (key, kv) in kept.under(PASSKEYS).await? {
+        let passkey: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+        if passkey.person == person
+            && let Some(shown) = passkey.shown
+        {
+            return Ok(shown);
+        }
+    }
+    Ok(Shown::default())
 }
 
 /// What laye answers: a status and its body, and a session to set.
@@ -220,64 +252,11 @@ pub fn for_us(at: &PasskeysAt, auth: &AuthData<'_>) -> Result<(), String> {
     Ok(())
 }
 
-
 /// 「[Opus 5.6] That a sign-in was answered, until it is over anyway: `/signed-in/<its nonce>`.」
 pub const ANSWERED: &str = "/signed-in/";
 
-const NONCE: usize = 16;
-const UNTIL: usize = 8;
-
-// "c should not care about a bad sender"
-/// 「[Opus 5.6] A sign-in a laye began: its challenge says itself until when, signed by the laye that began」
-/// 「[Opus 5.6] it. Nothing is kept of it, so C may sleep before the person answers, and an answer to a」
-/// 「[Opus 5.6] sign-in nobody began is refused without what is kept being asked.」
-#[derive(Debug, PartialEq)]
-pub struct Begun {
-    /// 「[Opus 5.6] Where it is kept that it was answered.」
-    pub answered: String,
-    pub until: u64,
-}
-
-fn signed_over(rp_id: &str, said: &[u8]) -> Vec<u8> {
-    [b"laye sign-in for ".as_slice(), rp_id.as_bytes(), b"\n", said].concat()
-}
-
-fn challenge(key: &Keypair, rp_id: &str, now: u64) -> Result<String, String> {
-    let mut said = rand::random::<[u8; NONCE]>().to_vec();
-    said.extend((now + CEREMONY_LIFE).to_be_bytes());
-    let signature = key
-        .sign(&signed_over(rp_id, &said))
-        .map_err(|e| format!("the sign-in was not signed: {e}"))?;
-    said.extend(signature);
-    Ok(B64URL.encode(said))
-}
-
-impl Begun {
-    /// 「[Opus 5.6] The sign-in this challenge is, when a laye of `begun_by` began it for `rp_id` and it is not over.」
-    pub fn read(challenge: &str, rp_id: &str, begun_by: &[String], now: u64) -> Result<Begun, String> {
-        let not_ours = || "laye began no such sign-in".to_string();
-        let raw = B64URL.decode(challenge).map_err(|_| not_ours())?;
-        let (said, signature) = raw.split_at_checked(NONCE + UNTIL).ok_or_else(not_ours)?;
-        let over = signed_over(rp_id, said);
-        let by_one = begun_by.iter().any(|did| {
-            laye_me::didkey::decode(did)
-                .ok()
-                .and_then(|key| libp2p_identity::ed25519::PublicKey::try_from_bytes(&key).ok())
-                .is_some_and(|public| public.verify(&over, signature))
-        });
-        if !by_one {
-            return Err(not_ours());
-        }
-        let (nonce, until) = said.split_at_checked(NONCE).ok_or_else(not_ours)?;
-        let until = u64::from_be_bytes(until.try_into().map_err(|_| not_ours())?);
-        if until <= now {
-            return Err("this sign-in is over: begin it again".into());
-        }
-        Ok(Begun {
-            answered: format!("{ANSWERED}{}", B64URL.encode(nonce)),
-            until,
-        })
-    }
+fn sign_in(rp_id: &str) -> String {
+    format!("sign-in for {rp_id}")
 }
 
 /// 「[Opus 5.6] Whether an answer is to a sign-in a laye of `begun_by` began, by its challenge alone: asked」
@@ -287,7 +266,7 @@ pub fn is_to_one_begun(body: &[u8], at: &PasskeysAt, begun_by: &[String], now: u
         serde_json::from_slice(body).map_err(|e| format!("the response does not read: {e}"))?;
     let raw = field(&body, &["response", "clientDataJSON"])?;
     let client = client_data(&raw, "webauthn.get", &at.origins)?;
-    Begun::read(&client.challenge, &at.rp_id, begun_by, now).map(|_| ())
+    begun::read(&client.challenge, &sign_in(&at.rp_id), begun_by, now).map(|_| ())
 }
 
 /// A sign-in: the passkeys this browser made here, or, where it holds
@@ -329,7 +308,7 @@ pub fn begin_for(ids: &[String], at: &PasskeysAt, key: &Keypair, now: u64) -> An
         .filter(|id| B64URL.decode(id.as_bytes()).is_ok())
         .map(|id| json!({ "type": "public-key", "id": id, "transports": ["internal", "hybrid"] }))
         .collect();
-    let challenge = match challenge(key, &at.rp_id, now) {
+    let challenge = match begun::begin(key, &sign_in(&at.rp_id), CEREMONY_LIFE, now) {
         Ok(challenge) => challenge,
         Err(why) => return refused(500, why),
     };
@@ -365,7 +344,8 @@ pub async fn finish<K: Store>(
     let bad = |why: String| (400, why);
     let raw_client = field(body, &["response", "clientDataJSON"]).map_err(bad)?;
     let client = client_data(&raw_client, "webauthn.get", &relying.origins).map_err(bad)?;
-    let begun = Begun::read(&client.challenge, &relying.rp_id, begun_by, now).map_err(|why| (401, why))?;
+    let begun = begun::read(&client.challenge, &sign_in(&relying.rp_id), begun_by, now).map_err(|why| (401, why))?;
+    let answered = format!("{ANSWERED}{}", begun.nonce);
     let raw_auth = field(body, &["response", "authenticatorData"]).map_err(bad)?;
     let auth = auth_data(&raw_auth).map_err(bad)?;
     for_us(relying, &auth).map_err(bad)?;
@@ -378,7 +358,7 @@ pub async fn finish<K: Store>(
     let mut signed = raw_auth.clone();
     signed.extend_from_slice(&client.hash);
     for _ in 0..TRIES {
-        if store.get(&begun.answered).await.map_err(|why| (503, why))?.is_some() {
+        if store.get(&answered).await.map_err(|why| (503, why))?.is_some() {
             return Err((401, "this sign-in was answered already".into()));
         }
         let Some(held) = store.get(&at).await.map_err(|why| (503, why))? else {
@@ -413,10 +393,10 @@ pub async fn finish<K: Store>(
         // 「[Opus 5.6] answer, one signs in.」
         match store
             .txn(
-                &[(&at, held.mod_revision), (&begun.answered, 0)],
+                &[(&at, held.mod_revision), (&answered, 0)],
                 vec![
                     Op::Put(at.clone(), value, Stays::UntilTakenOut),
-                    Op::Put(begun.answered.clone(), Vec::new(), Stays::until(begun.until + 1, now)),
+                    Op::Put(answered.clone(), Vec::new(), Stays::until(begun.until + 1, now)),
                 ],
             )
             .await
@@ -510,6 +490,11 @@ fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String
 /// The cookie a person's session is carried in.
 pub const SESSION_COOKIE: &str = "laye_person";
 
+/// 「[Opus 5.6] One cookie of those a request carries, by its name.」
+pub fn in_cookies<'a>(cookies: &'a str, name: &str) -> Option<&'a str> {
+    cookies.split(';').find_map(|one| one.trim().strip_prefix(name)?.strip_prefix('='))
+}
+
 /// 「[Opus 5.6] The cookie that carries a session, or, with none, the one that takes it away.」
 pub fn cookie(session: Option<&str>) -> String {
     let (session, lasts) = session.map_or(("", 0), |session| (session, SESSION_LIFE));
@@ -547,59 +532,15 @@ pub fn session_of(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod tests {
-    use std::cell::RefCell;
-
     use super::*;
-    use crate::Kv;
+    use crate::held_in_tests::{Held, did, done};
 
     const RP: &str = "laye.ground.institute";
     const AT: &str = "https://laye.ground.institute";
     const NOW: u64 = 1_798_480_000;
 
-    #[derive(Default)]
-    struct Held(RefCell<(i64, BTreeMap<String, (Vec<u8>, i64)>)>);
-
-    impl Store for Held {
-        async fn get(&self, key: &str) -> Result<Option<Kv>, String> {
-            Ok(self.0.borrow().1.get(key).map(|(value, at)| Kv { value: value.clone(), mod_revision: *at }))
-        }
-        async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>, String> {
-            let held = self.0.borrow();
-            let under = held.1.iter().filter(|(key, _)| key.starts_with(prefix));
-            Ok(under.map(|(key, (value, at))| (key.clone(), Kv { value: value.clone(), mod_revision: *at })).collect())
-        }
-        async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool, String> {
-            let mut held = self.0.borrow_mut();
-            if unchanged.iter().any(|(key, at)| held.1.get(*key).map_or(0, |(_, is)| *is) != *at) {
-                return Ok(false);
-            }
-            held.0 += 1;
-            let revision = held.0;
-            for op in ops {
-                match op {
-                    Op::Put(key, value, _) => held.1.insert(key, (value, revision)),
-                    Op::Delete(key) => held.1.remove(&key),
-                };
-            }
-            Ok(true)
-        }
-    }
-
-    /// 「[Opus 5.6] The store above never waits: what asks it is done the first time it is polled.」
-    fn done<T>(asked: impl Future<Output = T>) -> T {
-        let mut asked = std::pin::pin!(asked);
-        match asked.as_mut().poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
-            std::task::Poll::Ready(is) => is,
-            std::task::Poll::Pending => panic!("the store waited"),
-        }
-    }
-
     fn at() -> PasskeysAt {
         PasskeysAt { rp_id: RP.into(), origins: vec![AT.into()] }
-    }
-
-    fn did(key: &Keypair) -> String {
-        laye_me::didkey::encode(&key.public().try_into_ed25519().unwrap().to_bytes())
     }
 
     fn holding(passkey: &Keypair) -> Held {
@@ -615,6 +556,7 @@ mod tests {
             rp_id: RP.into(),
             by: String::new(),
             at: NOW,
+            shown: None,
         };
         let put = Op::Put(format!("{PASSKEYS}{}", B64URL.encode("one")), serde_json::to_vec(&kept).unwrap(), Stays::UntilTakenOut);
         assert!(done(held.txn(&[], vec![put])).unwrap());
@@ -717,9 +659,9 @@ mod tests {
     #[test]
     fn a_sign_in_is_not_made_to_last_longer() {
         let c = laye_me::fresh();
-        let mut raw = B64URL.decode(challenge(&c, RP, NOW).unwrap()).unwrap();
-        raw[NONCE + UNTIL - 1] ^= 0x80;
-        assert!(Begun::read(&B64URL.encode(raw), RP, &[did(&c)], NOW).is_err());
+        let mut raw = B64URL.decode(begun::begin(&c, &sign_in(RP), CEREMONY_LIFE, NOW).unwrap()).unwrap();
+        raw[23] ^= 0x80;
+        assert!(begun::read(&B64URL.encode(raw), &sign_in(RP), &[did(&c)], NOW).is_err());
     }
 
     #[test]

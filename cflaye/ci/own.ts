@@ -155,7 +155,7 @@ try {
   const id = Buffer.from("this device").toString("base64url");
   const passkey = generateKeyPairSync("ed25519");
   const letIn = (ids: string[]) => {
-    const kept = { person: "github:1", level: "ROOT", alg: -8, public_key: passkey.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64"), sign_count: 0, owners: [], rp_id: LAYE, by: signsIn.did, at: 1 };
+    const kept = { person: "github:1", level: "ROOT", alg: -8, public_key: passkey.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64"), sign_count: 0, owners: [], rp_id: LAYE, by: signsIn.did, at: 1, shown: { name: "Alice", picture: "", account: "alice" } };
     return ask("who signs in here", "/laye/kept/let-in", post(signed(person), JSON.stringify(Object.fromEntries(ids.map((one) => [one, kept])))));
   };
   const answers = (challenge: string) => {
@@ -179,6 +179,32 @@ try {
   const answer = answers((await begin([id])).challenge);
   const atC = await finish(answer, 200);
   await ask("what waits, by the session C signed", "/laye/collected", { headers: { Authorization: `Bearer ${atC}` } });
+  // "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
+  const at = async (path: string, want: number, cookies = "", method = "GET") => {
+    const headers = { Host: LAYE, ...(cookies ? { Cookie: cookies } : {}) };
+    const answered = await fetch(`http://localhost:${PORT}${path}`, { method, headers, redirect: "manual" });
+    const body = await answered.text();
+    console.log(`${method} ${path.slice(0, 40)}: ${answered.status} ${body.slice(0, 160)}`);
+    if (answered.status !== want) throw new Error(`${path} wanted ${want}, and was answered ${answered.status}`);
+    return { sets: answered.headers.get("Set-Cookie")?.split(";")[0] ?? "", to: answered.headers.get("Location"), said: body ? JSON.parse(body) : {} };
+  };
+  const door = encodeURIComponent("mycelia://door");
+  await at(`/laye/door/home?door=${encodeURIComponent("https://elsewhere.example")}`, 401);
+  const journey = await at(`/laye/door/home?door=${door}`, 302);
+  if (journey.to !== "/door") throw new Error(`mycelia's person is sent to ${journey.to}`);
+  await at("/laye/passkey/me", 401);
+  const me = await at("/laye/passkey/me", 200, `laye_person=${atC}`);
+  if (me.said.name !== "Alice" || me.said.person !== "github:1") throw new Error("C does not say who signed in");
+  await at("/laye/door/send", 401, journey.sets, "POST");
+  await at("/laye/door/send", 404, `laye_person=${atC}; laye_door=made-up`, "POST");
+  const back = (await at("/laye/door/send", 200, `laye_person=${atC}; ${journey.sets}`, "POST")).said.to as string;
+  const result = `/laye/door/home/result?home=${back.split("home=")[1]}&door=${door}`;
+  await at(`/laye/door/home/result?home=made-up&door=${door}`, 404);
+  const collected = (await at(result, 200)).said;
+  if (collected.name !== "Alice" || collected.admitted_as !== "github:1") throw new Error("mycelia is not told who it holds");
+  await ask("what waits, by mycelia's session", "/laye/collected", { headers: { Authorization: `Bearer ${collected.session}` } });
+  await at(result, 404);
+
   await finish(answer, 401);
   await finish(answers(randomBytes(88).toString("base64url")), 401);
   const late = answers((await begin([id])).challenge);

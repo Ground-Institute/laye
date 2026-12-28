@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::etcd::{Etcd, Op, Stays};
 pub use laye_said::passkeys::{
-    Answer, PASSKEYS, Passkey, PasskeysAt, SESSION_COOKIE, SESSION_LIFE, session_of,
+    Answer, PASSKEYS, Passkey, PasskeysAt, SESSION_COOKIE, SESSION_LIFE, Shown, session_of,
 };
 use laye_said::passkeys::{
     ATTESTED, CEREMONY_LIFE, EDDSA, ES256, auth_data, client_data, field, for_us, owner_of,
@@ -39,19 +39,6 @@ pub const PEOPLE: &str = "/people/";
 /// "My phone?"
 /// "Like a week"
 pub const APP_SESSION_LIFE: u64 = 7 * 24 * 3600;
-/// What a person is shown as, as the provider showed them when they proved
-/// their account (QNTX `/auth/binding/result`): their name, their picture,
-/// and the account it came from.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-pub struct Shown {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub picture: String,
-    #[serde(default)]
-    pub account: String,
-}
-
 enum Asked {
     /// A passkey made for this person.
     Enrol {
@@ -331,6 +318,7 @@ impl Passkeys {
             rp_id: self.at.rp_id.clone(),
             by: laye.to_string(),
             at: now,
+            shown: None,
         };
         let at = format!("{PASSKEYS}{}", B64URL.encode(id));
         let value = serde_json::to_vec(&kept).map_err(|e| (500, e.to_string()))?;
