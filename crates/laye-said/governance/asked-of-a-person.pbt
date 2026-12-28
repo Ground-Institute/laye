@@ -50,3 +50,15 @@ control {
   name: "answered-in-its-terminal"
   msg: "answered in the terminal"
 }
+
+# "The live activity starts on the phone. It says A wants to speak to B, and the message."
+control {
+  name: "wants-to-speak"
+  msg: "${agent} wants to speak to ${to}"
+}
+
+# "The live activity notifies a second time."
+control {
+  name: "speaks-soon"
+  msg: "${agent} speaks to ${to} in 15 minutes"
+}
