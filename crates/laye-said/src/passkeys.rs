@@ -7,6 +7,8 @@
 // beside it, so a sign-in re-verifies it: its signature, its signer still trusted, the account
 // still a root or still let in.
 
+use std::collections::BTreeMap;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -417,6 +419,54 @@ pub async fn finish<K: Store>(
     Err((503, format!("{at} kept changing under laye")))
 }
 
+/// 「[Opus 5.6] Who signs in here is who these passkeys are of, and nobody else: each by its credential id.」
+/// 「[Opus 5.6] The laye that lets people in says them whole, so whoever it lets in no longer is out here」
+/// 「[Opus 5.6] too. What a passkey counted here, and on which devices it answered, stays. How many came and」
+/// 「[Opus 5.6] how many went.」
+pub async fn only_these<K: Store>(kept: &K, these: &BTreeMap<String, Passkey>) -> Result<(usize, usize), String> {
+    // 「[Opus 5.6] A laye that read none of its own does not say that nobody is let in.」
+    if these.is_empty() {
+        return Err("no passkey was said, and who signs in here stays as it was".into());
+    }
+    for _ in 0..TRIES {
+        let held = kept.under(PASSKEYS).await?;
+        let mut unchanged: Vec<(&str, i64)> = held.iter().map(|(key, kv)| (key.as_str(), kv.mod_revision)).collect();
+        let mut ops = Vec::new();
+        let (mut came, mut went) = (0, 0);
+        for (key, _) in &held {
+            if !these.contains_key(key.strip_prefix(PASSKEYS).unwrap_or(key)) {
+                ops.push(Op::Delete(key.clone()));
+                went += 1;
+            }
+        }
+        let said: Vec<(String, &Passkey)> = these.iter().map(|(id, passkey)| (format!("{PASSKEYS}{id}"), passkey)).collect();
+        for (key, passkey) in &said {
+            let mut now = (*passkey).clone();
+            let before = held.iter().find(|(held, _)| held == key);
+            if let Some((_, kv)) = before {
+                let was: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+                now.sign_count = now.sign_count.max(was.sign_count);
+                for owner in was.owners {
+                    if !now.owners.contains(&owner) {
+                        now.owners.push(owner);
+                    }
+                }
+            } else {
+                unchanged.push((key, 0));
+                came += 1;
+            }
+            let value = serde_json::to_vec(&now).map_err(|e| e.to_string())?;
+            if before.is_none_or(|(_, kv)| kv.value != value) {
+                ops.push(Op::Put(key.clone(), value, Stays::UntilTakenOut));
+            }
+        }
+        if ops.is_empty() || kept.txn(&unchanged, ops).await? {
+            return Ok((came, went));
+        }
+    }
+    Err("who signs in here kept changing".into())
+}
+
 /// 「[Opus 5.6] The answer to a passkey that was taken, and its session.」
 pub fn session_for(kept: &Passkey, laye: &str, key: &Keypair, now: u64, how: &str) -> Answer {
     match session(kept, laye, key, now) {
@@ -479,7 +529,6 @@ pub fn session_of(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod tests {
     use std::cell::RefCell;
-    use std::collections::BTreeMap;
 
     use super::*;
     use crate::Kv;
@@ -615,6 +664,34 @@ mod tests {
         assert!(is_to_one_begun(&ours, &at(), &by, over).unwrap_err().contains("over"));
         assert_eq!(finished(&held, &[&c], &ours, over).unwrap_err().0, 401);
         assert_eq!(finished(&held, &[&c], &theirs, NOW + 1).unwrap_err().0, 401);
+    }
+
+    // 「[Opus 5.6] Who was let in, and is not anymore, is not signed in at C either.」
+    #[test]
+    fn who_is_not_said_is_out_and_what_was_counted_stays() {
+        let (c, passkey) = (laye_me::fresh(), laye_me::fresh());
+        let held = holding(&passkey);
+        let id = B64URL.encode("one");
+        let mut kept: Passkey = serde_json::from_slice(&done(held.get(&format!("{PASSKEYS}{id}"))).unwrap().unwrap().value).unwrap();
+        let said = kept.clone();
+        kept.sign_count = 7;
+        kept.owners.push("did:key:z6MkPhone".into());
+        let put = Op::Put(format!("{PASSKEYS}{id}"), serde_json::to_vec(&kept).unwrap(), Stays::UntilTakenOut);
+        assert!(done(held.txn(&[], vec![put])).unwrap());
+
+        let both = BTreeMap::from([(id.clone(), said.clone()), ("two".into(), said.clone())]);
+        assert_eq!(done(only_these(&held, &both)).unwrap(), (1, 0));
+        let now: Passkey = serde_json::from_slice(&done(held.get(&format!("{PASSKEYS}{id}"))).unwrap().unwrap().value).unwrap();
+        assert_eq!((now.sign_count, now.owners.len()), (7, 1));
+        let before = held.0.borrow().0;
+        assert_eq!(done(only_these(&held, &both)).unwrap(), (0, 0));
+        assert_eq!(held.0.borrow().0, before, "the same said again was written again");
+
+        let body = answers(&passkey, &begun(&held, &c));
+        assert_eq!(done(only_these(&held, &BTreeMap::from([("two".into(), said)]))).unwrap(), (0, 1));
+        assert_eq!(finished(&held, &[&c], &body, NOW + 1).unwrap_err().0, 401);
+        assert!(done(only_these(&held, &BTreeMap::new())).is_err(), "nobody said is nobody let in");
+        assert_eq!(done(held.under(PASSKEYS)).unwrap().len(), 1);
     }
 
     // 「[Opus 5.6] Its end is under the signature: said longer, it is nobody's.」
