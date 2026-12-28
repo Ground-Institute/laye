@@ -32,6 +32,7 @@ pub mod old_rows;
 mod origin;
 mod issuer;
 pub mod itself;
+mod kept_at_c;
 mod mail;
 pub mod mycelia_door;
 pub mod passkeys;
@@ -245,6 +246,8 @@ struct Inner {
     apns: Option<apns::Apns>,
     /// 「[Opus 5.5] C, asked first of names and what is said to them.」
     c: Option<c_first::C>,
+    /// 「[Opus 5.6] What waits there on the person whose phone this laye holds.」
+    kept_at_c: kept_at_c::KeptAtC,
     /// 「[Fable 5.2] The person's NATS, handed what is released.」
     carrier: Option<carried::Carrier>,
     rns: Option<asks_the_phone::Rns>,
@@ -327,6 +330,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     };
     let inner = Arc::new(Inner {
         c,
+        kept_at_c: kept_at_c::KeptAtC::default(),
         carrier,
         rns,
         roots: roots::Roots::governed(
@@ -454,11 +458,13 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     });
     let on_the_phone = tokio::spawn(rns::keeps_the_phone(inner.clone()));
     let speaks_on_the_phone = tokio::spawn(speaks::keeps_the_phone(inner.clone()));
+    let watches_c = tokio::spawn(kept_at_c::watches(inner.clone()));
     let run = tokio::spawn(async move {
         // 「[Opus 5.5] The ticking ends with the answering.」
         let _ticker = AbortOnDrop(ticker);
         let _on_the_phone = AbortOnDrop(on_the_phone);
         let _speaks_on_the_phone = AbortOnDrop(speaks_on_the_phone);
+        let _watches_c = AbortOnDrop(watches_c);
         loop {
             // 「[Opus 5.5] An accept that fails is said, and the next waits a moment: with no」
             // 「[Opus 5.5] descriptor left, accept fails at once, and asking again at once spins.」
