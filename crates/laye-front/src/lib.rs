@@ -15,6 +15,7 @@ pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
 pub mod apns;
+pub mod asks_the_phone;
 pub mod c_first;
 pub mod carried;
 // 「[Opus 5.5] What is said, whose key speaks for whom, who holds which name, and the」
@@ -24,16 +25,22 @@ pub use laye_said::{collected, devices, jwt, names, wire};
 mod connectors;
 pub mod door;
 pub mod etcd;
+pub mod handed;
 pub mod invitations;
 pub mod island;
+pub mod old_rows;
+mod origin;
 mod issuer;
 pub mod itself;
+mod kept_at_c;
 mod mail;
-pub mod mycelia_door;
 pub mod passkeys;
+pub mod rns;
+pub mod speaks;
 pub mod roots;
 pub mod users;
 pub mod watched;
+mod you;
 
 pub use issuer::Node;
 
@@ -69,8 +76,12 @@ const CARRIED_LIFE: u64 = 60;
 /// How often laye tries to hand over what it kept while QNTX was down.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// 「[Opus 5.5] How many ticks between bringing C the routes: five minutes.」
-const ROUTES_TO_C: u64 = 300;
+/// 「[Opus 5.6] How many ticks between bringing C what goes to it: five minutes.」
+const BROUGHT_TO_C: u64 = 300;
+
+/// 「[Opus 5.6] How many ticks until C is told again who signs in, unchanged: an hour.」
+const SAID_AGAIN: u64 = 3600;
+
 /// 「[Fable 5.2] How often a laye that goes by the User asks again who is root as it starts,」
 /// 「[Fable 5.2] a second apart, while etcd does not answer.」
 const ROOT_READS_AT_START: u32 = 60;
@@ -131,6 +142,9 @@ pub struct Config {
     /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents」
     /// 「[Fable 5.2] (carried.rs). None leaves it on the row.」
     pub nats: Option<carried::NatsAt>,
+    // "utlimately it needs to be remote notification service"
+    /// 「[Opus 5.6] Remote Notification Service, and the phone of who administers this laye. None asks no phone.」
+    pub rns: Option<asks_the_phone::RnsAt>,
 }
 
 /// "yes, i want the live activity, its the point, an agent could know this"
@@ -209,6 +223,26 @@ struct Held {
     subject: String,
 }
 
+#[derive(Default)]
+struct SignsAtC {
+    signs: Option<String>,
+    told: Vec<u8>,
+    /// 「[Opus 5.6] The tick C is told again at, changed or not.」
+    again: u64,
+}
+
+impl SignsAtC {
+    /// 「[Opus 5.6] Whether C is told this now. Until it is taken, it counts as not told.」
+    fn is_said_now(&mut self, said: &[u8], tick: u64) -> bool {
+        if tick < self.again && (self.told == said || self.told.is_empty()) {
+            return false;
+        }
+        self.told.clear();
+        self.again = tick + BROUGHT_TO_C;
+        true
+    }
+}
+
 struct Inner {
     config: Config,
     /// 「[Fable 5.2] Who is root at this laye (roots.rs): asked here, and nowhere of the settings.」
@@ -223,17 +257,26 @@ struct Inner {
     held: Mutex<Vec<Held>>,
     issued: issuer::Issued,
     invitations: invitations::Invitations,
+    /// 「[Opus 5.6] What was logged out, and when.」
+    out: you::Out,
     names: Option<names::Names<etcd::Etcd>>,
     passkeys: Option<passkeys::Passkeys>,
     web: Option<PathBuf>,
-    /// Journeys home from mycelia's door, and the sessions held for it.
-    journeys: mycelia_door::Journeys,
+    /// 「[Opus 5.6] A question was asked or answered here: rns.rs brings the phone up to date.」
+    asks_changed: tokio::sync::watch::Sender<()>,
+    /// 「[Opus 5.6] What waits for an agent changed here: speaks.rs brings the phone up to date.」
+    collected_changed: tokio::sync::watch::Sender<()>,
     /// laye's sender to Apple, for its island.
     apns: Option<apns::Apns>,
     /// 「[Opus 5.5] C, asked first of names and what is said to them.」
     c: Option<c_first::C>,
+    /// 「[Opus 5.6] Who C was told signs in, and who signs what C says of them.」
+    signs_at_c: Mutex<SignsAtC>,
+    /// 「[Opus 5.6] What waits there on the person whose phone this laye holds.」
+    kept_at_c: kept_at_c::KeptAtC,
     /// 「[Fable 5.2] The person's NATS, handed what is released.」
     carrier: Option<carried::Carrier>,
+    rns: Option<asks_the_phone::Rns>,
 }
 
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
@@ -304,9 +347,18 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         ),
         None => None,
     };
+    let rns = match config.rns.clone() {
+        Some(at) => Some(
+            asks_the_phone::Rns::new(at)
+                .map_err(|why| laye_peer::error("rns", "laye does not reach RNS", why))?,
+        ),
+        None => None,
+    };
     let inner = Arc::new(Inner {
         c,
+        kept_at_c: kept_at_c::KeptAtC::default(),
         carrier,
+        rns,
         roots: roots::Roots::governed(
             config.root_identities.clone(),
             config.governed.as_ref().map(|g| g.administrator.clone()),
@@ -326,7 +378,10 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         held: Mutex::new(held),
         issued: issuer::Issued::default(),
         invitations: invited,
-        journeys: mycelia_door::Journeys::default(),
+        out: you::Out::default(),
+        asks_changed: tokio::sync::watch::Sender::new(()),
+        collected_changed: tokio::sync::watch::Sender::new(()),
+        signs_at_c: Mutex::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
     // 「[Fable 5.2] goes by the User has nobody as root until it is read once: on q, 2026-11-29,」
@@ -334,6 +389,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     // 「[Fable 5.2] such a laye asks again, for up to a minute, before it answers anybody.」
     let mut asked = 0;
     while !roots_read(&inner).await && inner.roots.by_the_user() && asked < ROOT_READS_AT_START {
+        asked += 1;
+        tokio::time::sleep(RETRY).await;
+    }
+    // 「[Opus 5.6] What was logged out is read before anybody is answered too, for as long.」
+    let mut asked = 0;
+    while !out_read(&inner).await && asked < ROOT_READS_AT_START {
         asked += 1;
         tokio::time::sleep(RETRY).await;
     }
@@ -347,6 +408,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         let inner = ticking;
         let mut tick = tokio::time::interval(RETRY);
         let mut ticks: u64 = 0;
+        let mut old_rows_end = false;
         loop {
             tick.tick().await;
             hand_over(&inner).await;
@@ -354,6 +416,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             // 「[Opus 5.5] What was released for QNTX's own agent goes to QNTX.」
             if ticks.is_multiple_of(5) {
                 roots_read(&inner).await;
+                out_read(&inner).await;
             }
             if ticks.is_multiple_of(5)
                 && let Some(keys) = &inner.passkeys
@@ -377,7 +440,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     kept: &keys.etcd,
                     laye: &inner.did,
                 };
-                let (failed, done) = island::show(&held, apns, &inner.roots.all(), now()).await;
+                let (failed, done) = island::show(&held, apns, &inner.roots.all(), inner.rns.is_some(), now()).await;
                 for why in failed {
                     eprintln!(
                         "laye-front: what waits was not shown on the island as it stands: {why}"
@@ -389,33 +452,16 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     );
                 }
             }
-            // "laye decides who a person is, by one id"
-            // 「[Opus 5.5] Which User each route reaches is brought to C, so one human is one」
-            // 「[Opus 5.5] person there too. C keeps only what it holds none of yet.」
-            if ticks.is_multiple_of(ROUTES_TO_C)
-                && let (Some(c), Some(keys)) = (&inner.c, &inner.passkeys)
-            {
-                match keys.etcd.under(users::ROUTES).await {
-                    Ok(kvs) if !kvs.is_empty() => {
-                        let routes: std::collections::BTreeMap<String, String> = kvs
-                            .into_iter()
-                            .filter_map(|(key, kv)| Some((key, String::from_utf8(kv.value).ok()?)))
-                            .collect();
-                        match c.bring_routes(&inner.key, &inner.did, &routes, now()).await {
-                            Ok(said) => eprintln!("laye-front: routes brought to C: {said}"),
-                            Err(why) => {
-                                eprintln!("laye-front: routes were not brought to C: {why}")
-                            }
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(why) => eprintln!("laye-front: routes were not read to bring to C: {why}"),
-                }
+            if ticks.is_multiple_of(5) {
+                say_who_signs_in(&inner, ticks).await;
+            }
+            if ticks.is_multiple_of(BROUGHT_TO_C) {
+                bring_to_c(&inner, &GOES_TO_C).await;
             }
             // "the problem is simple comprehension, i dont have it the way its given to me"
             // 「[Opus 5.5] Who C admitted and the names it holds are kept here too, each where this」
             // 「[Opus 5.5] laye keeps none yet, so an agent C admitted is known here by its name.」
-            if ticks.is_multiple_of(ROUTES_TO_C) {
+            if ticks.is_multiple_of(BROUGHT_TO_C) {
                 keep_what_c_admitted(&inner).await;
             }
             if ticks.is_multiple_of(60)
@@ -425,8 +471,21 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     kept: &keys.etcd,
                     laye: &inner.did,
                 };
-                for why in held.deliver_due(now()).await {
+                let undelivered = match &inner.carrier {
+                    Some(carrier) => carrier.deliver_due(&held, now()).await,
+                    None => held.deliver_due(now()).await,
+                };
+                for why in undelivered {
                     eprintln!("laye-front: what was collected and due was not delivered: {why}");
+                }
+                // 「[Opus 5.6] Until it was done whole, once: every row written since has its end.」
+                if !old_rows_end {
+                    let (given, failed) = old_rows::end(&keys.etcd, &inner.did, now()).await;
+                    eprintln!("laye-front: {given} rows from before rows had an end were given one");
+                    old_rows_end = failed.is_empty();
+                    for why in failed {
+                        eprintln!("laye-front: a row from before rows had an end: {why}");
+                    }
                 }
                 for why in connectors::sweep(&keys.etcd, now()).await {
                     eprintln!("laye-front: a connector's ended code or token was not swept: {why}");
@@ -434,9 +493,15 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             }
         }
     });
+    let on_the_phone = tokio::spawn(rns::keeps_the_phone(inner.clone()));
+    let speaks_on_the_phone = tokio::spawn(speaks::keeps_the_phone(inner.clone()));
+    let watches_c = tokio::spawn(kept_at_c::watches(inner.clone()));
     let run = tokio::spawn(async move {
         // 「[Opus 5.5] The ticking ends with the answering.」
         let _ticker = AbortOnDrop(ticker);
+        let _on_the_phone = AbortOnDrop(on_the_phone);
+        let _speaks_on_the_phone = AbortOnDrop(speaks_on_the_phone);
+        let _watches_c = AbortOnDrop(watches_c);
         loop {
             // 「[Opus 5.5] An accept that fails is said, and the next waits a moment: with no」
             // 「[Opus 5.5] descriptor left, accept fails at once, and asking again at once spins.」
@@ -498,6 +563,7 @@ fn laye_of(inner: &Inner) -> issuer::Laye<'_> {
         signers: &inner.config.binding_signers,
         issued: &inner.issued,
         invitations: &inner.invitations,
+        out: &inner.out,
         ceremony: &inner.config.ceremony_at,
         in_front_of: &inner.config.qntx_did,
         now: now(),
@@ -534,7 +600,39 @@ fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
                 .and_then(|rest| rest.strip_prefix('='))
         })
         .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
-    laye_said::sessions::who(token, &inner.did, now())
+    laye_said::sessions::of_any(&signs_here(inner), |laye| laye_said::sessions::who(token, laye, now()))
+        .and_then(|who| still_in(inner, who))
+}
+
+// "a user is allowed to log out a session from there"
+/// 「[Opus 5.6] A session, unless its key was logged out or its account deleted since it was issued.」
+fn still_in(inner: &Inner, who: Who) -> Result<Who, String> {
+    if inner.out.since(&who.key, &who.route, who.at) {
+        return Err(laye_said::governance::say("the-session-was-logged-out", &[]));
+    }
+    Ok(who)
+}
+
+/// 「[Opus 5.6] What was logged out, read. Whether it was, or there is no etcd to read it from.」
+async fn out_read(inner: &Inner) -> bool {
+    let Some(keys) = &inner.passkeys else {
+        return true;
+    };
+    match inner.out.read(&keys.etcd).await {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("laye-front: what was logged out was not read, and stands as it was last read: {why}");
+            false
+        }
+    }
+}
+
+// "and users and login"
+/// 「[Opus 5.6] Whose sessions are taken here: this laye's own, and C's, once C said it signs people in by」
+/// 「[Opus 5.6] the passkeys this laye told it.」
+fn signs_here(inner: &Inner) -> Vec<String> {
+    let at_c = inner.signs_at_c.lock().unwrap_or_else(|p| p.into_inner());
+    std::iter::once(inner.did.clone()).chain(at_c.signs.clone()).collect()
 }
 
 // "it's just a shame i cant do it on my phone."
@@ -547,7 +645,8 @@ fn app_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who,
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
-    laye_said::sessions::who(token.trim(), &inner.did, now())
+    laye_said::sessions::of_any(&signs_here(inner), |laye| laye_said::sessions::who(token.trim(), laye, now()))
+        .and_then(|who| still_in(inner, who))
 }
 
 /// A cookie the request carries, by name.
@@ -572,43 +671,19 @@ fn collecting_for(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
     // A bearer is mycelia's door ticket, or the session laye's app holds and
     // its island presents (APP_SESSION).
     match bearer {
-        Some(token) => {
-            laye_said::sessions::door_who(token.trim(), &inner.did, now()).or_else(|door| {
-                laye_said::sessions::who(token.trim(), &inner.did, now())
+        Some(token) => laye_said::sessions::of_any(&signs_here(inner), |laye| {
+            laye_said::sessions::door_who(token.trim(), laye, now()).or_else(|door| {
+                laye_said::sessions::who(token.trim(), laye, now())
                     .map_err(|session| format!("{door}; {session}"))
             })
-        }
+        })
+        .and_then(|who| still_in(inner, who)),
         None => session_asking(inner, parts),
     }
 }
 
-fn door_cookie(ticket: Option<&str>) -> String {
-    match ticket {
-        Some(ticket) => format!(
-            "{}={ticket}; Path=/laye; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
-            mycelia_door::COOKIE,
-            mycelia_door::JOURNEY
-        ),
-        None => format!(
-            "{}=; Path=/laye; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
-            mycelia_door::COOKIE
-        ),
-    }
-}
-
-fn session_cookie(token: Option<&str>) -> String {
-    match token {
-        Some(token) => format!(
-            "{}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={}",
-            passkeys::SESSION_COOKIE,
-            passkeys::SESSION_LIFE
-        ),
-        None => format!(
-            "{}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
-            passkeys::SESSION_COOKIE
-        ),
-    }
-}
+use laye_said::door::cookie as door_cookie;
+use laye_said::passkeys::cookie as session_cookie;
 
 /// laye's page for a person, and what it asks: their passkeys and their
 /// session, at laye's own name and at every origin its passkeys answer at.
@@ -636,14 +711,23 @@ async fn as_person(
             body: keys.related(),
             session: None,
         },
-        "/laye/me" if get => return Some(person_page(inner)),
+        // "this was never the real thing"
+        // "I want that page and its code gone"
+        // 「[Fable 5.2] The page that stood here is gone. Its address says so to whoever a key, mycelia's」
+        // 「[Fable 5.2] door or a mail still sends: LOST.md has what it did.」
+        "/laye/me" if get => {
+            return Some(said(
+                StatusCode::GONE,
+                laye_said::governance::say("the-page-for-a-person-is-gone", &[]),
+            ));
+        }
         // "So laye has its own island?"
         // "I havent seen it yet."
         // laye's app proves who it is with its key and the account it is
         // bound to, as at /laye/login, and holds the session it is given
         // where the island reads one (ios-common island/app/WaitsNode.swift).
         APP_SESSION if post => {
-            let (_, person, level) = match laye_of(inner).proven(body) {
+            let (login, person, level) = match laye_of(inner).proven(body) {
                 Ok(proven) => proven,
                 Err((status, _, text)) => {
                     return Some(json(
@@ -652,6 +736,7 @@ async fn as_person(
                     ));
                 }
             };
+            you::came_in(&laye_of(inner), &keys.etcd, body, you::At::Device).await;
             let t = now();
             let who = user_of(&keys.etcd, &person)
                 .await
@@ -660,6 +745,7 @@ async fn as_person(
                 &who,
                 &person,
                 level,
+                &login.did,
                 &inner.did,
                 &inner.key,
                 t,
@@ -803,13 +889,14 @@ async fn as_person(
                 None => answer,
             }
         }
-        "/laye/passkey/signin/begin" if post => keys.sign_in_begin(body, now()).await,
+        "/laye/passkey/signin/begin" if post => keys.sign_in_begin(body, &inner.key, now()).await,
         "/laye/passkey/signin/finish" if post => {
             let laye = laye_of(inner);
             let (answer, kept) = keys
                 .sign_in_finish(
                     body,
                     |kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()),
+                    &signs_here(inner),
                     &inner.did,
                     &inner.key,
                     now(),
@@ -876,15 +963,20 @@ async fn as_person(
             } else {
                 return None;
             };
+            // 「[Opus 5.6] Said yes is yes at C as well before the page says it is done.」
+            if path == "/laye/device/approve" && status == 200 {
+                bring_to_c(inner, &[devices::KEYS]).await;
+            }
             return Some(json(code(status), body.to_string()));
         }
         // "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
         // 「[Opus 5.5] mycelia's door: the journey opens here, the passkey is done」
         // 「[Opus 5.5] on laye's page, and the browser goes back with a ticket.」
+        // 「[Fable 5.2] That page is the door's own now (laye_said::door::PAGE).」
         "/laye/door/home" if get => {
             let query = issuer::form(parts.uri.query().unwrap_or_default());
             let door = query.get("door").map_or("", String::as_str);
-            let ticket = match inner.journeys.open(door, now()) {
+            let ticket = match laye_said::door::open(&inner.key, &laye_said::door::mycelias(), door, now()) {
                 Ok(ticket) => ticket,
                 Err(why) => {
                     return Some(json(
@@ -897,7 +989,7 @@ async fn as_person(
             let headers = resp.headers_mut();
             headers.insert(
                 hyper::header::LOCATION,
-                hyper::header::HeaderValue::from_static("/laye/me?door=1"),
+                hyper::header::HeaderValue::from_static(laye_said::door::PAGE),
             );
             if let Ok(cookie) = hyper::header::HeaderValue::from_str(&door_cookie(Some(&ticket))) {
                 headers.insert(hyper::header::SET_COOKIE, cookie);
@@ -914,11 +1006,18 @@ async fn as_person(
                     ));
                 }
             };
-            let ticket = cookie_of(parts, mycelia_door::COOKIE).unwrap_or_default();
+            let ticket = cookie_of(parts, laye_said::door::COOKIE).unwrap_or_default();
             let (status, body) =
-                match inner
-                    .journeys
-                    .send(ticket, &who, &inner.did, &inner.key, now())
+                match laye_said::door::send(
+                    &keys.etcd,
+                    ticket,
+                    &laye_said::door::Doors { to: &laye_said::door::mycelias(), begun_by: &signs_here(inner) },
+                    &who,
+                    &inner.did,
+                    &inner.key,
+                    now(),
+                )
+                .await
                 {
                     Ok(to) => (200, serde_json::json!({ "to": to })),
                     Err((status, why)) => (status, serde_json::json!({ "error": why })),
@@ -933,7 +1032,9 @@ async fn as_person(
             let query = issuer::form(parts.uri.query().unwrap_or_default());
             let ticket = query.get("home").map_or("", String::as_str);
             let door = query.get("door").map_or("", String::as_str);
-            let (status, body) = match inner.journeys.collect(ticket, door, now()) {
+            let doors = laye_said::door::Doors { to: &laye_said::door::mycelias(), begun_by: &signs_here(inner) };
+            let collected = laye_said::door::collect(&keys.etcd, ticket, door, &doors, now()).await;
+            let (status, body) = match collected {
                 Ok(got) => {
                     let shown = shown_for(inner, keys, &got.person).await;
                     (
@@ -1175,6 +1276,23 @@ async fn as_person(
             };
             return Some(json(code(status), body.to_string()));
         }
+        // "You would think that there has to be a button on the you page that lets you log out."
+        you::YOU | you::LOG_OUT | you::DELETE => {
+            let who = match collecting_for(inner, parts) {
+                Ok(who) => who,
+                Err(why) => {
+                    return Some(json(StatusCode::UNAUTHORIZED, serde_json::json!({ "error": why }).to_string()));
+                }
+            };
+            let laye = laye_of(inner);
+            let (status, words) = match path {
+                you::YOU if get => you::told(&laye, &keys.etcd, &who).await,
+                you::LOG_OUT if post => you::log_out(&laye, &keys.etcd, &who, body).await,
+                you::DELETE if post => you::delete(&laye, &keys.etcd, &who).await,
+                _ => return None,
+            };
+            return Some(json(code(status), words.to_string()));
+        }
         "/laye/person" if post => {
             // A person's name and photo, as the provider showed them: taken
             // only with a binding that is theirs, signed by a key laye trusts.
@@ -1304,23 +1422,14 @@ async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<Strin
 /// 「[Fable 5.2] What a session took from NATS is received.」
 async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
     if let Some(carrier) = &inner.carrier {
-        for why in carrier.carry(etcd, now()).await {
-            eprintln!("laye-front: what was released is not on NATS yet: {why}");
-        }
-        let (received, unsaid) = carrier.received().await;
-        for why in unsaid {
-            eprintln!("laye-front: NATS does not say it was received: {why}");
-        }
         let held = collected::Collections {
             kept: etcd,
             laye: &inner.did,
         };
-        for id in received {
-            match held.received(&id).await {
-                Ok(true) => eprintln!("laye-front: {id} is with its session, as NATS says"),
-                Ok(false) => {}
-                Err(why) => eprintln!("laye-front: {id} is received, and is not marked so: {why}"),
-            }
+        let passed = carrier.pass(&held, now, |what| eprintln!("laye-front: {what}")).await;
+        // 「[Opus 5.6] The log is read by nobody until something is looked for in it.」
+        for why in passed.anew {
+            sacred_error::report::shown(&made(500, laye_said::governance::say("not-carried", &[]), why));
         }
     }
 }
@@ -1688,10 +1797,16 @@ async fn act_on(
         // One collection acted on is answered as itself, as it always was.
         Ok(mut after) if after.len() == 1 => (200, serde_json::json!(after.remove(0))),
         Ok(after) => (200, serde_json::json!({ "collected": after })),
-        Err(failure) => (
-            409,
-            answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
-        ),
+        // 「[Opus 5.6] What laye could not keep is laye's own failure, reported as one (reported). As a」
+        // 「[Opus 5.6] 409, seven presses failed on q and nothing said so (2026-12-24 20:09:27).」
+        Err(failure) => {
+            let status = if failure.severity() == sacred_error::Severity::Error { 500 } else { 409 };
+            eprintln!("laye-front: what {by} asked of what waits for {did} is not done: {}: {}", failure.title(), failure.why());
+            (
+                status,
+                answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
+            )
+        }
     }
 }
 
@@ -1784,6 +1899,7 @@ async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) 
                 vec![etcd::Op::Put(
                     format!("{}{person}", passkeys::PEOPLE),
                     value,
+                    etcd::Stays::UntilTakenOut,
                 )],
             )
             .await
@@ -1890,6 +2006,7 @@ async fn shown_by(
             vec![etcd::Op::Put(
                 format!("{}{person}", passkeys::PEOPLE),
                 value,
+                etcd::Stays::UntilTakenOut,
             )],
         )
         .await
@@ -1957,6 +2074,7 @@ fn going_by_user(
             id,
             &kept.person,
             &kept.level,
+            "",
             &inner.did,
             &inner.key,
             now(),
@@ -2076,27 +2194,6 @@ fn devices_of<'a>(
     }
 }
 
-/// laye's page for a person: their passkey, and who laye knows them as.
-fn person_page(inner: &Inner) -> Response<Body> {
-    let page = include_str!("me.html")
-        .replace(
-            "{{ceremony}}",
-            &serde_json::to_string(&inner.config.ceremony_at).unwrap_or_default(),
-        )
-        .replace(
-            "{{signers}}",
-            &serde_json::to_string(&inner.config.binding_signers).unwrap_or_default(),
-        )
-        // Each provider's mark, as QNTX-Web's door draws it (ts/provider-marks.ts).
-        .replace("{{marks}}", include_str!("marks.json"));
-    let mut resp = said(StatusCode::OK, page);
-    resp.headers_mut().insert(
-        hyper::header::CONTENT_TYPE,
-        hyper::header::HeaderValue::from_static("text/html; charset=utf-8"),
-    );
-    resp
-}
-
 /// What vitreous ships (its package.json files): the glass laye's pages wear.
 const VITREOUS: [&str; 6] = [
     "vitreous/vitreous.css",
@@ -2170,6 +2267,9 @@ fn as_laye(
         "/auth/token" if post => laye.token(body),
         "/auth/introspect" if post => laye.introspect(body),
         "/laye/roots" if post => laye.roots(body),
+        "/laye/invitations/opened" if get => {
+            laye.opened(parts.uri.query().unwrap_or_default())
+        }
         "/laye/invitations" | "/laye/invitations/withdraw" | "/laye/invitations/qr" => {
             // "and i own the invites"
             // A root's own key, or a root in its passkey session at laye's page.
@@ -2200,12 +2300,21 @@ fn as_laye(
 /// 「[Fable 5.2] Where a connector reads of the address it was added by (RFC 9728).」
 const ADDRESS_OF: &str = "/.well-known/oauth-protected-resource";
 
-/// 「[Fable 5.2] An address a connector is added by: the node's MCP server, or a namespace's.」
+/// 「[Opus 5.6] An address a connector is added by: the node's MCP server, a signum's, or ROOT's own of laye's.」
 fn an_mcp_address(path: &str) -> bool {
     path == "/mcp"
+        || path == connectors::ROOTS_ADDRESS
         || path
             .strip_prefix("/mcp/")
             .is_some_and(|namespace| !namespace.is_empty() && !namespace.contains('/'))
+}
+
+/// 「[Opus 5.6] A sign-in on laye's page, for a node or a connector, is kept as the key that browser holds.」
+async fn signed_in_there(inner: &Inner, parts: &hyper::http::request::Parts, body: &[u8], answered: &Response<Body>) {
+    let signed_in = parts.method == hyper::Method::POST && parts.uri.path() == "/laye/login" && answered.status() == StatusCode::OK;
+    if let (true, Some(keys)) = (signed_in, &inner.passkeys) {
+        you::came_in(&laye_of(inner), &keys.etcd, body, you::At::Browser).await;
+    }
 }
 
 /// Whether a request is to laye's own name.
@@ -2269,7 +2378,10 @@ async fn as_connectors(
             let asked = issuer::form(query);
             let id = asked.get("client_id").cloned().unwrap_or_default();
             match known(connectors::client(&laye, etcd, &id).await)? {
-                Ok(client) => connectors::authorize(&laye, &client, query),
+                Ok(client) => {
+                    let client = connectors::added_by(&laye, client, &asked);
+                    connectors::authorize(&laye, &client, query)
+                }
                 Err(refused) => return Some(refused),
             }
         }
@@ -2283,6 +2395,7 @@ async fn as_connectors(
             let id = asked.get("client_id").cloned().unwrap_or_default();
             match known(connectors::client(&laye, etcd, &id).await)? {
                 Ok(client) => {
+                    let client = connectors::added_by(&laye, client, &asked);
                     connectors::login(&laye, etcd, &client, &journey.authorize, body).await
                 }
                 Err(refused) => return Some(refused),
@@ -2481,16 +2594,22 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         return answered;
     }
 
+    if let Some(answered) = asks_the_phone::asked(inner, &parts, &body).await {
+        return answered;
+    }
+
     if let Some(answered) = as_person(inner, &parts, &body).await {
         return answered;
     }
 
     if let Some(answered) = as_connectors(inner, &parts, &body).await {
+        signed_in_there(inner, &parts, &body, &answered).await;
         return answered;
     }
 
     let inviting = parts.method == hyper::Method::POST && parts.uri.path() == "/laye/invitations";
     if let Some(answered) = as_laye(inner, &parts, &body) {
+        signed_in_there(inner, &parts, &body, &answered).await;
         if inviting && answered.status() == StatusCode::OK {
             return mailed(inner, answered).await;
         }
@@ -3069,6 +3188,96 @@ async fn key_unknown(
     }
 }
 
+// "laye decides who a person is, by one id"
+// "yes, i want to reach any agent from anywhere"
+/// 「[Opus 5.5] Which User each route reaches is brought to C, so one human is one person there too.」
+/// 「[Opus 5.6] And which keys a person said yes to: C lets a session have a name when such a key asks, and」
+/// 「[Opus 5.6] knows of a yes only what is brought to it.」
+const GOES_TO_C: [&str; 2] = [users::ROUTES, devices::KEYS];
+
+/// 「[Opus 5.6] Hands C what is kept under each of these. C keeps only what it holds none of yet.」
+async fn bring_to_c(inner: &Inner, these: &[&str]) {
+    let (Some(c), Some(keys)) = (&inner.c, &inner.passkeys) else {
+        return;
+    };
+    for under in these {
+        let kvs = match keys.etcd.under(under).await {
+            Ok(kvs) if kvs.is_empty() => continue,
+            Ok(kvs) => kvs,
+            Err(why) => {
+                eprintln!("laye-front: {under} was not read to bring to C: {why}");
+                continue;
+            }
+        };
+        let brought = kvs
+            .into_iter()
+            .filter_map(|(key, kv)| match String::from_utf8(kv.value) {
+                Ok(value) => Some((key, value)),
+                Err(why) => {
+                    eprintln!("laye-front: {key} does not read, and is not brought to C: {why}");
+                    None
+                }
+            })
+            .collect();
+        match c.bring(&inner.key, &inner.did, &brought, now()).await {
+            Ok(said) => eprintln!("laye-front: {under} brought to C: {said}"),
+            Err(why) => eprintln!("laye-front: {under} was not brought to C: {why}"),
+        }
+    }
+}
+
+// "and users and login"
+/// 「[Opus 5.6] Says C who signs in, whole, within seconds of it changing here: somebody no longer let in」
+/// 「[Opus 5.6] here is not signed in there either. Unchanged, it is said again each hour. Not taken, it is」
+/// 「[Opus 5.6] said again after BROUGHT_TO_C.」
+async fn say_who_signs_in(inner: &Inner, tick: u64) {
+    let (Some(c), Some(keys)) = (&inner.c, &inner.passkeys) else {
+        return;
+    };
+    let laye = laye_of(inner);
+    let mut these = match keys
+        .let_in(|kept| laye.still_vouched(&kept.person, &kept.level, kept.binding.as_ref()))
+        .await
+    {
+        Ok(these) if these.is_empty() => return,
+        Ok(these) => these,
+        Err(why) => {
+            eprintln!("laye-front: who signs in at C was not read: {why}");
+            return;
+        }
+    };
+    // 「[Opus 5.6] And what each is shown as, as it is kept here: C asks no node for it.」
+    for kept in these.values_mut() {
+        let mut shown = match passkeys::shown_of(&keys.etcd, &kept.person).await {
+            Ok(shown) => shown.unwrap_or_default(),
+            Err(why) => {
+                eprintln!("laye-front: who signs in at C was not read: {why}");
+                return;
+            }
+        };
+        shown.goes_by = user_and_name_of(&keys.etcd, &kept.person).await.1;
+        kept.shown = Some(shown);
+    }
+    let said = match serde_json::to_vec(&these) {
+        Ok(said) => said,
+        Err(why) => {
+            eprintln!("laye-front: who signs in at C was not written: {why}");
+            return;
+        }
+    };
+    if !inner.signs_at_c.lock().unwrap_or_else(|p| p.into_inner()).is_said_now(&said, tick) {
+        return;
+    }
+    match c.let_in(&inner.key, &inner.did, &said, now()).await {
+        Ok(signs) => {
+            eprintln!("laye-front: C signs in {} passkeys, as {signs}", these.len());
+            let mut at_c = inner.signs_at_c.lock().unwrap_or_else(|p| p.into_inner());
+            *at_c = SignsAtC { signs: Some(signs), told: said, again: tick + SAID_AGAIN };
+        }
+        Err(why) => eprintln!("laye-front: C was not told who signs in: {why}"),
+    }
+}
+
 // "the problem is simple comprehension, i dont have it the way its given to me"
 /// 「[Opus 5.5] Who C admitted and the names it holds are kept here too (names as_c_holds), so an」
 /// 「[Opus 5.5] agent C admitted is known here by its name. False where there is no C, or C was not」
@@ -3166,10 +3375,15 @@ async fn asked(
                     );
                 }
             };
+            let became = if here.answers.is_empty() {
+                "is no longer waited for, and has no answer"
+            } else {
+                "was answered in its terminal"
+            };
             return match held.asked_here(subject, id, here.answers, now()).await {
                 Ok(true) => {
                     eprintln!(
-                        "laye-front: {subject}'s question {id} was answered in its terminal: the phone no longer shows it"
+                        "laye-front: {subject}'s question {id} {became}: the phone no longer shows it"
                     );
                     shown_now(inner, &held).await;
                     json(
@@ -3191,7 +3405,7 @@ async fn asked(
             );
         }
     }
-    // 「[Opus 5.5] C admits sessions, and what it admitted is kept here every ROUTES_TO_C ticks. On」
+    // 「[Opus 5.5] C admits sessions, and what it admitted is kept here every BROUGHT_TO_C ticks. On」
     // 「[Opus 5.5] 2026-12-14 a session asked 30 s after it started, before that, and was answered 403:」
     // 「[Opus 5.5] a session that is not admitted here yet is asked of C at once.」
     let admitted = match held.admitted(subject).await {
@@ -3237,6 +3451,7 @@ async fn asked(
         Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
     };
     eprintln!("laye-front: {called} asks {person} {of} question(s), as {id}: {first}");
+    rns::asks(inner, &keys.etcd, subject, &id, &called).await;
     shown_now(inner, &held).await;
     json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
 }
@@ -3244,11 +3459,13 @@ async fn asked(
 /// 「[Opus 5.5] What waits is made what stands on the phones now, not at the next tick: a question」
 /// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
 async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
+    inner.asks_changed.send_replace(());
+    inner.collected_changed.send_replace(());
     let Some(apns) = &inner.apns else {
         eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
         return;
     };
-    let (failed, done) = island::show(held, apns, &inner.roots.all(), now()).await;
+    let (failed, done) = island::show(held, apns, &inner.roots.all(), inner.rns.is_some(), now()).await;
     for why in failed {
         eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
     }
@@ -3410,6 +3627,8 @@ async fn for_a_person(
         route,
         level: level.into(),
         until: 0,
+        key: String::new(),
+        at: now(),
     };
     let held = collected::Collections {
         kept: &keys.etcd,
@@ -3544,10 +3763,13 @@ async fn connector_said(
         )
         .await
     {
-        Ok(task) => json(
-            StatusCode::OK,
-            serde_json::json!({ "task": task_json(&task) }).to_string(),
-        ),
+        Ok(task) => {
+            inner.collected_changed.send_replace(());
+            json(
+                StatusCode::OK,
+                serde_json::json!({ "task": task_json(&task) }).to_string(),
+            )
+        }
         Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
     }
 }
@@ -3635,16 +3857,33 @@ async fn as_collections(
                 )
                 .await
             {
-                Ok(task) => Some(json(
-                    StatusCode::OK,
-                    serde_json::json!({ "task": task_json(&task) }).to_string(),
-                )),
+                Ok(task) => {
+                    inner.collected_changed.send_replace(());
+                    Some(json(
+                        StatusCode::OK,
+                        serde_json::json!({ "task": task_json(&task) }).to_string(),
+                    ))
+                }
                 Err(why) => failed(why),
             };
         }
         if get && let Some(id) = rest.strip_prefix("tasks/") {
             return match held.task(id).await {
                 Ok(Some(task)) => Some(json(StatusCode::OK, task_json(&task).to_string())),
+                Ok(None) => None,
+                Err(why) => failed(why),
+            };
+        }
+        if post
+            && let Some(id) = rest.strip_prefix("tasks/").and_then(laye_said::at_c::taken_back)
+        {
+            return match held.takes_back(id, subject, now()).await {
+                Ok(Some(collected::TakenBack::Yes(task))) => {
+                    Some(json(StatusCode::OK, task_json(&task).to_string()))
+                }
+                Ok(Some(collected::TakenBack::No(status, why))) => {
+                    Some(said(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), why))
+                }
                 Ok(None) => None,
                 Err(why) => failed(why),
             };
@@ -3667,7 +3906,11 @@ async fn as_collections(
             Ok(None) => return None,
             Err(why) => return failed(why),
         };
-        let items = match held.row(&person, now(), inner.carrier.is_some()).await {
+        let items = match &inner.carrier {
+            Some(carrier) => carrier.row(&held, &person, now()).await,
+            None => held.row(&person, now(), false).await,
+        };
+        let items = match items {
             Ok(items) => items,
             Err(why) => return failed(why),
         };
@@ -4160,6 +4403,21 @@ mod tests {
     use super::*;
 
     // "raw did sessions should be demanded to have a name before they can even think of spamming me"
+    // 「[Opus 5.6] Somebody let in no longer is said to C at once, and what does not change is not said」
+    // 「[Opus 5.6] again before the hour: each time said, C is awake.」
+    #[test]
+    fn who_signs_in_at_c_is_said_as_it_changes() {
+        let mut at_c = SignsAtC::default();
+        assert!(at_c.is_said_now(b"two", 5));
+        assert!(!at_c.is_said_now(b"two", 10), "not taken, it waits");
+        assert!(at_c.is_said_now(b"two", 5 + BROUGHT_TO_C));
+        at_c = SignsAtC { signs: Some("did:key:zC".into()), told: b"two".to_vec(), again: 1000 + SAID_AGAIN };
+        assert!(!at_c.is_said_now(b"two", 1005));
+        assert!(at_c.is_said_now(b"one", 1010), "somebody is out");
+        at_c = SignsAtC { signs: None, told: b"one".to_vec(), again: 1000 + SAID_AGAIN };
+        assert!(at_c.is_said_now(b"one", 1000 + SAID_AGAIN));
+    }
+
     #[test]
     fn a_key_is_put_before_a_person_by_a_name_or_not_at_all() {
         let did = "did:key:z6MkgZi4";

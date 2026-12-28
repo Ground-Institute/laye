@@ -124,6 +124,7 @@ async fn world(name: &str, qntx: String) -> World {
             provenance: None,
             c: None,
             nats: None,
+            rns: None,
         },
         laye.clone(),
     )
@@ -242,7 +243,7 @@ async fn an_address_that_is_not_one_is_refused() {
 }
 
 // "i want both link and qr code and mail"
-/// A link, mailed: the mail carries the link itself, laye's page with its code.
+/// 「[Fable 5.2] A link, mailed: the mail carries the link itself, laye's page with its code.」
 #[tokio::test(flavor = "multi_thread")]
 async fn a_link_is_mailed_as_the_link_it_is() {
     let asked = Arc::new(Mutex::new(Vec::new()));
@@ -259,7 +260,7 @@ async fn a_link_is_mailed_as_the_link_it_is() {
     let link = inv["link"].as_str().unwrap();
     assert_eq!(
         link,
-        format!("{ISSUER}/?invite={}", inv["code"].as_str().unwrap())
+        format!("{ISSUER}/invite?invite={}", inv["code"].as_str().unwrap())
     );
 
     let got = asked.lock().unwrap().clone();

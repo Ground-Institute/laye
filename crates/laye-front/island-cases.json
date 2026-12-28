@@ -129,7 +129,17 @@
                 },
                 "component": "Approval",
                 "id": "c0",
-                "options": [],
+                "options": [
+                  {
+                    "label": "dismiss",
+                    "means": "yes",
+                    "steps": [
+                      {
+                        "says": "dismissed"
+                      }
+                    ]
+                  }
+                ],
                 "says": "released to Node Agent on t.localhost · its turn runs since 09:56 UTC",
                 "title": "Node Agent on t.localhost: In one sentence: which machine are you on, and what is your wor…",
                 "value": {

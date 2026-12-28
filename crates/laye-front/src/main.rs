@@ -47,6 +47,10 @@ struct File {
     /// 「[Opus 5.5] would fall in their night, 00:00 to 08:00, wakes at their 08:00.」
     #[serde(default)]
     night_zone: Option<String>,
+    // "a user setting in my mind"
+    /// 「[Opus 5.6] How many hours what one agent says to another waits for the person. Without it, 8.」
+    #[serde(default)]
+    wait_hours: Option<u64>,
     /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what is done to each Live Activity.」
     #[serde(default)]
     provenance: Option<laye_front::ProvenanceAt>,
@@ -59,6 +63,8 @@ struct File {
     /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents.」
     #[serde(default)]
     nats: Option<laye_front::carried::NatsAt>,
+    #[serde(default)]
+    rns: Option<laye_front::asks_the_phone::RnsAt>,
     // "no, im saying, it sits next to it, as a 2nd dsn, and we still send to sentry if we cant send to the node"
     /// 「[Opus 5.5] Sentry's DSN, where laye's errors go when its node does not take them. None: the node alone.」
     #[serde(default)]
@@ -167,6 +173,15 @@ async fn main() {
     });
     let key = laye_peer::key_at(&file.key).unwrap_or_else(|e| fail(&e));
     let governed = governed(file.governed_by.as_ref()).unwrap_or_else(|e| fail(&e));
+    if let Some(hours) = file.wait_hours
+        && (hours == 0 || !laye_front::collected::keep_wait(hours * 3600))
+    {
+        fail(&laye_peer::error(
+            "wait_hours",
+            "wait_hours is not held",
+            format!("{hours}: at least 1, and said once"),
+        ));
+    }
     if let Some(zone) = &file.night_zone {
         let night = zone.parse::<chrono_tz::Tz>().unwrap_or_else(|e| {
             fail(&laye_peer::error(
@@ -217,6 +232,7 @@ async fn main() {
             }),
             c: file.c,
             nats: file.nats,
+            rns: file.rns,
         },
         key,
     )

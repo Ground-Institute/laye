@@ -569,6 +569,16 @@ control {
 }
 
 control {
+  name: "the-invitation-was-claimed-already"
+  msg: "this invitation has already been claimed"
+}
+
+control {
+  name: "the-invitation-expired"
+  msg: "this invitation has expired"
+}
+
+control {
   name: "every-seat-of-the-link-is-taken"
   msg: "the invitation link let ${seats} in, and every one of them is taken"
 }
@@ -684,6 +694,16 @@ control {
 }
 
 control {
+  name: "it-waits-no-more-to-take-back"
+  msg: "it waits no more, so it is not taken back: ${says}"
+}
+
+control {
+  name: "only-who-said-it-takes-it-back"
+  msg: "${from} said it, and only ${from} takes it back"
+}
+
+control {
   name: "nothing-that-waits-for-is-that"
   msg: "nothing that waits for ${did} is that"
 }
@@ -695,7 +715,7 @@ control {
 
 control {
   name: "no-turn-of-has-ended-to-dismiss"
-  msg: "no turn of ${to} has ended to dismiss"
+  msg: "no turn of ${to} stands to dismiss"
 }
 
 control {
@@ -829,6 +849,16 @@ control {
 }
 
 control {
+  name: "this-sign-in-was-denied"
+  msg: "this sign-in was denied"
+}
+
+control {
+  name: "the-no-was-not-written-down"
+  msg: "the no was not written down"
+}
+
+control {
   name: "the-yes-was-not-written-down"
   msg: "the yes was not written down"
 }
@@ -846,6 +876,12 @@ control {
 control {
   name: "does-not-read-3"
   msg: "${at-code} does not read"
+}
+
+# "this was never the real thing"
+control {
+  name: "the-page-for-a-person-is-gone"
+  msg: "This page is gone. It was never the real thing. What it did is written down in laye's LOST.md, and is not rebuilt yet."
 }
 
 control {
@@ -876,6 +912,36 @@ control {
 control {
   name: "the-signatures-jti-is-not-16-bytes"
   msg: "the signature's jti ${jti} is not 16 bytes in hex"
+}
+
+control {
+  name: "is-not-a-key-that-asks-the-phone"
+  msg: "${signer} is no key of the person whose phone this is, and asks nothing on it"
+}
+
+control {
+  name: "a-question-on-the-phone-is-signed"
+  msg: "a question reaches a phone only signed, and this is not"
+}
+
+control {
+  name: "this-laye-reaches-no-phone"
+  msg: "this laye's settings name no phone to ask on"
+}
+
+control {
+  name: "nobody-administers-this-laye"
+  msg: "nobody administers this laye, so there is nobody to ask"
+}
+
+control {
+  name: "nobody-answered-on-the-phone"
+  msg: "nobody answered on the phone in time"
+}
+
+control {
+  name: "the-phone-was-not-asked"
+  msg: "the phone was not asked: ${error}"
 }
 
 control {
@@ -946,4 +1012,34 @@ control {
 control {
   name: "the-doors-session-is-over"
   msg: "the door's session is over"
+}
+
+control {
+  name: "the-session-was-logged-out"
+  msg: "the session was logged out"
+}
+
+control {
+  name: "was-logged-out-sign-in-again"
+  msg: "${did} was logged out: sign in again"
+}
+
+control {
+  name: "a-log-out-is-key"
+  msg: "a log out is {key}"
+}
+
+control {
+  name: "that-is-no-session-of-yours"
+  msg: "that is no session of yours"
+}
+
+control {
+  name: "root-is-not-deleted"
+  msg: "the account that administers laye is not deleted"
+}
+
+control {
+  name: "log-out-every-other-session-first"
+  msg: "another session of yours is still active: log it out first"
 }

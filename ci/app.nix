@@ -14,13 +14,10 @@ let
     url = "https://github.com/teranos/ios-common";
     ref = "refs/tags/${tag}";
   }}/ci/ios.nix";
-  inherit (import ./shared/page.nix) bindgen bun;
-  # 「[Fable 5.2] app/scene.sh builds the page's scene from the workspace.」
+  inherit (import ./shared/page.nix) bun;
+  # "doesnt eh app have its own code"
   paths = [
     "app/**"
-    "crates/laye-scene/**"
-    "Cargo.toml"
-    "Cargo.lock"
     "ci/app.nix"
     "ci/shared/**"
     ".github/workflows/app.yml"
@@ -29,13 +26,15 @@ in
 {
   name = "app";
   on = {
-    push = { inherit paths; };
-    pull_request = { inherit paths; };
+    # "make the Mac jobs after things land on main, not on every commit to a pr"
+    push = {
+      branches = [ "main" ];
+      inherit paths;
+    };
     workflow_dispatch = { };
   };
   jobs = {
-    # The app for a phone: teranos/ios-common's job, with laye's page made by
-    # its scene.
+    # 「[Fable 5.2] The app for a phone: teranos/ios-common's job, with laye's page.」
     ios = ios {
       dir = "app";
       inherit tag;
@@ -58,19 +57,17 @@ in
         ];
       };
       prepare = [
-        (bindgen "aarch64-apple-darwin")
         (bun "darwin-aarch64")
         {
-          name = "The scene, into the page";
-          run = "./scene.sh";
+          name = "The page";
+          run = "./page.sh";
         }
       ];
     };
     # "but i want the 2nd App you know."
     # "and i want to shed bevy"
-    # 「[Opus 5.6] laye App: the same app with no scene, under an identity of its own (app/laye-app/).」
-    # 「[Opus 5.6] Its Apple ID is APPLE_APP_ID of the environment laye-app, which stands before the」
-    # 「[Opus 5.6] repo's own APPLE_APP_ID, laye's.」
+    # 「[Opus 5.6] laye App: the same app, under an identity of its own (app/laye-app/).」
+    # 「[Opus 5.6] Apple says which app it is (app/laye-app/at_apple.py): the repo's APPLE_APP_ID is laye's.」
     laye-app =
       let
         job = ios {
@@ -92,8 +89,7 @@ in
               run = "python3 laye-app/become.py";
             }
             {
-              name = "The page, with no scene";
-              env.LAYE_SCENE = "false";
+              name = "The page";
               run = "./page.sh";
             }
           ];
@@ -105,11 +101,41 @@ in
             step // { "with" = step."with" // { name = "ipa-laye-app"; }; }
           else
             step;
+        signed = "steps.signing.outputs.held == 'true'";
+        sent = "${signed} && steps.apple.outputs.id != '' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')";
+        toApple =
+          step:
+          if (step.name or "") == "Upload to TestFlight" then
+            [
+              {
+                id = "apple";
+                name = "Which app at Apple";
+                "if" = signed;
+                env = removeAttrs step.env [
+                  "APPLE_APP_ID"
+                  "IPA"
+                ];
+                run = ''PYTHONPATH="$IOS_COMMON" "$RUNNER_TEMP/asc/bin/python" laye-app/at_apple.py >> "$GITHUB_OUTPUT"'';
+              }
+              (
+                step
+                // {
+                  "if" = sent;
+                  env = step.env // {
+                    APPLE_APP_ID = "\${{ steps.apple.outputs.id }}";
+                  };
+                }
+              )
+            ]
+          else if (step.name or "") == "Delivered to testers" then
+            [ (step // { "if" = sent; }) ]
+          else
+            [ step ];
       in
       job
       // {
         environment = "laye-app";
-        steps = map named job.steps;
+        steps = builtins.concatMap toApple (map named job.steps);
       };
   };
 }

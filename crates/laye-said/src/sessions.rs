@@ -23,6 +23,9 @@ pub struct Who {
     pub route: String,
     pub level: String,
     pub until: u64,
+    /// 「[Opus 5.6] The key that signed in, empty where the session does not say one, and when it was issued.」
+    pub key: String,
+    pub at: u64,
 }
 
 /// 「[Opus 5.5] Who a passkey session is, when `laye` issued it and it still lasts.」
@@ -37,6 +40,30 @@ pub fn door_who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
     read_who(token)
 }
 
+// "a user is allowed to log out a session from there"
+/// 「[Opus 5.6] The id of a session a key signed in for: the key, and what makes the session one of its own.」
+pub fn named_by(key: &str, fresh: &str) -> String {
+    if key.is_empty() { fresh.to_string() } else { format!("{key}/{fresh}") }
+}
+
+/// 「[Opus 5.6] The key a session's id names, empty where it names none.」
+fn by_key(jti: &str) -> &str {
+    jti.split_once('/').map_or("", |(key, _)| key)
+}
+
+/// 「[Opus 5.6] Who a session is, when any of these layes issued it: read for each in turn, and why not is」
+/// 「[Opus 5.6] what the first of them said, which is the laye that was asked.」
+pub fn of_any(layes: &[String], read: impl Fn(&str) -> Result<Who, String>) -> Result<Who, String> {
+    let mut why = None;
+    for laye in layes {
+        match read(laye) {
+            Ok(who) => return Ok(who),
+            Err(not) => why = why.or(Some(not)),
+        }
+    }
+    Err(why.unwrap_or_else(|| "no laye's sessions are taken here".into()))
+}
+
 fn read_who(token: &str) -> Result<Who, String> {
     let claims = jwt::read(token).map_err(|e| crate::governance::say("the-session-does-not-verify", &[("error", &e.to_string())]))?;
     let route = if claims.route.is_empty() {
@@ -49,6 +76,8 @@ fn read_who(token: &str) -> Result<Who, String> {
         route,
         level: claims.label,
         until: claims.exp,
+        key: by_key(&claims.jti).to_string(),
+        at: claims.iat,
     })
 }
 
@@ -92,4 +121,27 @@ pub fn bearer_of(token: &str, laye: &str, now: u64) -> Result<(String, String), 
             .map(|(person, level, _)| (person, level))
             .map_err(|session| format!("{door}; {session}"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // "the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+    #[test]
+    fn a_session_is_taken_from_each_laye_named_and_no_other() {
+        let (q, c, other) = (laye_me::fresh(), laye_me::fresh(), laye_me::fresh());
+        let did = |key: &laye_me::Keypair| laye_me::didkey::encode(&key.public().try_into_ed25519().unwrap().to_bytes());
+        let session = |key: &laye_me::Keypair| {
+            crate::passkeys::session_of("sbvh", "github:1", ROOT, "", &did(key), key, 100, 60).unwrap()
+        };
+        let taken = [did(&q), did(&c)];
+        for key in [&q, &c] {
+            let who_is = of_any(&taken, |laye| who(&session(key), laye, 110)).unwrap();
+            assert_eq!((who_is.person.as_str(), who_is.route.as_str()), ("sbvh", "github:1"));
+        }
+        assert!(of_any(&taken, |laye| who(&session(&other), laye, 110)).is_err());
+        assert!(of_any(&taken, |laye| who(&session(&c), laye, 161)).is_err(), "it is over");
+        assert!(of_any(&[], |laye| who(&session(&q), laye, 110)).is_err());
+    }
 }

@@ -15,11 +15,13 @@ import { from, pass, type SacredError } from 'sacred-error';
 import { define, type SacredErrorElement } from 'sacred-error/element';
 import { shown } from 'sacred-error/report';
 import { drawAsked, type Json } from './asked';
+import type { Invitation } from './invitations';
+import { doorStands, personStands, type Stands, type Way } from './root';
+import type { You } from './you';
 
 // 「[Opus 5.6] Said when the page is built (app/page.sh).」
 declare const LAYE_AT: string;
 declare const LAYE_CEREMONY: string;
-declare const LAYE_SCENE: boolean;
 const LAYE = LAYE_AT;
 const CEREMONY = LAYE_CEREMONY;
 // Where the ceremony returns to: a door the node names in am.toml.
@@ -100,19 +102,6 @@ const said = (words: string, bad?: boolean) => {
   p.textContent = words;
   p.className = bad ? 'bad' : '';
 };
-
-// The scene: drawn behind everything, told when laye knows you.
-// 「[Opus 5.5] wasm-bindgen's loader stands beside the page (scene.sh), and is not bundled.」
-type Scene = { default(): Promise<unknown>; known(is: boolean): void };
-let scene: Scene | null = null;
-const sceneAt = './scene/laye_scene.js';
-// "and i want to shed bevy"
-// 「[Opus 5.6] laye App is built with none.」
-if (LAYE_SCENE) {
-  (import(sceneAt) as Promise<Scene>)
-    .then(async (built) => { await built.default(); scene = built; drawn(); })
-    .catch(() => { /* No scene built: the page stands on its own ground. */ });
-}
 
 function store(): Promise<IDBDatabase> {
   return new Promise((ok, no) => {
@@ -233,11 +222,20 @@ async function hold() {
   // What laye says is read as it came: a laye without /laye/session answers in
   // plain text, and parsing that as JSON says only that it is not JSON.
   const text = await answer.text();
-  if (!answer.ok) { refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status); return; }
-  localStorage.setItem(SESSION, JSON.parse(text).session);
+  if (!answer.ok) {
+    refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status);
+    // "a user is allowed to log out a session from there"
+    // 「[Opus 5.6] Not let in, or logged out from somewhere else: the app stands where whoever is not signed in does. Anything else that」
+    // 「[Opus 5.6] laye did wrong leaves the account held, and what stood standing.」
+    if (answer.status === 403) { await forgotten(); await drawn(); } else if (screen?.of === 'door') await shows(null);
+    return;
+  }
+  const { session, level } = JSON.parse(text) as { session: string; level: string };
+  localStorage.setItem(SESSION, session);
   localStorage.removeItem(INVITE);
   inside = true;
-  await step('drawing the invitations', drawInvitation);
+  drawInvitation();
+  await stands(held, level === 'ROOT');
 }
 
 // 「[Opus 5.6] An invitation link is laye's page with its code: https://laye.ground.institute/?invite=<code>.」
@@ -263,62 +261,105 @@ function field(label: string, type: string): HTMLInputElement {
   return input;
 }
 
-type Link = { id: string; link?: string; state: string; seats?: number; seats_left?: number };
-
-// 「[Opus 5.6] Before laye let the person in: where their invitation link goes. Once in, and a root: the links」
-// 「[Opus 5.6] they made that may still be claimed, and one more to make.」
-async function drawInvitation() {
+// 「[Opus 5.6] Where an invitation link goes, until laye lets the person in. A root's invitations are the root's screens'.」
+function drawInvitation() {
   const place = document.getElementById('invitation')!;
-  if (!inside) {
-    const link = field('paste your invitation link', 'url');
-    place.replaceChildren(link, press('take the invitation', false, async () => {
-      await invitedBy(link.value);
-    }));
-    return;
-  }
-  const by = { Authorization: 'Bearer ' + localStorage.getItem(SESSION) };
-  const answer = await ask(LAYE + '/laye/invitations', { headers: by });
-  const text = await answer.text();
-  // 「[Opus 5.6] Only a root is shown invitations: laye saying so is no failure of the page.」
-  if (answer.status === 403) { place.replaceChildren(); return; }
-  if (!answer.ok) { refused('laye /laye/invitations', text, 'the app asked laye for the invitations and was answered ' + answer.status); return; }
-  const links = (JSON.parse(text) as { invitations: Link[] }).invitations.filter((i) => i.link && i.state === 'open');
-  const rows = links.flatMap((i) => {
-    const link = field('the invitation link', 'text');
-    link.readOnly = true;
-    link.value = i.link!;
-    const left = document.createElement('p');
-    left.className = 'quiet';
-    left.textContent = `${i.seats_left} of ${i.seats} left`;
-    const copy = press('copy the link', false, async () => { await navigator.clipboard.writeText(i.link!); said('copied'); });
-    const qr = press('show the QR code', true, async () => {
-      const drawnBy = await ask(LAYE + '/laye/invitations/qr?id=' + encodeURIComponent(i.id), { headers: by });
-      const svg = await drawnBy.text();
-      if (!drawnBy.ok) { refused('laye /laye/invitations/qr', svg, 'the app asked laye for the QR code and was answered ' + drawnBy.status); return; }
-      const img = document.createElement('img');
-      img.alt = 'The invitation link as a QR code';
-      img.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
-      qr.replaceWith(img);
-    });
-    return [left, link, copy, qr];
-  });
-  const seats = field('how many may claim a link', 'number');
-  seats.min = '1';
-  seats.inputMode = 'numeric';
-  place.replaceChildren(...rows, seats, press('make an invitation link', false, async () => {
-    const many = Number(seats.value);
-    if (!Number.isInteger(many) || many < 1) { said('how many may claim the link?', true); return; }
-    const made = await ask(LAYE + '/laye/invitations', {
-      method: 'POST',
-      headers: { ...by, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ seats: many }),
-    });
-    const back = await made.text();
-    if (!made.ok) { refused('laye /laye/invitations', back, 'the app asked laye for an invitation link and was answered ' + made.status); return; }
-    said('');
-    await drawInvitation();
+  if (inside) { place.replaceChildren(); return; }
+  const link = field('paste your invitation link', 'url');
+  place.replaceChildren(link, press('take the invitation', false, async () => {
+    await invitedBy(link.value);
   }));
 }
+
+// "for the Laye root console, I did check it out. And I think it gets a go."
+// "So yeah, I think we need to like just go for this essentially."
+// 「[Opus 5.6] The console stands once laye let somebody in: a root's with the invitations, anybody else's without. laye is asked in the」
+// 「[Opus 5.6] session it just gave: it gives it as its page's cookie too, and the app's http keeps that and says it back (laye-front」
+// 「[Opus 5.6] the_app_holds_a_laye_session.rs); the you page's asks carry it themselves.」
+let screen: { of: 'door' | 'person'; stands: Stands } | null = null;
+// 「[Opus 5.6] One change of screen at a time.」
+let changing: Promise<unknown> = Promise.resolve();
+const change = <T>(to: () => Promise<T>): Promise<T> => {
+  const done = changing.then(to, to);
+  changing = done.catch(() => {});
+  return done;
+};
+
+/** 「[Opus 5.6] What stands gives way to what stands next, or to the page under it.」 */
+async function shows(next: typeof screen) {
+  await screen?.stands.gone();
+  screen = next;
+  document.documentElement.classList.toggle('is-standing', Boolean(next));
+}
+
+/** 「[Opus 5.6] What laye answered, or undefined where it refused, which is shown.」 */
+async function asks(what: string, path: string, how: { method: string; headers?: Record<string, string>; body?: string } = { method: 'GET' }): Promise<string | undefined> {
+  const answer = await ask(LAYE + path, how);
+  const text = await answer.text();
+  if (answer.ok) return text;
+  refused('laye ' + path, text, `the app asked laye ${what} and was answered ${answer.status}`);
+  return undefined;
+}
+
+/** 「[Opus 5.6] The same, in the session this page holds.」 */
+const mine = (what: string, path: string, method: 'GET' | 'POST' = 'GET', body?: object) => asks(what, path, {
+  method,
+  headers: { Authorization: 'Bearer ' + (localStorage.getItem(SESSION) ?? ''), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+  ...(body ? { body: JSON.stringify(body) } : {}),
+});
+
+const stands = (held: Held, root: boolean) => change(async () => {
+  if (screen?.of === 'person') return;
+  const person = await personStands({
+    failed,
+    async you() {
+      const text = await mine('who it has you as', '/laye/you');
+      if (text === undefined) return undefined;
+      const you = JSON.parse(text) as You;
+      return { ...you, name: you.name || held.name || '', picture: you.picture || held.picture || '' };
+    },
+    ends: async (key) => (await mine('to log out a session', '/laye/you/out', 'POST', { key })) !== undefined,
+    async deletes() {
+      if (await mine('to delete the account', '/laye/you/delete', 'POST', {}) === undefined) return false;
+      await forgotten();
+      await write('keys', 'me', undefined);
+      return true;
+    },
+    logOut: () => { void step('logging out', logOut); },
+    goes: (url) => { void step('opening ' + url, () => tauri!.opener.openUrl(url)); },
+    ...(root ? {
+      roots: {
+        async all() {
+          const text = await asks('for its invitations', '/laye/invitations');
+          return text === undefined ? undefined : (JSON.parse(text) as { invitations: Invitation[] }).invitations;
+        },
+        async make() {
+          const text = await asks('for an invitation', '/laye/invitations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seats: 1 }) });
+          return text === undefined ? undefined : JSON.parse(text) as Invitation;
+        },
+      },
+    } : {}),
+  });
+  if (!person) return;
+  await shows({ of: 'person', stands: person });
+});
+
+/** 「[Opus 5.6] What this app holds of who was signed in, gone from it.」 */
+async function forgotten() {
+  await write('held', 'binding', undefined);
+  try { localStorage.removeItem(SESSION); } catch { /* kept nowhere */ }
+}
+
+// "You would think that there has to be a button on the you page that lets you log out."
+// 「[Opus 5.6] laye logs this key out, and the app forgets the account whether or not laye answered: what laye did not do is shown.」
+async function logOut() {
+  await step('logging out at laye', async () => mine('to log this session out', '/laye/you/out', 'POST', { key: (await me()).did }));
+  await forgotten();
+  await drawn();
+}
+
+// 「[Opus 5.6] What was said over the console goes at the next touch.」
+document.addEventListener('pointerdown', () => { if (screen) said(''); });
 
 async function cameBack(url: string) {
   const ticket = new URL(url).searchParams.get('ceremony');
@@ -435,7 +476,7 @@ function press(words: string, quiet: boolean, then: () => Promise<void>) {
   return button;
 }
 
-// One drawing at a time: the scene arriving and the page starting both ask.
+// 「[Fable 5.2] One drawing at a time.」
 let drawing: Promise<void> = Promise.resolve();
 const drawn = () => (drawing = drawing.then(draw, draw));
 
@@ -443,46 +484,51 @@ type Provider = { id: string; kind: string; label: string; host_prompt?: string;
 
 async function draw(): Promise<void> {
   const held = await proven();
-  scene?.known(Boolean(held));
   const presses = document.getElementById('presses')!;
-  const pressed: HTMLButtonElement[] = [];
   const you = document.getElementById('you')!;
   you.hidden = !held;
   if (held) {
     const claim = held.binding?.claim ?? {};
     document.getElementById('name')!.textContent = held.name || claim.canonical_id || '';
     document.getElementById('account')!.textContent = held.name ? claim.canonical_id ?? '' : (await me()).did;
-    pressed.push(press('forget this account', true, async () => {
-      await write('held', 'binding', undefined);
-      await hold();
-      await drawInvitation();
-      await drawn();
-    }));
-    presses.replaceChildren(...pressed);
+    // 「[Opus 5.6] What stands where laye did not let the account in: who it is, and the way to another.」
+    presses.replaceChildren(press('forget this account', true, async () => { await logOut(); drawInvitation(); }));
     return;
   }
+  const ways: Way[] = [];
   const { providers } = (await (await ask(CEREMONY + '/auth/binding/providers?door=' + encodeURIComponent(DOOR))).json()) as { providers: Provider[] };
   for (const p of providers.filter((p) => p.kind === 'redirect')) {
-    pressed.push(press('Sign in with ' + p.label, false, async () => {
-      let host = '';
-      if (p.host_prompt) {
-        host = prompt(p.host_prompt, p.host_placeholder) ?? '';
-        if (!host) return;
-      }
-      await prove(p.id, host);
-    }));
+    ways.push({
+      id: p.id,
+      label: p.label,
+      does: () => {
+        void step('Sign in with ' + p.label, async () => {
+          let host = '';
+          if (p.host_prompt) {
+            host = prompt(p.host_prompt, p.host_placeholder) ?? '';
+            if (!host) return;
+          }
+          await prove(p.id, host);
+        });
+      },
+    });
   }
-  presses.replaceChildren(...pressed);
+  presses.replaceChildren();
+  await change(async () => {
+    if (screen?.of !== 'door') await shows({ of: 'door', stands: doorStands(ways, failed) });
+  });
 }
 
 // 「[Opus 5.5] Each step named, so what fails as the app opens says which step it was.」
 async function begin() {
   if (!('subtle' in crypto)) { failed('making the key this app is', new Error('this web view has no crypto.subtle')); return; }
+  const opening = document.documentElement.classList;
+  if (await step('reading the account this app holds', proven)) opening.add('is-opening');
   await step('drawing the page', drawn);
   step('holding a laye session', async () => {
     await hold();
-    if (!inside) await drawInvitation();
-  });
+    if (!inside) drawInvitation();
+  }).finally(() => opening.remove('is-opening'));
   setInterval(() => step('holding a laye session again', hold), SESSION_AGAIN);
   const deepLink = tauri?.deepLink;
   if (!deepLink) return;

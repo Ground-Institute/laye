@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -36,6 +36,85 @@ test("what the laye behind C says on its watch is read event by event", () => {
 });
 
 // 「[Opus 5.5] News reaches a session off the row: the laye behind C's row, C's items after.」
+test("a watch the laye behind C did not answer is not held on C's half alone", async () => {
+  let woken = 0;
+  const atC = async () => ++woken;
+  const down = await halves(async () => new Response("", { status: 502 }), atC);
+  assert.equal(down.behind.status, 502, "the asker is not told it did not answer");
+  assert.equal(down.atC, null);
+  assert.equal(woken, 0, "C was woken for half a watch");
+  const up = await halves(async () => new Response("", { status: 200 }), atC);
+  assert.equal(up.atC, 1);
+});
+
+test("what did not answer of what waits is named, and a refusal is an answer", async () => {
+  const at = (name: string, status: number) => ({ at: name, answered: new Response("no", { status }) });
+  assert.deepEqual(await notAnswered([at("c", 200), at(BEHIND, 502)]), { not_answered: [{ at: BEHIND, status: 502, why: "no" }] });
+  assert.deepEqual(await notAnswered([at("c", 404), at(BEHIND, 200)]), {});
+});
+
+test("a half that could not be read is named on the watch, beside what the other holds", () => {
+  const c = { at: "c", said: { collected: [{ did: "a" }] } };
+  assert.deepEqual(onTheWatch([c, { at: BEHIND, said: { collected: [{ did: "b" }] } }]), { collected: [{ did: "a" }, { did: "b" }] });
+  assert.deepEqual(onTheWatch([c, { at: BEHIND, said: { error: "etcd is down" } }]), {
+    collected: [{ did: "a" }],
+    not_answered: [{ at: BEHIND, status: 503, why: "etcd is down" }],
+  });
+  assert.deepEqual(onTheWatch([c, { at: BEHIND, said: { error: "no session", status: 401 } }]).not_answered, [{ at: BEHIND, status: 401, why: "no session" }]);
+});
+
+test("a watch refused holds what was answered whole, and no line mycelia takes for still being there", async () => {
+  const page = "<html>\n\n<h1>502</h1>\n\n</html>\n\n";
+  const answered = await refused(BEHIND, new Response(page, { status: 502 }));
+  assert.equal(answered.status, 503);
+  const said = await answered.text();
+  assert.deepEqual(events(said).events, [], "mycelia reads an event in a refusal");
+  assert.deepEqual(JSON.parse(said), { not_answered: [{ at: BEHIND, status: 502, why: page }] });
+});
+
+// "yeah, but the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+test("a person's own laye says its half with the other named as not answering, and never as if it were all", () => {
+  const said: any[] = [];
+  const watch = new Watched(["c"], true, (event) => said.push(...events(event).events.map((data) => JSON.parse(String(data)))));
+  watch.atC(0, { collected: [{ did: "a" }] });
+  assert.deepEqual(said, [], "half a list was said as if it were the whole");
+  watch.fromBehind({ error: "connection refused", status: 504 });
+  assert.deepEqual(said.pop(), { collected: [{ did: "a" }], not_answered: [{ at: BEHIND, status: 504, why: "connection refused" }] });
+  watch.atC(0, { collected: [] });
+  assert.deepEqual(said.pop().collected, [], "a release is not said at once while the other is gone");
+  watch.fromBehind({ collected: [{ did: "b" }] });
+  assert.deepEqual(said.pop(), { collected: [{ did: "b" }] });
+});
+
+test("a laye behind it that fails before C's first word does not have C's half said as empty", () => {
+  const said: any[] = [];
+  const watch = new Watched(["c"], true, (event) => said.push(...events(event).events.map((data) => JSON.parse(String(data)))));
+  watch.fromBehind({ error: "connection refused", status: 504 });
+  assert.deepEqual(said, [], "nothing was said to wait before C said what does");
+  watch.atC(0, { collected: [{ did: "a" }] });
+  assert.deepEqual(said.pop().collected, [{ did: "a" }]);
+});
+
+test("with no laye behind it, what C holds is all of it", () => {
+  const said: string[] = [];
+  new Watched(["c"], false, (event) => said.push(event)).atC(0, { collected: [{ did: "a" }] });
+  assert.deepEqual(said, ['data: {"collected":[{"did":"a"}]}\n\n']);
+});
+
+test("the laye behind C is waited for so long, and one that answered may go on saying", async () => {
+  const never = (signal: AbortSignal) => new Promise<Response>((_, not) => signal.addEventListener("abort", () => not(signal.reason)));
+  const late = await inTime(never, 10);
+  assert.equal(late.status, 504);
+  assert.equal(await late.text(), "Error: nothing was answered within 10 ms");
+  const down = await inTime(async () => { throw new Error("connection refused"); }, 10);
+  assert.deepEqual([down.status, await down.text()], [504, "Error: connection refused"]);
+  let gives: AbortSignal | undefined;
+  const up = await inTime(async (signal) => ((gives = signal), new Response("here")), 10);
+  await new Promise((done) => setTimeout(done, 30));
+  assert.equal(gives?.aborted, false, "a watch that answered is cut off");
+  assert.equal(await up.text(), "here");
+});
+
 test("what C left on the row stands after the row's own", () => {
   const behind = { items: [{ name: "QNTX" }], deploys: [{ plugin: "p" }] };
   assert.deepEqual(onTheRow(behind, { items: [{ id: "n-1" }] }), {
@@ -234,4 +313,11 @@ test("one no key admits at is not woken while there is a next one", () => {
   assert.deepEqual(whoIsAsked(here, next, false), [next]);
   assert.deepEqual(whoIsAsked(here, next, true), [here, next]);
   assert.deepEqual(whoIsAsked(here, null, false), [here], "alone, it answers for itself");
+});
+
+// "and users and login"
+test("who somebody is, and mycelia's session, are remembered for nobody", () => {
+  const kept = (path: string) => keeps(new URL(`https://laye.ground.institute${path}`), "GET");
+  for (const path of ["/laye/passkey/me", "/laye/door/home?door=x", "/laye/door/home/result?home=x"]) assert.equal(kept(path), false, path);
+  assert.equal(kept("/am/statusline/01a1"), true);
 });

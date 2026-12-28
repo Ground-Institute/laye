@@ -9,12 +9,15 @@
 //! The app hands laye the tokens Apple gives it: the phone's, to start one by,
 //! and each activity's own, to move and end it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::apns::{Apns, Said};
 use crate::collected::{Collected, Collections, STANDS_ANSWERED, Turning};
-use crate::etcd::{Etcd, Op};
+use crate::etcd::{Etcd, Op, Stays};
+use laye_said::A_DAY;
 use laye_said::people;
 
 /// The tokens a person's phones start Live Activities by: `/island/phones/<person>/<token>`.
@@ -126,9 +129,11 @@ pub async fn keep(
         if handed.gone {
             Op::Delete(key)
         } else {
+            // 「[Opus 5.6] Until the app or Apple says the phone is gone.」
             Op::Put(
                 key,
                 serde_json::to_vec(&Phone { app }).map_err(|e| e.to_string())?,
+                Stays::UntilTakenOut,
             )
         }
     } else {
@@ -158,7 +163,11 @@ pub async fn keep(
                 since,
                 app,
             };
-            Op::Put(key, serde_json::to_vec(&stands).map_err(|e| e.to_string())?)
+            Op::Put(
+                key,
+                serde_json::to_vec(&stands).map_err(|e| e.to_string())?,
+                Stays::For(A_DAY),
+            )
         }
     };
     held.kept.txn(&[], vec![op]).await.map(|_| ())
@@ -219,7 +228,7 @@ pub async fn kept_for(
     Ok(serde_json::json!({ "phones": phones, "stands": stands, "started": started }))
 }
 
-fn line(said: &str, at_most: usize) -> String {
+pub(crate) fn line(said: &str, at_most: usize) -> String {
     let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
     let cut: String = said.chars().take(at_most).collect();
     if cut.chars().count() < said.chars().count() {
@@ -498,14 +507,11 @@ fn turn_title(c: &Collected, t: &Turning) -> String {
 fn turn(id: &str, c: &Collected, t: &Turning, more: usize) -> serde_json::Value {
     let to = goes_to(c);
     let at = |stamped: &str| stamped.get(11..16).unwrap_or_default().to_string();
-    let (mut lines, options) = if t.ended.is_empty() {
-        (
-            vec![format!(
-                "released to {to} · its turn runs since {} UTC",
-                at(&t.since)
-            )],
-            serde_json::json!([]),
-        )
+    let mut lines = if t.ended.is_empty() {
+        vec![format!(
+            "released to {to} · its turn runs since {} UTC",
+            at(&t.since)
+        )]
     } else {
         let goes = crate::collected::stamp(crate::collected::secs(&t.ended) + STANDS_ANSWERED);
         let mut lines = vec![format!(
@@ -516,13 +522,13 @@ fn turn(id: &str, c: &Collected, t: &Turning, more: usize) -> serde_json::Value 
         if t.state != "TASK_STATE_COMPLETED" && !t.answered.is_empty() {
             lines.push(line(&first_sentence(&t.answered), 90));
         }
-        (
-            lines,
-            serde_json::json!([
-                { "label": DISMISS, "means": "yes", "steps": [{ "says": "dismissed" }] },
-            ]),
-        )
+        lines
     };
+    // "im seeing the room wake one"
+    // "and i cant get rid of it"
+    let options = serde_json::json!([
+        { "label": DISMISS, "means": "yes", "steps": [{ "says": "dismissed" }] },
+    ]);
     if more > 0 {
         lines.push(format!("and {more} more waiting"));
     }
@@ -917,6 +923,72 @@ pub fn people_shown(roots: &[String], person: Option<String>) -> Vec<String> {
     people
 }
 
+/// 「[Fable 5.2] A person by their one id, the routes that reached them, and what waits on them.」
+pub type WaitsOn<'c> = (String, Vec<String>, Vec<&'c Collected>);
+
+// "laye decides who a person is, by one id"
+// 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
+// 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
+//
+/// 「[Fable 5.2] Beside it, each thing etcd did not answer.」
+pub async fn waits_on_whom<'c>(
+    held: &Collections<'_, Etcd>,
+    all: &'c [Collected],
+    roots: &[String],
+) -> (Vec<WaitsOn<'c>>, Vec<String>) {
+    let mut failed = Vec::new();
+    let mut on: Vec<WaitsOn<'c>> = Vec::new();
+    // "regardless of policy, we are being terribly inefficient"
+    // 「[Fable 5.2] Within one showing an agent's person and a route's human are each asked of etcd」
+    // 「[Fable 5.2] once: asked for every thing that waits, the same few routes were 77 of the 179」
+    // 「[Fable 5.2] reads laye-front made of q's etcd in 40 s with nobody at work (2026-12-24). What」
+    // 「[Fable 5.2] etcd did not answer is not remembered, and is asked again.」
+    let mut persons: BTreeMap<&str, String> = BTreeMap::new();
+    let mut humans: BTreeMap<String, String> = BTreeMap::new();
+    for c in all
+        .iter()
+        .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
+    {
+        let person = match persons.get(c.did.as_str()) {
+            Some(person) => Some(person.clone()),
+            None => {
+                let person = held.person_of_agent(&c.did).await.ok();
+                if let Some(person) = &person {
+                    persons.insert(c.did.as_str(), person.clone());
+                }
+                person
+            }
+        };
+        for route in people_shown(roots, person) {
+            let person = match humans.get(&route) {
+                Some(id) => id.clone(),
+                None => match people::human(held.kept, &route).await {
+                    Ok(id) => {
+                        humans.insert(route.clone(), id.clone());
+                        id
+                    }
+                    Err(why) => {
+                        failed.push(why);
+                        route.clone()
+                    }
+                },
+            };
+            match on.iter_mut().find(|(p, _, _)| *p == person) {
+                Some((_, routes, waiting)) => {
+                    if !routes.contains(&route) {
+                        routes.push(route);
+                    }
+                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
+                        waiting.push(c);
+                    }
+                }
+                None => on.push((person, vec![route], vec![c])),
+            }
+        }
+    }
+    (on, failed)
+}
+
 /// `roots` are laye's root identities: a ROOT sees whatever waits, in ag as
 /// here (lib.rs, theirs), so what waits stands on every root's phone too.
 ///
@@ -925,6 +997,7 @@ pub async fn show(
     held: &Collections<'_, Etcd>,
     apns: &Apns,
     roots: &[String],
+    through_rns: bool,
     now: u64,
 ) -> (Vec<String>, Vec<serde_json::Value>) {
     // 「[Opus 5.5] One showing at a time: a question is shown as it is asked and pressed, beside」
@@ -940,6 +1013,10 @@ pub async fn show(
     for c in &mut all {
         c.without_gone(now);
     }
+    // "Agent to agent messages get their own contract in remote notification service."
+    if through_rns {
+        crate::speaks::without_what_agents_say(held, &mut all).await;
+    }
     let stands: Vec<(String, Stands)> = match held.kept.under(STANDS).await {
         Ok(kvs) => kvs
             .into_iter()
@@ -951,35 +1028,8 @@ pub async fn show(
         Err(why) => return (vec![why], done),
     };
 
-    // "laye decides who a person is, by one id"
-    // 「[Opus 5.5] Everything that waits on each person, by their one id, and the routes that」
-    // 「[Opus 5.5] reached it: a phone kept before phones were kept by the one id is under one.」
-    let mut on: Vec<(String, Vec<String>, Vec<&Collected>)> = Vec::new();
-    for c in all
-        .iter()
-        .filter(|c| !c.waiting.is_empty() || !c.turning.is_empty())
-    {
-        for route in people_shown(roots, held.person_of_agent(&c.did).await.ok()) {
-            let person = match people::human(held.kept, &route).await {
-                Ok(id) => id,
-                Err(why) => {
-                    failed.push(why);
-                    route.clone()
-                }
-            };
-            match on.iter_mut().find(|(p, _, _)| *p == person) {
-                Some((_, routes, waiting)) => {
-                    if !routes.contains(&route) {
-                        routes.push(route);
-                    }
-                    if !waiting.iter().any(|w| std::ptr::eq(*w, c)) {
-                        waiting.push(c);
-                    }
-                }
-                None => on.push((person, vec![route], vec![c])),
-            }
-        }
-    }
+    let (on, mut not_asked) = waits_on_whom(held, &all, roots).await;
+    failed.append(&mut not_asked);
 
     // 「[Opus 5.5] Started on each of a person's phones where something waits on them and」
     // 「[Opus 5.5] their one activity does not stand.」
@@ -1061,7 +1111,7 @@ pub async fn show(
                 Ok(_) => {
                     if let Err(why) = held
                         .kept
-                        .txn(&[], vec![Op::Put(started, now.to_string().into_bytes())])
+                        .txn(&[], vec![Op::Put(started, now.to_string().into_bytes(), Stays::For(ANSWERED))])
                         .await
                     {
                         failed.push(why);
@@ -1149,7 +1199,7 @@ pub async fn show(
                 stands.shows = mark(&state);
                 match serde_json::to_vec(&stands) {
                     Ok(v) => {
-                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v)]).await {
+                        if let Err(why) = held.kept.txn(&[], vec![Op::Put(key, v, Stays::For(A_DAY))]).await {
                             failed.push(why);
                         }
                     }
@@ -1623,7 +1673,9 @@ mod cases {
             one["says"],
             "released to Node Agent on t.localhost · its turn runs since 09:56 UTC"
         );
-        assert_eq!(one["options"], serde_json::json!([]));
+        // "im seeing the room wake one"
+        // "and i cant get rid of it"
+        assert_eq!(one["options"][0]["label"], DISMISS);
     }
 
     // "and i see the first sentence of the last message of an agent in the live activity as the last thing"

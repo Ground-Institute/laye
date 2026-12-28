@@ -17,6 +17,7 @@ use laye_me::SignedBinding;
 
 use crate::invitations::{Account, Admitted, Invitation, Invitations};
 use crate::roots::Roots;
+use crate::you::Out;
 use crate::{door, jwt};
 
 /// A node that logs its people in at laye: its did:key, and where they are
@@ -148,6 +149,8 @@ pub(crate) struct Laye<'a> {
     pub signers: &'a [String],
     pub issued: &'a Issued,
     pub invitations: &'a Invitations,
+    /// 「[Opus 5.6] What was logged out, and when (you.rs).」
+    pub out: &'a Out,
     /// Where an account proves itself: the provider ceremony's origin.
     pub ceremony: &'a str,
     /// 「[Fable 5.2] The node this laye stands in front of, by its did:key.」
@@ -464,6 +467,7 @@ impl Laye<'_> {
             return Err((401, laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[])));
         }
         let vouched = door::vouched(presented, self.signers).map_err(|why| (403, why))?;
+        self.out.lets_in(presented, self.signers).map_err(|why| (403, why))?;
         if self.roots.holds(&presented.did) {
             return Ok((presented.did.clone(), ROOT, None));
         }
@@ -541,7 +545,11 @@ impl Laye<'_> {
     pub(crate) fn held(&self, node: &str, token: &str) -> Option<Said> {
         let tokens = self.issued.tokens.lock().unwrap_or_else(|p| p.into_inner());
         let held = tokens.get(&hash(token))?;
-        if held.until <= self.now || held.node != node || !self.still_as(&held.identity, held.level)
+        let issued = held.until.saturating_sub(TOKEN_LIFE);
+        if held.until <= self.now
+            || held.node != node
+            || !self.still_as(&held.identity, held.level)
+            || self.out.since(&held.did, &held.identity, issued)
         {
             return None;
         }
@@ -561,7 +569,8 @@ impl Laye<'_> {
     }
 
     /// Who a login is: a root, or the account an invitation lets in.
-    fn who_logs_in(&self, presented: &door::Login) -> Result<(String, &'static str), String> {
+    pub(crate) fn who_logs_in(&self, presented: &door::Login) -> Result<(String, &'static str), String> {
+        self.out.lets_in(presented, self.signers)?;
         if let Ok(root) = door::admitted_as(presented, self.roots, self.signers) {
             return Ok((root, ROOT));
         }
@@ -591,20 +600,39 @@ impl Laye<'_> {
     pub(crate) fn link_of(&self, inv: &Invitation) -> Option<String> {
         inv.code
             .as_deref()
-            .map(|code| format!("{}/?invite={}", self.issuer, encode(code)))
+            .map(|code| format!("{}/invite?invite={}", self.issuer, encode(code)))
     }
 
     /// 「[Fable 5.2] An invitation as a root is told it: its state, and its link when it is one.」
     fn told(&self, inv: &Invitation) -> serde_json::Value {
         let mut v = serde_json::json!(inv);
         if let Some(fields) = v.as_object_mut() {
-            fields.insert("state".into(), serde_json::json!(inv.state()));
+            fields.insert("state".into(), serde_json::json!(inv.state(self.now)));
             if let Some(link) = self.link_of(inv) {
                 fields.insert("link".into(), serde_json::json!(link));
                 fields.insert("seats_left".into(), serde_json::json!(inv.seats_left()));
             }
         }
         v
+    }
+
+    /// 「[Opus 5.6] What became of the invitation a link carries, to whoever opened it: what laye's page shows」
+    /// 「[Opus 5.6] itself by, before anybody signs in. Its state alone: not who claimed it, nor who made it.」
+    pub(crate) fn opened(&self, query: &str) -> Said {
+        let asked = form(query);
+        let code = asked.get("invite").map(String::as_str).unwrap_or_default();
+        let held = self.invitations.list();
+        match held
+            .iter()
+            .find(|i| !code.is_empty() && i.code.as_deref() == Some(code))
+        {
+            Some(inv) => json(200, serde_json::json!({ "state": inv.state(self.now) })),
+            None => refused(
+                404,
+                "invalid_request",
+                laye_said::governance::say("laye-holds-no-such-link", &[]),
+            ),
+        }
     }
 
     /// 「[Fable 5.2] The link of an invitation as a QR code, to a root: an SVG, for a」

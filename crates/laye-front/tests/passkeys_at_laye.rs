@@ -155,6 +155,7 @@ struct Answer {
     body: serde_json::Value,
     text: String,
     cookie: Option<String>,
+    location: Option<String>,
 }
 
 async fn ask(
@@ -191,6 +192,11 @@ async fn ask(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
         .map(str::to_string);
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let bytes = resp
         .into_body()
         .collect()
@@ -203,6 +209,7 @@ async fn ask(
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie,
+        location,
     })
 }
 
@@ -279,6 +286,22 @@ async fn laye_before(
     node: &str,
     qntx: SocketAddr,
 ) -> SocketAddr {
+    laye_asking(name, etcd, roots, signers, nodes, administrator, node, qntx, None).await
+}
+
+/// 「[Opus 5.6] The same laye, asking on the phone of who administers it.」
+#[allow(clippy::too_many_arguments)]
+async fn laye_asking(
+    name: &str,
+    etcd: &str,
+    roots: Vec<String>,
+    signers: Vec<String>,
+    nodes: Vec<laye_front::Node>,
+    administrator: Option<&str>,
+    node: &str,
+    qntx: SocketAddr,
+    rns: Option<laye_front::asks_the_phone::RnsAt>,
+) -> SocketAddr {
     let dir = scratch(name);
     let (front, _run) = laye_front::start(
         Config {
@@ -315,6 +338,7 @@ async fn laye_before(
             provenance: None,
             c: None,
             nats: None,
+            rns,
         },
         laye_me::fresh(),
     )
@@ -564,7 +588,47 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// "why would it not be able to be many ?"
+/// "I want that page and its code gone"
+///
+/// 「[Fable 5.2] Where laye's page for a person stood, laye says it is gone, to anyone who asks.」
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_for_a_person_is_gone() {
+    let etcd = etcd("gone").await;
+    let browser = laye_me::fresh();
+    let on_q = laye("gone-q", &etcd.at, vec![did(&browser)], Vec::new()).await;
+
+    let asked = ask(on_q, RP, "GET", "/laye/me", "", "").await.unwrap();
+    assert_eq!(asked.status, 410, "{}", asked.text);
+    let gone = laye_said::governance::say("the-page-for-a-person-is-gone", &[]);
+    assert!(!gone.is_empty(), "governance says that it is gone");
+    assert_eq!(asked.text, gone);
+}
+
+/// "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
+///
+/// 「[Fable 5.2] Whoever mycelia sends to sign in is sent on to the door's page with the journey's」
+/// 「[Fable 5.2] ticket, and not to the page that is gone. A door laye does not know is sent nowhere.」
+#[tokio::test(flavor = "multi_thread")]
+async fn mycelias_door_sends_a_person_to_the_doors_page() {
+    let etcd = etcd("door").await;
+    let browser = laye_me::fresh();
+    let on_q = laye("door-q", &etcd.at, vec![did(&browser)], Vec::new()).await;
+
+    let sent = ask(on_q, RP, "GET", "/laye/door/home?door=mycelia%3A%2F%2Fdoor", "", "")
+        .await
+        .unwrap();
+    assert_eq!(sent.status, 302, "{}", sent.text);
+    assert_eq!(sent.location.as_deref(), Some("/door"));
+    let ticket = sent.cookie.expect("the journey's ticket");
+    assert!(ticket.starts_with("laye_door="), "{ticket}");
+
+    let elsewhere = ask(on_q, RP, "GET", "/laye/door/home?door=elsewhere%3A%2F%2Fdoor", "", "")
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.status, 401, "{}", elsewhere.text);
+    assert_eq!(elsewhere.location, None);
+}
+
 ///
 /// A passkey made at one laye signs in at another on the same etcd, at
 /// another origin of the same relying party, with no QNTX answering either.
@@ -768,6 +832,7 @@ async fn form(front: SocketAddr, path: &str, authorization: &str, body: &str) ->
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie: None,
+        location: None,
     }
 }
 
@@ -906,6 +971,571 @@ async fn a_key_is_a_persons_once_they_say_yes_with_their_passkey() {
     assert_eq!(refused.status, 403, "{}", refused.text);
 }
 
+/// 「[Opus 5.6] RNS as laye asks it: each ask kept with the key that signed it, and answered in turn.」
+struct Phone {
+    at: String,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+}
+
+async fn phone(answers: &[(u16, &str)]) -> Phone {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let asked: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> =
+        std::sync::Arc::default();
+    let mut answers: std::collections::VecDeque<(u16, String)> = answers
+        .iter()
+        .map(|(status, said)| (*status, (*said).to_string()))
+        .collect();
+    let (kept, audience) = (asked.clone(), at.clone());
+    tokio::spawn(async move {
+        while let Some((status, said)) = answers.pop_front() {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (kept, audience) = (kept.clone(), audience.clone());
+            let service = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                let (kept, audience, said) = (kept.clone(), audience.clone(), said.clone());
+                async move {
+                    assert_eq!(req.uri().path(), "/rns.v1.ApprovalService/Ask");
+                    let signed = req.headers()["authorization"].to_str().unwrap();
+                    let token = signed.strip_prefix("Signed ").unwrap();
+                    let claims = laye_front::jwt::read(token).unwrap();
+                    assert_eq!(claims.aud, [audience]);
+                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                    kept.lock()
+                        .unwrap()
+                        .push((claims.iss, serde_json::from_slice(&body).unwrap()));
+                    Ok::<_, std::convert::Infallible>(
+                        hyper::Response::builder()
+                            .status(status)
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(said)))
+                            .unwrap(),
+                    )
+                }
+            });
+            hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .await
+                .unwrap();
+        }
+    });
+    Phone { at, asked }
+}
+
+/// 「[Opus 5.6] A machine that asked at this laye: its key, its user code and its device code.」
+async fn machine(at: SocketAddr, label: &str) -> (Keypair, String, String) {
+    let key = laye_me::fresh();
+    let asked = form(
+        at,
+        "/laye/device",
+        "",
+        &format!("label={label}&did={}", did(&key).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let of = |name: &str| asked.body[name].as_str().unwrap().to_string();
+    let (user_code, device_code) = (of("user_code"), of("device_code"));
+    (key, user_code, device_code)
+}
+
+// "but why cant i receive a live activity on my phone and in that press yes"
+/// 「[Opus 5.6] A machine asks to be the person's, one of the person's own keys puts that on their phone, and」
+/// 「[Opus 5.6] their press there makes it theirs, or not. A stranger's key puts nothing on it.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_is_a_persons_once_they_approve_it_on_their_phone() {
+    let etcd = etcd("phone").await;
+    let theirs = laye_me::fresh();
+    let phone = phone(&[
+        (200, "{}"),
+        (503, r#"{"code":"unavailable","message":"the phone has not said it has it"}"#),
+        (200, r#"{"answer":"APPROVAL_APPROVED"}"#),
+        (200, r#"{"answer":"APPROVAL_DENIED"}"#),
+        (400, r#"{"code":"failed_precondition","message":"no face is registered"}"#),
+    ])
+    .await;
+    let at = laye_asking(
+        "phone",
+        &etcd.at,
+        vec![did(&theirs)],
+        Vec::new(),
+        Vec::new(),
+        None,
+        "did:key:z6MkqntxNodeStandsHere",
+        free_addr().await,
+        Some(laye_front::asks_the_phone::RnsAt {
+            origin: phone.at.clone(),
+            phone: "iphone".into(),
+        }),
+    )
+    .await;
+    // 「[Opus 5.6] A key of theirs, as laye keeps one they said yes to.」
+    let laptop = laye_me::fresh();
+    let kept = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let yes = json!({ "person": did(&theirs), "level": "ROOT", "label": "l", "at": 1, "by": "x" });
+    assert!(
+        kept.txn(
+            &[],
+            vec![laye_front::etcd::Op::Put(
+                format!("/keys/{}", did(&laptop)),
+                yes.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
+            )],
+        )
+        .await
+        .unwrap()
+    );
+
+    let (t, user_code, device_code) = machine(at, "T").await;
+    let put = format!("user_code={user_code}");
+    let unsigned = form(at, "/laye/device/ask", "", &put).await;
+    assert_eq!(unsigned.status, 401, "{}", unsigned.text);
+    for stranger in [&laye_me::fresh(), &t] {
+        let refused = form(at, "/laye/device/ask", &signed(stranger), &put).await;
+        assert_eq!(refused.status, 403, "{}", refused.text);
+    }
+    assert!(phone.asked.lock().unwrap().is_empty());
+
+    let approved = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(approved.status, 200, "{}", approved.text);
+    {
+        let asked = phone.asked.lock().unwrap();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0], asked[2], "the same asking, each time");
+        assert_eq!(asked[0].1["phone"], "iphone");
+        assert_eq!(asked[0].1["approval"], format!("machine/{user_code}"));
+        assert!(asked[0].1["question"].as_str().unwrap().contains('T'));
+        assert!(asked[0].1["word"].as_str().unwrap().len() < 8);
+    }
+    let answered = form(at, "/laye/device/token", "", &format!("device_code={device_code}")).await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    assert_eq!(answered.body["did"], did(&t));
+    assert_eq!(answered.body["level"], "ROOT");
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&t),
+        &format!("did={}&label=a", did(&laye_me::fresh()).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+
+    let (other, user_code, device_code) = machine(at, "other").await;
+    let put = format!("user_code={user_code}");
+    let denied = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(denied.body["error"], "access_denied");
+    let heard = form(at, "/laye/device/token", "", &format!("device_code={device_code}")).await;
+    assert_eq!(heard.body["error"], "access_denied", "{}", heard.text);
+    let again = form(at, "/laye/device/ask", &signed(&laptop), &put).await;
+    assert_eq!(again.status, 409, "{}", again.text);
+    let refused = form(
+        at,
+        "/auth/admit",
+        &signed(&other),
+        &format!("did={}&label=b", did(&laye_me::fresh()).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(refused.status, 403, "{}", refused.text);
+
+    let (_, user_code, _) = machine(at, "third").await;
+    let failed = form(
+        at,
+        "/laye/device/ask",
+        &signed(&laptop),
+        &format!("user_code={user_code}"),
+    )
+    .await;
+    assert_eq!(failed.status, 502, "{}", failed.text);
+    assert!(failed.text.contains("no face is registered"), "{}", failed.text);
+}
+
+type Heard = std::sync::Arc<std::sync::Mutex<Vec<(String, Bytes)>>>;
+
+/// 「[Opus 5.6] RNS as laye calls it: each call kept, and taken.」
+async fn activities() -> (String, Heard) {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    let heard = Heard::default();
+    let kept = heard.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let kept = kept.clone();
+            tokio::spawn(async move {
+                let service =
+                    hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let kept = kept.clone();
+                        async move {
+                            let method = req.uri().path().rsplit('/').next().unwrap().to_string();
+                            let speaks = req.uri().path().starts_with("/rns.v1.A2A2HService/");
+                            let body = req.into_body().collect().await.unwrap().to_bytes();
+                            if speaks {
+                                let said = spoken(&method, body, &mut kept.lock().unwrap());
+                                return Ok(hyper::Response::new(Full::new(Bytes::from(said))));
+                            }
+                            let going = |(called, _): &(String, Bytes)| called == "Start";
+                            if method == "Start" && kept.lock().unwrap().iter().any(going) {
+                                let refused = hyper::Response::builder()
+                                    .status(409)
+                                    .body(Full::new(Bytes::from(NAME_TAKEN)));
+                                return Ok(refused.unwrap());
+                            }
+                            let said = match method.as_str() {
+                                "Start" => v1::StartResponse {
+                                    start: "laye/Cumulus#1".into(),
+                                    at: None,
+                                }
+                                .encode_to_vec(),
+                                "Answer" => pressed(&kept.lock().unwrap()).encode_to_vec(),
+                                _ => Vec::new(),
+                            };
+                            if method != "Answer" {
+                                kept.lock().unwrap().push((method, body));
+                            }
+                            Ok::<_, std::convert::Infallible>(hyper::Response::new(Full::new(
+                                Bytes::from(said),
+                            )))
+                        }
+                    });
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                    .unwrap();
+            });
+        }
+    });
+    (at, heard)
+}
+
+const NAME_TAKEN: &str = r#"{"code":"already_exists","message":"Cumulus was not started","details":[{"type":"google.rpc.ErrorInfo","value":"ChFSRUFTT05fTkFNRV9UQUtFThIbcmVtb3RlLW5vdGlmaWNhdGlvbi1zZXJ2aWNl"}]}"#;
+
+/// 「[Opus 5.6] The person pressed blue on the first question asked with options, and nothing after it.」
+fn pressed(heard: &[(String, Bytes)]) -> laye_front::rns::v1::AnswerResponse {
+    use laye_front::rns::v1;
+    use prost::Message;
+    let asked: Vec<v1::AskRequest> = heard
+        .iter()
+        .filter(|(method, _)| method == "Ask")
+        .map(|(_, body)| v1::AskRequest::decode(body.clone()).unwrap())
+        .collect();
+    v1::AnswerResponse {
+        start: "laye/Cumulus#1".into(),
+        proposal: asked.last().unwrap().proposal.clone(),
+        answer: (asked.len() == 1).then(|| v1::Answer {
+            option: "blue".into(),
+            action: None,
+            closes: None,
+        }),
+    }
+}
+
+/// 「[Opus 5.6] The person pressed send now on the second one that came up, and nothing else.」
+fn spoken(method: &str, body: Bytes, heard: &mut Vec<(String, Bytes)>) -> Vec<u8> {
+    use laye_front::rns::v1;
+    use prost::Message;
+    let starts: Vec<v1::A2a2hServiceStartRequest> = heard
+        .iter()
+        .filter(|(method, _)| method == "Start")
+        .map(|(_, body)| v1::A2a2hServiceStartRequest::decode(body.clone()).unwrap())
+        .collect();
+    if method != "Answer" {
+        heard.push((method.into(), body));
+        let start = format!("a2a2h:laye/Alder#{}", starts.len() + 1);
+        return match method {
+            "Start" => v1::A2a2hServiceStartResponse { start, at: None }.encode_to_vec(),
+            _ => Vec::new(),
+        };
+    }
+    let after = v1::A2a2hServiceAnswerRequest::decode(body).unwrap().after;
+    let number = 4_000_000_000_000;
+    let presses = match starts.get(1) {
+        Some(second) if after < number => vec![v1::Pressed {
+            number,
+            option: "send now".into(),
+            action: Some(pressed_on(&second.a2ui[0])),
+            at: None,
+        }],
+        _ => Vec::new(),
+    };
+    v1::A2a2hServiceAnswerResponse { start: String::new(), presses }.encode_to_vec()
+}
+
+/// 「[Opus 5.6] A2UI's action, as the island says it of an Approval's press (ios-common, Shown.swift).」
+fn pressed_on(shown: &prost_types::Struct) -> prost_types::Struct {
+    use prost_types::value::Kind;
+    let within = |s: &prost_types::Struct, name: &str| match s.fields[name].kind.clone() {
+        Some(Kind::StructValue(s)) => s,
+        other => panic!("{name} is {other:?}"),
+    };
+    let one = |name: &str, s: prost_types::Struct| prost_types::Struct {
+        fields: [(name.to_string(), prost_types::Value { kind: Some(Kind::StructValue(s)) })]
+            .into_iter()
+            .collect(),
+    };
+    let Some(Kind::ListValue(components)) =
+        within(shown, "createSurface").fields["components"].kind.clone()
+    else {
+        panic!("no components");
+    };
+    let Some(Kind::StructValue(approval)) = components.values[1].kind.clone() else {
+        panic!("no Approval");
+    };
+    let context = within(&within(&within(&approval, "action"), "event"), "context");
+    one("action", one("context", context))
+}
+
+/// 「[Opus 5.6] The call that came after `before` others, waited for.」
+async fn called(heard: &Heard, before: usize) -> (String, Bytes) {
+    for _ in 0..300 {
+        if let Some(call) = heard.lock().unwrap().get(before) {
+            return call.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the service was called {before} times, and not once more in 30 seconds");
+}
+
+struct OnTheIsland {
+    _etcd: Etcd,
+    kept: laye_front::etcd::Etcd,
+    at: SocketAddr,
+    laptop: Keypair,
+    session: Keypair,
+    heard: Heard,
+}
+
+/// 「[Opus 5.6] A session called Cumulus, whose person's laye puts its questions on their phone.」
+async fn on_the_island(named: &'static str) -> OnTheIsland {
+    let etcd = etcd(named).await;
+    let theirs = laye_me::fresh();
+    let (rns, heard) = activities().await;
+    let at = laye_asking(
+        named,
+        &etcd.at,
+        vec![did(&theirs)],
+        Vec::new(),
+        Vec::new(),
+        None,
+        "did:key:z6MkqntxNodeStandsHere",
+        free_addr().await,
+        Some(laye_front::asks_the_phone::RnsAt {
+            origin: rns,
+            phone: "iphone".into(),
+        }),
+    )
+    .await;
+    let laptop = laye_me::fresh();
+    let kept = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    let yes = json!({ "person": did(&theirs), "level": "ROOT", "label": "l", "at": 1, "by": "x" });
+    assert!(
+        kept.txn(
+            &[],
+            vec![laye_front::etcd::Op::Put(
+                format!("/keys/{}", did(&laptop)),
+                yes.to_string().into_bytes(),
+                laye_front::etcd::Stays::UntilTakenOut,
+            )],
+        )
+        .await
+        .unwrap()
+    );
+    let session = laye_me::fresh();
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&laptop),
+        &format!("did={}&label=Cumulus", did(&session).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+    OnTheIsland { _etcd: etcd, kept, at, laptop, session, heard }
+}
+
+async fn off_the_phone(kept: &laye_front::etcd::Etcd) {
+    for _ in 0..100 {
+        if kept.under(laye_front::rns::ON_THE_PHONE).await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the question is off the phone, and is still kept as on it");
+}
+
+// "you think you can make a start on the laye side? start and end  ?"
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_stands_on_the_phone_until_it_is_answered() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, session, heard, .. } = on_the_island("asks").await;
+    let questions = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+        { "question": "Ship it?", "options": [{ "label": "yes" }, { "label": "no" }] },
+    ] });
+    let asked = form(at, "/laye/asked", &signed(&session), &questions.to_string()).await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let id = asked.body["id"].as_str().unwrap().to_string();
+
+    let (method, body) = called(&heard, 0).await;
+    let start = v1::StartRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), start.activity.as_str()), ("Start", "Cumulus"));
+    assert!(format!("{:?}", start.a2ui).contains("Which colour?"));
+
+    let (method, body) = called(&heard, 1).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "1 of 2: Which colour?"));
+    let (method, body) = called(&heard, 2).await;
+    let first = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), first.of.as_str()), ("Ask", "1 of 2: Which colour?"));
+    let shows = format!("{:?}", first.a2ui);
+    assert!(shows.contains("red") && shows.contains("blue"), "{shows}");
+
+    let (method, body) = called(&heard, 3).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "2 of 2: Ship it?"));
+    assert!(format!("{:?}", feed.a2ui).contains("Ship it?"));
+    let (method, body) = called(&heard, 4).await;
+    let second = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), second.proposal.as_str()), ("Ask", "2 of 2: Ship it?"));
+    let so_far = signed_get(at, &format!("/laye/asked/{id}"), &session).await;
+    assert_eq!(so_far.body["answered"], 1, "blue, pressed on the island, is the first's answer: {}", so_far.text);
+
+    let answered = form(
+        at,
+        &format!("/laye/asked/{id}/answered"),
+        &signed(&session),
+        &json!({ "answers": { "Ship it?": "yes" } }).to_string(),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let (method, body) = called(&heard, 5).await;
+    let end = v1::EndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
+    off_the_phone(&kept).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, session, heard, .. } = on_the_island("asks-next").await;
+    let question = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+    ] })
+    .to_string();
+    let first = form(at, "/laye/asked", &signed(&session), &question).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let (method, body) = called(&heard, 2).await;
+    let asked = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), asked.proposal.as_str()), ("Ask", "Which colour?"));
+    off_the_phone(&kept).await;
+    assert_eq!(heard.lock().unwrap().len(), 3, "an answered activity is not ended by laye");
+
+    let next = form(at, "/laye/asked", &signed(&session), &question).await;
+    assert_eq!(next.status, 200, "{}", next.text);
+    let id = next.body["id"].as_str().unwrap().to_string();
+    let (method, body) = called(&heard, 3).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.name.as_str()), ("Feed", "Which colour? (again)"));
+    let (method, body) = called(&heard, 4).await;
+    let asked = v1::AskRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), asked.proposal.as_str()), ("Ask", "Which colour? (again)"));
+
+    let answered = form(
+        at,
+        &format!("/laye/asked/{id}/answered"),
+        &signed(&session),
+        &json!({ "answers": { "Which colour?": "red" } }).to_string(),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let (method, body) = called(&heard, 5).await;
+    let end = v1::EndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.start.as_str()), ("End", "laye/Cumulus#1"));
+    off_the_phone(&kept).await;
+}
+
+// "The live activity starts on the phone. It says A wants to speak to B, and the message."
+// "If the live activity is not on the phone, it comes up again."
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let OnTheIsland { _etcd, kept, at, laptop, session, heard } = on_the_island("speaks").await;
+    let alder = laye_me::fresh();
+    let admitted = form(
+        at,
+        "/auth/admit",
+        &signed(&laptop),
+        &format!("did={}&label=Alder", did(&alder).replace(':', "%3A")),
+    )
+    .await;
+    assert_eq!(admitted.status, 200, "{}", admitted.text);
+    for (key, name) in [(&alder, "Alder"), (&session, "Cumulus")] {
+        let given = json!({ "name": name, "given": "itself" }).to_string();
+        let named = signed_ask(at, "POST", "/i/name", key, &given).await;
+        assert_eq!(named.status, 200, "{}", named.text);
+    }
+
+    let mut tasks = Vec::new();
+    for (nth, says) in ["The tide is in.", "And going out."].into_iter().enumerate() {
+        let send = json!({
+            "message": { "messageId": format!("say-{nth}"), "role": "ROLE_USER", "parts": [{ "text": says }] },
+            "configuration": { "returnImmediately": true },
+        });
+        let sent =
+            signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
+        assert_eq!(sent.status, 200, "{}", sent.text);
+        assert_eq!(
+            sent.body["task"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+            "{}",
+            sent.text
+        );
+        tasks.push(sent.body["task"]["id"].as_str().unwrap().to_string());
+
+        let (method, body) = called(&heard, nth).await;
+        assert_eq!(method, "Start");
+        let start = v1::A2a2hServiceStartRequest::decode(body).unwrap();
+        assert_eq!((start.activity.as_str(), start.to.as_str()), ("Alder", "Cumulus"));
+        assert_eq!(start.title, "Alder wants to speak to Cumulus");
+        assert_eq!(start.body, says);
+        let shows = format!("{:?}", start.a2ui);
+        assert!(shows.contains("The tide is in.") && shows.contains(says), "{shows}");
+        assert!(shows.contains("send now") && !shows.contains("delay"), "{shows}");
+    }
+
+    let (method, body) = called(&heard, 2).await;
+    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
+    for task in tasks {
+        let one = signed_get(at, &format!("/a2a/Cumulus/tasks/{task}"), &alder).await;
+        assert_ne!(
+            one.body["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
+            "pressed on the island, it no longer waits: {}",
+            one.text
+        );
+    }
+    for _ in 0..100 {
+        if kept.under(laye_front::speaks::SPEAKS).await.unwrap().is_empty() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("nothing of Alder is on the phone, and it is still kept as on it");
+}
+
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {
     signed_ask(front, "GET", path, by, "").await
 }
@@ -939,6 +1569,7 @@ async fn signed_ask(
         body: serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
         text,
         cookie: None,
+        location: None,
     }
 }
 
@@ -1119,6 +1750,24 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
     let row = signed_get(front, "/am/statusline?format=json", &qntx_key).await;
     assert_eq!(row.body["items"], json!([]), "{}", row.text);
 
+    // "So, actually, I do think it would be better if agents could like retract something of theirs in a waking collection"
+    // 「[Opus 5.6] Alder takes back its second. Birch, to whom it was said, does not take it back.」
+    let second = format!(
+        "/a2a/Birch/tasks/{}:cancel",
+        waits.body["collected"][0]["waiting"][1]["task"].as_str().unwrap()
+    );
+    let by_birch = signed_ask(front, "POST", &second, &birch, "{}").await;
+    assert_eq!(by_birch.status, 403, "{}", by_birch.text);
+    let back = signed_ask(front, "POST", &second, &alder, "{}").await;
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(back.body["status"]["state"], "TASK_STATE_CANCELED", "{}", back.text);
+    let waits = ask(front, RP, "GET", "/laye/collected", &session, "")
+        .await
+        .unwrap();
+    let left = waits.body["collected"][0]["waiting"].as_array().unwrap();
+    assert_eq!(left.len(), 1, "{}", waits.text);
+    assert_eq!(left[0]["says"], "the tide is in", "{}", waits.text);
+
     // A key never releases: only the person's passkey session.
     let by_key = signed_ask(
         front,
@@ -1177,6 +1826,12 @@ async fn one_session_says_to_another_through_laye_and_it_arrives() {
         "{}",
         heard.text
     );
+
+    // 「[Opus 5.6] Let go, it is Birch's: Alder does not take it back any more.」
+    let late = signed_ask(front, "POST", &format!("/a2a/Birch/tasks/{task}:cancel"), &alder, "{}").await;
+    assert_eq!(late.status, 400, "{}", late.text);
+    let heard = signed_get(front, &format!("/a2a/Birch/tasks/{task}"), &alder).await;
+    assert_eq!(heard.body["status"]["state"], "TASK_STATE_WORKING", "{}", heard.text);
 
     // Alder is the same person's, not Birch: it is answered the whole, as a
     // ground taking it off the row is (QNTX a2a_named.go), and that is not

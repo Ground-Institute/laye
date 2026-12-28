@@ -19,13 +19,15 @@
 // when the agent itself asks for the whole of it. Only a person's passkey
 // session holds, releases, passes on, cancels or edits.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::governance::{say, together};
-use crate::{Op, Store};
+use crate::{A_DAY, A_WEEK, Op, Stays, Store};
 use crate::{devices, people};
 use sacred_error::Error;
 
@@ -37,9 +39,9 @@ pub const NEWS: &str = "/news/";
 pub const TASKS: &str = "/tasks/";
 /// 「[Opus 5.5] Who a person is shown as: `/people/<person>`, as laye-front's passkeys keeps it.」
 const PEOPLE: &str = "/people/";
-/// How long what is collected waits: the longest QNTX names (waitOf), as laye
-/// holds no agent's model.
-pub const WAIT: u64 = 6 * 3600;
+// "It cannot be delayed here. It releases itself in 8 hours anyway."
+/// 「[Opus 5.6] How long what an agent says waits, where laye's settings do not say (`wait_hours`).」
+pub const WAIT: u64 = 8 * 3600;
 /// How long a delivery stands on the row for its agent to take.
 pub const ON_THE_ROW: u64 = 24 * 3600;
 /// How often a write is tried again when another laye wrote between.
@@ -414,14 +416,38 @@ pub struct Turning {
 // "and that is the thing to dismiss or be dismissed automatically after 25 minutes"
 pub const STANDS_ANSWERED: u64 = 25 * 60;
 
+/// 「[Opus 5.6] How long a turn is taken to run without its node saying that it ended.」
+pub const RUNS: u64 = A_DAY;
+
 /// 「[Fable 5.2] How much of an answer is kept with the collection: the island shows its first sentence.」
 const ANSWER_KEPT: usize = 600;
 
 impl Collected {
     /// 「[Fable 5.2] Without the turns that ended longer ago than STANDS_ANSWERED.」
+    ///
+    /// "from 13 December, which has hung for 12 days."
+    /// 「[Opus 5.6] Nor one that was let go longer ago than RUNS and never said to have ended: the node」
+    /// 「[Opus 5.6] that ran it ended first.」
     pub fn without_gone(&mut self, now: u64) {
-        self.turning
-            .retain(|t| t.ended.is_empty() || secs(&t.ended) + STANDS_ANSWERED > now);
+        self.turning.retain(|t| {
+            if t.ended.is_empty() {
+                secs(&t.since) + RUNS > now
+            } else {
+                secs(&t.ended) + STANDS_ANSWERED > now
+            }
+        });
+    }
+
+    // "i want things that are overdue like that to still end up in ag for me to release when i start that session again"
+    /// 「[Opus 5.6] What waits on a person stays until they let it go. With nothing waiting the row says」
+    /// 「[Opus 5.6] when its agent was last delivered to, and what turn runs: a day of that is enough. A」
+    /// 「[Opus 5.6] time a person held it to is theirs, and the row outlasts it by that day.」
+    pub fn stays(&self, now: u64) -> Stays {
+        if self.waiting.is_empty() {
+            Stays::until(secs(&self.held_until).max(now) + A_DAY, now)
+        } else {
+            Stays::UntilTakenOut
+        }
     }
 }
 
@@ -439,6 +465,15 @@ pub struct Tasked {
 }
 
 impl Tasked {
+    /// 「[Opus 5.6] As long as what it is of waits on a person; past that, a week to be asked after.」
+    pub fn stays(&self) -> Stays {
+        if self.state == "TASK_STATE_INPUT_REQUIRED" {
+            Stays::UntilTakenOut
+        } else {
+            Stays::For(A_WEEK)
+        }
+    }
+
     /// 「[Opus 5.5] The Task, in A2A 1.0's ProtoJSON, as laye answers with it.」
     pub fn a2a(&self) -> Value {
         json!({
@@ -486,9 +521,57 @@ pub struct News {
     /// 「[Fable 5.2] waits again where it waited.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub laye: String,
+    /// 「[Opus 5.6] Why each laye that asks for it has not handed it on, by that laye's DID. Each writes」
+    /// 「[Opus 5.6] its own: two that reach different machines would write over each other at every pass.」
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub not_yet: BTreeMap<String, NotYet>,
 }
 
+/// 「[Opus 5.6] Why it is not with its agent, as one laye found, and since when.」
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NotYet {
+    pub why: String,
+    pub since: String,
+    /// 「[Opus 5.6] When that laye last stood by it: one that stopped takes nothing back itself.」
+    #[serde(default)]
+    pub stood: u64,
+}
+
+impl NotYet {
+    fn stands(&self, now: u64) -> bool {
+        now < self.stood + STANDS_FOR
+    }
+}
+
+/// 「[Opus 5.6] Seconds after its release until what is not with its agent says so.」
+pub const SAID_AFTER: u64 = 60;
+
+/// 「[Opus 5.6] Seconds after which a laye that still finds the same writes so again, and those after which」
+/// 「[Opus 5.6] what a laye found is not said any more. etcd holds no word of which layes run.」
+const STANDS_BY: u64 = 600;
+const STANDS_FOR: u64 = 2 * STANDS_BY + 60;
+
 impl News {
+    /// 「[Opus 5.6] Past its time it waits again (waits_again), so it outlasts that by a week: a laye」
+    /// 「[Opus 5.6] that is down that long loses nothing of it.」
+    fn stays(&self, now: u64) -> Stays {
+        Stays::until(self.until + A_WEEK, now)
+    }
+
+    /// 「[Opus 5.6] Why it is not with its agent, each reason once, with the first it was found.」
+    fn not_with_its_agent(&self, now: u64) -> Option<String> {
+        let mut since: BTreeMap<&str, &str> = BTreeMap::new();
+        for one in self.not_yet.values().filter(|one| one.stands(now)) {
+            let first = since.entry(&one.why).or_insert(&one.since);
+            *first = (*first).min(&one.since);
+        }
+        let says: Vec<String> = since
+            .into_iter()
+            .map(|(why, since)| say("not-handed-since", &[("why", why), ("since", since)]))
+            .collect();
+        (!says.is_empty()).then(|| says.join("; "))
+    }
+
     /// 「[Fable 5.2] The delivery as whoever takes it reads it: the same on the row and on NATS.」
     pub fn detail(&self) -> Value {
         json!({
@@ -508,6 +591,18 @@ pub fn stamp(at: u64) -> String {
         .and_then(|s| DateTime::<Utc>::from_timestamp(s, 0))
         .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
         .unwrap_or_default()
+}
+
+// "a user setting in my mind"
+static WAITS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// 「[Opus 5.6] Holds the wait of laye's settings, once, as laye starts. False when one is held already.」
+pub fn keep_wait(secs: u64) -> bool {
+    WAITS.set(secs).is_ok()
+}
+
+pub fn wait() -> u64 {
+    WAITS.get().copied().unwrap_or(WAIT)
 }
 
 /// 「[Opus 5.5] The person's zone, from laye's settings (`night_zone`): their night is」
@@ -636,10 +731,10 @@ impl Collected {
         else {
             return 0;
         };
-        let mut due = secs(&first.at) + WAIT;
+        let mut due = secs(&first.at) + wait();
         let delivered = secs(&self.delivered);
         if delivered > 0 {
-            due = due.max(delivered + WAIT);
+            due = due.max(delivered + wait());
         }
         // 「[Opus 5.5] A wake in the person's night rolls over to their morning; a time the」
         // 「[Opus 5.5] person held it to is theirs, and is not moved.」
@@ -650,7 +745,7 @@ impl Collected {
     }
 
     fn settle(&mut self) {
-        self.waits = "6h0m0s".into();
+        self.waits = format!("{}h{}m0s", wait() / 3600, wait() % 3600 / 60);
         self.due = match self.due_at() {
             0 => self.missed().to_string(),
             due => stamp(due),
@@ -678,6 +773,22 @@ impl Collected {
         } else {
             0
         }
+    }
+
+    /// 「[Opus 5.6] What goes once it is due, by id. An approval waits on the person's」
+    /// 「[Opus 5.6] answer, and is never released for being due: what goes is the rest.」
+    fn go_by_themselves(&self) -> Vec<String> {
+        self.waiting
+            .iter()
+            .filter(|s| !s.approval() && s.missed.is_empty())
+            .map(|s| s.id.clone())
+            .collect()
+    }
+
+    /// 「[Opus 5.6] When something of it goes by itself. None where nothing of it does.」
+    pub fn next_goes(&self) -> Option<u64> {
+        let due = self.due_at();
+        (due > 0 && !self.go_by_themselves().is_empty()).then_some(due)
     }
 }
 
@@ -830,6 +941,7 @@ pub struct Collections<'a, K: Store> {
 }
 
 /// What a person does to what waits for an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     /// Delivered now: the ids among it, or all; as the person wrote it, or as
     /// laye puts it together.
@@ -859,6 +971,15 @@ pub enum Act {
     Next,
 }
 
+// "So, actually, I do think it would be better if agents could like retract something of theirs in a waking collection"
+/// 「[Opus 5.6] What became of an agent's taking back what it said.」
+pub enum TakenBack {
+    /// 「[Opus 5.6] It waits no more: the Task as it is now.」
+    Yes(Tasked),
+    /// 「[Opus 5.6] The status it is refused with, and why.」
+    No(u16, String),
+}
+
 /// One collection as laye keeps it: itself, where, and as it was when read.
 struct Kept {
     c: Collected,
@@ -880,7 +1001,7 @@ fn touches(c: &Collected, act: &Act) -> bool {
         Act::Release { .. } | Act::Cancel { id: None } | Act::Hold { .. } | Act::Later => {
             !c.waiting.is_empty()
         }
-        Act::Dismiss => c.turning.iter().any(|t| !t.ended.is_empty()),
+        Act::Dismiss => !c.turning.is_empty(),
         Act::Choose { .. } | Act::Next => c.waiting.iter().any(|s| s.asked.is_some()),
     }
 }
@@ -940,7 +1061,9 @@ impl<K: Store> Collections<'_, K> {
         let mut ops = vec![Op::Delete(one.clone())];
         for part in &mut parts {
             part.settle();
-            ops.push(Op::Put(self.key(did, &part.id), to_json(part)?));
+            // 「[Opus 5.6] Counted from its last delivery, which was before now: it never goes too soon.」
+            let stays = part.stays(secs(&part.delivered));
+            ops.push(Op::Put(self.key(did, &part.id), to_json(part)?, stays));
         }
         // Taken apart by another laye in between: it is apart either way.
         self.kept.txn(&[(&one, kv.mod_revision)], ops).await?;
@@ -1004,6 +1127,76 @@ impl<K: Store> Collections<'_, K> {
                 .map_err(|e| crate::governance::say("task-does-not-read", &[("id", id), ("error", &e.to_string())])),
             None => Ok(None),
         }
+    }
+
+    /// 「[Opus 5.6] The Task `id`, taken back by the agent that said it, as long as it waits. What was let」
+    /// 「[Opus 5.6] go is with the agent it was said to, and stays there. None is no Task of laye's.」
+    pub async fn takes_back(
+        &self,
+        id: &str,
+        from_did: &str,
+        now: u64,
+    ) -> Result<Option<TakenBack>, String> {
+        for _ in 0..TRIES {
+            let Some(tasked) = self.task(id).await? else {
+                return Ok(None);
+            };
+            let is_it = |s: &Said| s.task == id;
+            // 「[Opus 5.6] Let go into a fork that did not take it, it waits for the fork, not for whom the Task names.」
+            let waits_for = self
+                .all()
+                .await?
+                .into_iter()
+                .find(|c| c.waiting.iter().any(is_it))
+                .map(|c| c.did);
+            let Some(did) = waits_for else {
+                let says = self.task(id).await?.map_or(tasked.says, |t| t.says);
+                return Ok(Some(TakenBack::No(
+                    400,
+                    crate::governance::say("it-waits-no-more-to-take-back", &[("says", &says)]),
+                )));
+            };
+            // 「[Opus 5.6] Let go as this was read: it is read again.」
+            let Some(Kept {
+                c: mut held,
+                key,
+                revision,
+            }) = self
+                .of(&did)
+                .await?
+                .into_iter()
+                .find(|k| k.c.waiting.iter().any(is_it))
+            else {
+                continue;
+            };
+            let Some(one) = held.waiting.iter().find(|s| is_it(s)).cloned() else {
+                continue;
+            };
+            if one.from_did != from_did {
+                return Ok(Some(TakenBack::No(
+                    403,
+                    crate::governance::say("only-who-said-it-takes-it-back", &[("from", &one.from)]),
+                )));
+            }
+            held.waiting.retain(|s| !is_it(s));
+            held.settle();
+            let back = Tasked {
+                state: "TASK_STATE_CANCELED".into(),
+                says: say("taken-back", &[("from", &one.from)]),
+                ..tasked
+            };
+            let ops = vec![
+                Op::Put(key.clone(), to_json(&held)?, held.stays(now)),
+                Op::Put(format!("{TASKS}{id}"), to_json(&back)?, back.stays()),
+            ];
+            if self.kept.txn(&[(&key, revision)], ops).await? {
+                return Ok(Some(TakenBack::Yes(back)));
+            }
+        }
+        Err(crate::governance::say(
+            "tried-times-and-another-write-came-between",
+            &[("tries", &TRIES.to_string())],
+        ))
     }
 
     /// What `from` said to the agent `did`, called `called`, collected for it
@@ -1077,8 +1270,8 @@ impl<K: Store> Collections<'_, K> {
                 did: did.into(),
             };
             let ops = vec![
-                Op::Put(key.clone(), to_json(&held)?),
-                Op::Put(format!("{TASKS}{task}"), to_json(&tasked)?),
+                Op::Put(key.clone(), to_json(&held)?, held.stays(now)),
+                Op::Put(format!("{TASKS}{task}"), to_json(&tasked)?, tasked.stays()),
             ];
             if self.kept.txn(&[(&key, revision)], ops).await? {
                 return Ok(tasked);
@@ -1157,7 +1350,7 @@ impl<K: Store> Collections<'_, K> {
                 .kept
                 .txn(
                     &[(&key, revision)],
-                    vec![Op::Put(key.clone(), to_json(&held)?)],
+                    vec![Op::Put(key.clone(), to_json(&held)?, held.stays(now))],
                 )
                 .await?
             {
@@ -1271,20 +1464,29 @@ impl<K: Store> Collections<'_, K> {
                 Act::Hold { .. } | Act::Later => {
                     held.held_until = stamp(match act {
                         Act::Hold { until } => *until,
-                        _ => held.due_at().max(now) + WAIT,
+                        _ => held.due_at().max(now) + wait(),
                     });
                     for one in &mut held.waiting {
                         one.missed.clear();
                     }
                 }
                 Act::Dismiss => {
-                    if !held.turning.iter().any(|t| !t.ended.is_empty()) {
+                    if held.turning.is_empty() {
                         return Err(not_done(
                             crate::governance::say("no-turn-of-has-ended-to-dismiss", &[("to", &held.to.to_string())]),
                             "",
                         ));
                     }
-                    held.turning.retain(|t| t.ended.is_empty());
+                    // "im seeing the room wake one"
+                    // "and i cant get rid of it"
+                    //
+                    // 「[Opus 5.6] A node that ends while the turn runs never says how it ended, so a turn」
+                    // 「[Opus 5.6] that runs is dismissed as well: after those that ended, which are seen first.」
+                    if held.turning.iter().any(|t| !t.ended.is_empty()) {
+                        held.turning.retain(|t| t.ended.is_empty());
+                    } else {
+                        held.turning.clear();
+                    }
                 }
                 Act::Edit { id, says } => {
                     let one = held
@@ -1314,7 +1516,7 @@ impl<K: Store> Collections<'_, K> {
                         ));
                     }
                     held.waiting.retain(|s| !gone.contains(s));
-                    for one in &gone {
+                    for one in gone.iter().filter(|s| !s.task.is_empty()) {
                         ops.push(
                             self.task_now(
                                 one,
@@ -1360,6 +1562,7 @@ impl<K: Store> Collections<'_, K> {
                             ops.push(Op::Put(
                                 other.key.clone(),
                                 to_json(&other.c).map_err(|why| not_written(&other.c.to, why))?,
+                                other.c.stays(now),
                             ));
                             unchanged.push((other.key, other.revision));
                         }
@@ -1370,6 +1573,7 @@ impl<K: Store> Collections<'_, K> {
             ops.push(Op::Put(
                 key.clone(),
                 to_json(&held).map_err(|why| not_written(&held.to, why))?,
+                held.stays(now),
             ));
             let unchanged: Vec<(&str, i64)> =
                 unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
@@ -1462,6 +1666,7 @@ impl<K: Store> Collections<'_, K> {
         Ok(vec![Op::Put(
             format!("{ASKED}{id}"),
             to_json(&answered).map_err(|why| not_written(&to, why))?,
+            Stays::For(A_WEEK),
         )])
     }
 
@@ -1502,7 +1707,7 @@ impl<K: Store> Collections<'_, K> {
         let key = self.key(did, &held.id);
         if self
             .kept
-            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), to_json(&held)?)])
+            .txn(&[(&key, 0)], vec![Op::Put(key.clone(), to_json(&held)?, held.stays(now))])
             .await?
         {
             return Ok(said);
@@ -1577,11 +1782,11 @@ impl<K: Store> Collections<'_, K> {
                 by: "its terminal".into(),
                 at: stamp(now),
             };
-            let mut ops = vec![Op::Put(format!("{ASKED}{id}"), to_json(&answered)?)];
+            let mut ops = vec![Op::Put(format!("{ASKED}{id}"), to_json(&answered)?, Stays::For(A_WEEK))];
             ops.push(if k.c.waiting.is_empty() && k.c.turning.is_empty() {
                 Op::Delete(k.key.clone())
             } else {
-                Op::Put(k.key.clone(), to_json(&k.c)?)
+                Op::Put(k.key.clone(), to_json(&k.c)?, k.c.stays(now))
             });
             if self.kept.txn(&[(&k.key, k.revision)], ops).await? {
                 return Ok(true);
@@ -1637,6 +1842,7 @@ impl<K: Store> Collections<'_, K> {
                 _ => going.to_vec(),
             },
             laye: self.laye.into(),
+            not_yet: BTreeMap::new(),
         };
         // 「[Fable 5.2] Only where a node runs the turn and says how it ended (turned): anything else」
         // 「[Fable 5.2] would stand as running with nobody to say it ended.」
@@ -1648,8 +1854,14 @@ impl<K: Store> Collections<'_, K> {
                 ..Turning::default()
             });
         }
-        let mut ops = vec![Op::Put(format!("{NEWS}{id}"), to_json(&news)?)];
-        for one in going {
+        let mut ops = vec![Op::Put(
+            format!("{NEWS}{id}"),
+            to_json(&news)?,
+            news.stays(now),
+        )];
+        // 「[Opus 5.6] What a node asks has no Task. Two of them wrote the same key in one」
+        // 「[Opus 5.6] transaction, which etcd refuses.」
+        for one in going.iter().filter(|s| !s.task.is_empty()) {
             ops.push(
                 self.task_now(
                     one,
@@ -1733,7 +1945,8 @@ impl<K: Store> Collections<'_, K> {
         });
         tasked.state = state.into();
         tasked.says = says.into();
-        Ok(Op::Put(format!("{TASKS}{}", one.task), to_json(&tasked)?))
+        let stays = tasked.stays();
+        Ok(Op::Put(format!("{TASKS}{}", one.task), to_json(&tasked)?, stays))
     }
 
     // "i want things that are overdue like that to still end up in ag for me to release when i start that session again, i can decide for myself for each of those due ones if i still want it or not."
@@ -1742,6 +1955,17 @@ impl<K: Store> Collections<'_, K> {
     /// 「[Fable 5.2] C delivers nothing for being due, and has this done as a row is read. How many」
     /// 「[Fable 5.2] deliveries wait again, and why any does not.」
     pub async fn waits_again(&self, now: u64) -> (usize, Vec<String>) {
+        self.waits_again_but(now, &|_| false).await
+    }
+
+    // "make it so the system cannot lie"
+    /// 「[Opus 5.6] But for each that `has` says is with its agent, which etcd does not have yet: asked of each」
+    /// 「[Opus 5.6] just before it would wait again.」
+    async fn waits_again_but(
+        &self,
+        now: u64,
+        has: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> (usize, Vec<String>) {
         let mut again = 0;
         let mut failed = Vec::new();
         let all = match self.kept.under(NEWS).await {
@@ -1749,14 +1973,29 @@ impl<K: Store> Collections<'_, K> {
             Err(why) => return (0, vec![why]),
         };
         for (key, kv) in all {
-            let news: News = match serde_json::from_slice(&kv.value) {
+            let mut news: News = match serde_json::from_slice(&kv.value) {
                 Ok(news) => news,
                 Err(e) => {
                     failed.push(format!("{key} does not read: {e}"));
                     continue;
                 }
             };
-            if news.node || news.laye != self.laye || news.until > now || news.said.is_empty() {
+            if news.node
+                || news.laye != self.laye
+                || news.until > now
+                || news.said.is_empty()
+                || has(&news.id)
+            {
+                continue;
+            }
+            // "and keeps approved items in the waiting list,"
+            // 「[Opus 5.6] What its person approved is done, and does not ask them again.」
+            news.said.retain(|s| !s.approval());
+            if news.said.is_empty() {
+                let gone = vec![Op::Delete(key.clone())];
+                if let Err(why) = self.kept.txn(&[(&key, kv.mod_revision)], gone).await {
+                    failed.push(format!("{}: {why}", news.to));
+                }
                 continue;
             }
             match self.back(&key, kv.mod_revision, &news).await {
@@ -1807,7 +2046,7 @@ impl<K: Store> Collections<'_, K> {
             waiting.append(&mut held.waiting);
             held.waiting = waiting;
             held.settle();
-            ops.push(Op::Put(key.clone(), to_json(&held)?));
+            ops.push(Op::Put(key.clone(), to_json(&held)?, held.stays(news.until)));
             if self.kept.txn(&[(at, read), (&key, revision)], ops).await? {
                 return Ok(());
             }
@@ -1822,7 +2061,16 @@ impl<K: Store> Collections<'_, K> {
 
     /// Delivers what is due now, for every agent something waits for here.
     pub async fn deliver_due(&self, now: u64) -> Vec<String> {
-        let (_, mut failed) = self.waits_again(now).await;
+        self.deliver_due_but(now, &|_| false).await
+    }
+
+    /// 「[Opus 5.6] The same, by a laye that knows of what is with its agent before etcd does: `has`, by id.」
+    pub async fn deliver_due_but(
+        &self,
+        now: u64,
+        has: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Vec<String> {
+        let (_, mut failed) = self.waits_again_but(now, has).await;
         let all = match self.all().await {
             Ok(all) => all,
             Err(why) => {
@@ -1831,40 +2079,42 @@ impl<K: Store> Collections<'_, K> {
             }
         };
         for held in all {
-            let due = held.due_at();
-            if due == 0 || now < due {
-                continue;
-            }
-            // An approval waits on the person's answer, and is never
-            // released for being due: what goes is the rest.
-            let ids: Vec<String> = held
-                .waiting
-                .iter()
-                .filter(|s| !s.approval() && s.missed.is_empty())
-                .map(|s| s.id.clone())
-                .collect();
-            if ids.is_empty() {
-                continue;
-            }
-            let release = Act::Release {
-                ids,
-                says: None,
-                into: None,
-            };
-            // One kept before a collection was its own has no id: it is
-            // taken apart, and what was due of it goes by what it is.
-            let collection = (!held.id.is_empty()).then_some(held.id.as_str());
-            if let Err(failure) = self
-                .act(&held.did, collection, &release, By::due(), now)
-                .await
-            {
-                // Kept with what waits, as QNTX keeps a failure (failedToDeliver).
-                let why = format!("{}: {}", failure.title(), failure.why());
-                failed.push(format!("{}: {why}", held.to));
-                self.failed(&held.did, &held.id, &why, now).await;
+            if let Err(why) = self.deliver_if_due(&held, now).await {
+                failed.push(why);
             }
         }
         failed
+    }
+
+    // "It releases by itself. Everything A said reaches agent B."
+    /// 「[Opus 5.6] The one collection, delivered where it is due now. Whether it was, or why it was not.」
+    pub async fn deliver_if_due(&self, held: &Collected, now: u64) -> Result<bool, String> {
+        let due = held.due_at();
+        if due == 0 || now < due {
+            return Ok(false);
+        }
+        let ids = held.go_by_themselves();
+        if ids.is_empty() {
+            return Ok(false);
+        }
+        let release = Act::Release {
+            ids,
+            says: None,
+            into: None,
+        };
+        // 「[Opus 5.6] One kept before a collection was its own has no id: it is」
+        // 「[Opus 5.6] taken apart, and what was due of it goes by what it is.」
+        let collection = (!held.id.is_empty()).then_some(held.id.as_str());
+        if let Err(failure) = self
+            .act(&held.did, collection, &release, By::due(), now)
+            .await
+        {
+            // 「[Opus 5.6] Kept with what waits, as QNTX keeps a failure (failedToDeliver).」
+            let why = format!("{}: {}", failure.title(), failure.why());
+            self.failed(&held.did, &held.id, &why, now).await;
+            return Err(format!("{}: {why}", held.to));
+        }
+        Ok(true)
     }
 
     async fn failed(&self, did: &str, id: &str, why: &str, now: u64) {
@@ -1885,7 +2135,7 @@ impl<K: Store> Collections<'_, K> {
             if let Ok(value) = to_json(&held)
                 && let Err(e) = self
                     .kept
-                    .txn(&[(&key, revision)], vec![Op::Put(key.clone(), value)])
+                    .txn(&[(&key, revision)], vec![Op::Put(key.clone(), value, held.stays(now))])
                     .await
             {
                 eprintln!("laye-front: that delivering to {did} failed was not kept: {e}");
@@ -1913,7 +2163,7 @@ impl<K: Store> Collections<'_, K> {
         self.kept
             .txn(
                 &[],
-                vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?)],
+                vec![Op::Put(format!("{TASKS}{id}"), to_json(&tasked)?, tasked.stays())],
             )
             .await?;
         // 「[Fable 5.2] The release this Task was part of ended here: it stands with what the agent answered.」
@@ -1938,7 +2188,7 @@ impl<K: Store> Collections<'_, K> {
                     .kept
                     .txn(
                         &[(&kept.key, kept.revision)],
-                        vec![Op::Put(kept.key.clone(), to_json(&kept.c)?)],
+                        vec![Op::Put(kept.key.clone(), to_json(&kept.c)?, kept.c.stays(now))],
                     )
                     .await?
                 {
@@ -2054,11 +2304,16 @@ impl<K: Store> Collections<'_, K> {
             let news: News = serde_json::from_slice(&kv.value)
                 .map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
             if news.until > now && people::same(self.kept, &news.for_person, person).await? {
-                items.push(if carried && !news.node {
+                let mut item = if carried && !news.node {
                     json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL, "over": "nats" })
                 } else {
                     json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL })
-                });
+                };
+                // 「[Opus 5.6] Beside the note and not in it: the note is what is said to the agent.」
+                if let (Some(why), Some(item)) = (news.not_with_its_agent(now), item.as_object_mut()) {
+                    item.insert("not_yet".into(), why.into());
+                }
+                items.push(item);
             }
         }
         Ok(items)
@@ -2074,27 +2329,28 @@ impl<K: Store> Collections<'_, K> {
         person: Option<&str>,
     ) -> Result<Option<Value>, String> {
         let key = format!("{NEWS}{id}");
-        let Some(kv) = self.kept.get(&key).await? else {
-            return Ok(None);
-        };
-        let news: News =
-            serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
-        let agent = asker == news.did;
-        if !agent {
-            let theirs = match person {
-                Some(person) => people::same(self.kept, &news.for_person, person).await?,
-                None => false,
+        let mut told = None;
+        loop {
+            let Some(kv) = self.kept.get(&key).await? else {
+                return Ok(told);
             };
-            if !theirs {
-                return Ok(None);
+            let news: News =
+                serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
+            if asker != news.did {
+                let theirs = match person {
+                    Some(person) => people::same(self.kept, &news.for_person, person).await?,
+                    None => false,
+                };
+                return Ok(if theirs { Some(news.detail()) } else { told });
+            }
+            told = Some(news.detail());
+            // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
+            // 「[Opus 5.6] Where a laye wrote on it meanwhile (not_yet), its agent has it all the same: nothing」
+            // 「[Opus 5.6] else would mark it, and its person would be asked again.」
+            if self.has_it(&key, kv.mod_revision, &news).await? {
+                return Ok(told);
             }
         }
-        let detail = news.detail();
-        if agent {
-            // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
-            self.has_it(&key, kv.mod_revision, &news).await?;
-        }
-        Ok(Some(detail))
     }
 
     /// 「[Fable 5.2] Its agent has it: it is off the row, and each Task of it is completed. False」
@@ -2138,6 +2394,90 @@ impl<K: Store> Collections<'_, K> {
             return Ok(false);
         }
         self.has_it(&key, kv.mod_revision, &news).await
+    }
+
+    // "A SESSION THATS SENDING TO ANOTHER SESSION BY NAME IS TOLD ABOUT THE MESSAGE BEING RECEIVED OR NOT"
+    /// 「[Opus 5.6] Why `news`, as it was last read, is not with its agent, and since when this laye finds」
+    /// 「[Opus 5.6] that: kept on it, so it goes from the row as the news does, and said by each Task of it to」
+    /// 「[Opus 5.6] who sent it. False when nothing new is said: its minute is not over, this laye said the」
+    /// 「[Opus 5.6] same before, or it changed since. The same is written again now and then (STANDS_BY).」
+    pub async fn not_yet(&self, news: &News, why: &str, since: u64, now: u64) -> Result<bool, String> {
+        let released = news.until.saturating_sub(ON_THE_ROW);
+        let said = |news: &News| {
+            news.not_yet
+                .get(self.laye)
+                .is_some_and(|one| one.why == why && now < one.stood + STANDS_BY)
+        };
+        if now < released + SAID_AFTER || said(news) {
+            return Ok(false);
+        }
+        let Some((mut news, read)) = self.news(&news.id).await? else {
+            return Ok(false);
+        };
+        // 「[Opus 5.6] Two passes of this laye at once, its own and a press: the other said it meanwhile.」
+        if said(&news) {
+            return Ok(false);
+        }
+        let before = news.not_yet.remove(self.laye).filter(|one| one.why == why && one.stands(now));
+        let new = before.is_none();
+        news.not_yet.insert(
+            self.laye.into(),
+            NotYet {
+                why: why.into(),
+                since: before.map_or_else(|| stamp(since), |one| one.since),
+                stood: now,
+            },
+        );
+        Ok(self.says_why_not(news, read, now).await? && new)
+    }
+
+    /// 「[Opus 5.6] What this laye said of `news` does not hold any more, and it knows of nothing else yet.」
+    /// 「[Opus 5.6] False when it had said nothing.」
+    pub async fn not_so(&self, news: &News, now: u64) -> Result<bool, String> {
+        if !news.not_yet.contains_key(self.laye) {
+            return Ok(false);
+        }
+        let Some((mut news, read)) = self.news(&news.id).await? else {
+            return Ok(false);
+        };
+        news.not_yet.remove(self.laye);
+        self.says_why_not(news, read, now).await
+    }
+
+    async fn news(&self, id: &str) -> Result<Option<(News, i64)>, String> {
+        let key = format!("{NEWS}{id}");
+        let Some(kv) = self.kept.get(&key).await? else {
+            return Ok(None);
+        };
+        let news: News =
+            serde_json::from_slice(&kv.value).map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
+        Ok(Some((news, kv.mod_revision)))
+    }
+
+    /// 「[Opus 5.6] Keeps `news` with what the layes found, and has its Tasks say that, or, where none finds」
+    /// 「[Opus 5.6] anything, what they said at its release.」
+    async fn says_why_not(&self, mut news: News, read: i64, now: u64) -> Result<bool, String> {
+        news.not_yet.retain(|_, one| one.stands(now));
+        let held = Collected {
+            to: news.to.clone(),
+            did: news.did.clone(),
+            ..Collected::default()
+        };
+        // 「[Opus 5.6] Who sent it reads what every laye found, as on the row: one that writes only its own」
+        // 「[Opus 5.6] would take the other's away.」
+        let says = news
+            .not_with_its_agent(now)
+            .unwrap_or_else(|| say("delivered", &[("agent", &news.to)]));
+        let key = format!("{NEWS}{}", news.id);
+        let mut ops = vec![Op::Put(key.clone(), to_json(&news)?, news.stays(now))];
+        for task in &news.tasks {
+            let one = Said {
+                task: task.clone(),
+                ..Said::default()
+            };
+            ops.push(self.task_now(&one, &held, "TASK_STATE_WORKING", &says).await?);
+        }
+        self.kept.txn(&[(&key, read)], ops).await
     }
 }
 
@@ -2392,7 +2732,7 @@ mod asks {
         assert_eq!(wakes_at(at(ams, 2026, 11, 29, 7, 59), ams), eight);
     }
 
-    // 「[Opus 5.5] Something said at 20:53 waits six hours: 02:53, in the night, so 08:00.」
+    // 「[Opus 5.5] Something said at 20:53 waits eight hours: 04:53, in the night, so 08:00.」
     // 「[Opus 5.5] A time the person held it to is theirs, and stays.」
     #[test]
     fn what_is_collected_in_the_evening_wakes_in_the_morning() {
@@ -2405,7 +2745,7 @@ mod asks {
             }],
             ..Default::default()
         };
-        assert_eq!(c.due_in(None), at(ams, 2026, 11, 29, 2, 53));
+        assert_eq!(c.due_in(None), at(ams, 2026, 11, 29, 4, 53));
         assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 8, 0));
         c.held_until = stamp(at(ams, 2026, 11, 29, 9, 30));
         assert_eq!(c.due_in(Some(ams)), at(ams, 2026, 11, 29, 9, 30));

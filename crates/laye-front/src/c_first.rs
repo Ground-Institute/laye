@@ -8,12 +8,13 @@
 //! 「[Opus 5.5] hands nothing on: what C does not hold it answers with HANDS_ON, and this」
 //! 「[Opus 5.5] laye answers it as it did before.」
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{HeaderMap, Method, Request, StatusCode};
+
+use crate::origin::Origin;
 
 /// 「[Opus 5.5] What C answers with when it holds nothing of what was asked (cflaye/src/lib.rs).」
 pub const HANDS_ON: &str = "x-c-hands-on";
@@ -30,8 +31,7 @@ pub struct Answered {
 
 /// 「[Opus 5.5] C, at its own name.」
 pub struct C {
-    host: String,
-    tls: tokio_rustls::TlsConnector,
+    at: Origin,
 }
 
 /// 「[Opus 5.5] Whether a request is C's to answer first: an admission, a name, what is」
@@ -47,8 +47,12 @@ pub fn asked_of_c(method: &Method, path: &str) -> bool {
             return false;
         }
         let tail: Vec<&str> = parts.collect();
-        if *method == Method::POST && tail == ["message:send"] {
-            return true;
+        if *method == Method::POST {
+            return match tail.as_slice() {
+                ["message:send"] => true,
+                ["tasks", taken] => laye_said::at_c::taken_back(taken).is_some(),
+                _ => false,
+            };
         }
         return *method == Method::GET
             && matches!(tail.as_slice(), ["tasks", id] if !id.is_empty());
@@ -82,24 +86,11 @@ fn answered_by_c(status: StatusCode) -> bool {
 impl C {
     /// 「[Opus 5.5] C at origin, https://c.sbvh.nl.」
     pub fn new(origin: &str) -> Result<Self, String> {
-        let host = origin
-            .strip_prefix("https://")
-            .ok_or_else(|| format!("C is asked over https, and {origin} is not"))?
-            .trim_end_matches('/')
-            .to_string();
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS for C was not set up: {e}"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        if !origin.starts_with("https://") {
+            return Err(format!("C is asked over https, and {origin} is not"));
+        }
         Ok(Self {
-            host,
-            tls: tokio_rustls::TlsConnector::from(Arc::new(config)),
+            at: Origin::new(origin)?,
         })
     }
 
@@ -114,7 +105,7 @@ impl C {
     ) -> Result<Option<Answered>, String> {
         tokio::time::timeout(WAIT, self.asked(method, path_and_query, headers, body))
             .await
-            .map_err(|elapsed| format!("{} did not answer: {elapsed}", self.host))?
+            .map_err(|elapsed| format!("{} did not answer: {elapsed}", self.at.host()))?
     }
 
     async fn asked(
@@ -124,26 +115,7 @@ impl C {
         headers: &HeaderMap,
         body: Bytes,
     ) -> Result<Option<Answered>, String> {
-        let host = self.host.as_str();
-        let tcp = tokio::net::TcpStream::connect((host, 443))
-            .await
-            .map_err(|e| format!("{host} was not reached: {e}"))?;
-        let name = rustls::pki_types::ServerName::try_from(host.to_string())
-            .map_err(|e| format!("{host} is no name: {e}"))?;
-        let tls = self
-            .tls
-            .connect(name, tcp)
-            .await
-            .map_err(|e| format!("TLS with {host} did not begin: {e}"))?;
-        let (mut sender, conn) =
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(tls))
-                .await
-                .map_err(|e| format!("HTTP with {host} did not begin: {e}"))?;
-        tokio::spawn(async move {
-            if let Err(e) = conn.await {
-                eprintln!("laye-front: the connection to C ended: {e}");
-            }
-        });
+        let host = self.at.host();
         let mut req = Request::builder()
             .method(method.clone())
             .uri(path_and_query)
@@ -156,10 +128,7 @@ impl C {
         let req = req
             .body(Full::new(body))
             .map_err(|e| format!("the request to {host} was not made: {e}"))?;
-        let resp = sender
-            .send_request(req)
-            .await
-            .map_err(|e| format!("{host} did not answer: {e}"))?;
+        let resp = self.at.ask(req).await?;
         if resp.headers().contains_key(HANDS_ON) {
             return Ok(None);
         }
@@ -188,19 +157,23 @@ impl C {
         }))
     }
 
+    pub(crate) fn at(&self) -> &Origin {
+        &self.at
+    }
+
     /// 「[Opus 5.5] C's origin, as this laye reaches it.」
     pub fn origin(&self) -> String {
-        format!("https://{}", self.host)
+        self.at.origin().to_string()
     }
 
     // "laye decides who a person is, by one id"
-    /// 「[Opus 5.5] Brings C which User each route reaches, signed by this laye's key. C keeps」
+    /// 「[Opus 5.6] Brings C what is kept here, each by its key, signed by this laye's key. C keeps」
     /// 「[Opus 5.5] each where it holds none yet (cflaye/src/said.rs, Import).」
-    pub async fn bring_routes(
+    pub async fn bring(
         &self,
         key: &laye_me::Keypair,
         did: &str,
-        routes: &std::collections::BTreeMap<String, String>,
+        these: &std::collections::BTreeMap<String, String>,
         now: u64,
     ) -> Result<String, String> {
         let signed = signed_for(key, did, &self.origin(), now)?;
@@ -215,11 +188,32 @@ impl C {
             hyper::header::CONTENT_TYPE,
             hyper::header::HeaderValue::from_static("application/json"),
         );
-        let body = serde_json::to_vec(routes).map_err(|e| e.to_string())?;
-        match self
-            .ask(&Method::POST, "/laye/kept/import", &headers, body.into())
-            .await?
-        {
+        let body = serde_json::to_vec(these).map_err(|e| e.to_string())?;
+        self.handed("/laye/kept/import", &headers, body).await
+    }
+
+    // "and users and login"
+    /// 「[Opus 5.6] Says C whose passkeys sign in there, whole: whoever is not said is out. Answered with」
+    /// 「[Opus 5.6] C's did:key, whose sessions are taken here from then on.」
+    pub async fn let_in(&self, key: &laye_me::Keypair, did: &str, these: &[u8], now: u64) -> Result<String, String> {
+        let signed = signed_for(key, did, &self.origin(), now)?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::AUTHORIZATION,
+            format!("Signed {signed}")
+                .parse()
+                .map_err(|e| format!("the signature is no header: {e}"))?,
+        );
+        let said = self.handed("/laye/kept/let-in", &headers, these.to_vec()).await?;
+        let read: serde_json::Value = serde_json::from_str(&said).map_err(|e| format!("C's answer does not read: {e}"))?;
+        read.get("signs")
+            .and_then(|signs| signs.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| format!("C did not say who signs its sessions: {said}"))
+    }
+
+    async fn handed(&self, path: &str, headers: &HeaderMap, body: Vec<u8>) -> Result<String, String> {
+        match self.ask(&Method::POST, path, headers, body.into()).await? {
             Some(answered) if answered.status == StatusCode::OK => {
                 Ok(String::from_utf8_lossy(&answered.body).into_owned())
             }
@@ -228,7 +222,7 @@ impl C {
                 answered.status,
                 String::from_utf8_lossy(&answered.body)
             )),
-            None => Err("C took no routes: it handed them on".into()),
+            None => Err("C took none of it: it handed them on".into()),
         }
     }
 
@@ -310,6 +304,8 @@ mod tests {
         assert!(asked_of_c(&post, "/i/name"));
         assert!(asked_of_c(&post, "/a2a/Slate/message:send"));
         assert!(asked_of_c(&get, "/a2a/Ada%20Lovelace/tasks/01a1"));
+        assert!(asked_of_c(&post, "/a2a/Slate/tasks/01a1:cancel"));
+        assert!(!asked_of_c(&post, "/a2a/Slate/tasks/01a1"));
         assert!(asked_of_c(&get, "/am/statusline/n-1"));
         assert!(!asked_of_c(&get, "/i/name"));
         assert!(!asked_of_c(&get, "/a2a/Slate/message:send"));
@@ -345,6 +341,6 @@ mod tests {
     #[test]
     fn c_is_asked_over_https_alone() {
         assert!(C::new("http://c.sbvh.nl").is_err());
-        assert_eq!(C::new("https://c.sbvh.nl/").map(|c| c.host).ok().as_deref(), Some("c.sbvh.nl"));
+        assert_eq!(C::new("https://c.sbvh.nl/").map(|c| c.origin()).ok().as_deref(), Some("https://c.sbvh.nl"));
     }
 }

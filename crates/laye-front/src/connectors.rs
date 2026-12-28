@@ -13,7 +13,7 @@ use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::etcd::{Etcd, Op};
+use crate::etcd::{Etcd, Op, Stays};
 use crate::issuer::{self, Laye, Said, form, hash, json, random_hex, refused};
 
 /// A connector, by its client id: its did:key.
@@ -79,6 +79,12 @@ pub struct Client {
     /// 「[Fable 5.2] What its agent is told on initialize, when laye keeps it itself.」
     #[serde(default)]
     pub told: String,
+    // "I just want the root MCP connector to be like clearly root."
+    //
+    /// 「[Opus 5.6] ROOT signs in for it and nobody else, though the node knows it as a connector: it is not the client」
+    /// 「[Opus 5.6] ROOT minted at a node (`root`), which reaches all of that node.」
+    #[serde(default)]
+    pub for_root: bool,
 }
 
 /// 「[Fable 5.2] The ids Claude names itself with, as Anthropic publishes them.」
@@ -94,6 +100,12 @@ pub const OWN: &str = "laye";
 const OWN_IS_TOLD: &str =
     "Laye is your ambassador who manages everything Ground Institute related to you.";
 
+// "what if root had its own, that is not like the one that you would get if you would be invited as a normal person"
+/// 「[Opus 5.6] Where ROOT adds laye: under the address anybody adds it by, so the node serves laye's Signum at both.」
+pub const ROOTS_ADDRESS: &str = "/mcp/laye/root";
+/// 「[Opus 5.6] What the node, and whoever asks `laye_am`, is told ROOT's connector is.」
+pub const ROOTS: &str = "laye-root";
+
 /// 「[Fable 5.2] The client id of this laye's own connector: a did:key nobody holds」
 /// 「[Fable 5.2] the secret of to any use, named after this laye. It is an id and no」
 /// 「[Fable 5.2] credential: who gets a code is laye's sign-in to say.」
@@ -101,6 +113,40 @@ pub fn own_id(laye_did: &str) -> String {
     let seed: [u8; 32] =
         Sha256::digest(format!("laye's own connector, of {laye_did}").as_bytes()).into();
     did_of_seed(seed)
+}
+
+/// 「[Opus 5.6] The same of ROOT's.」
+fn roots_id(laye_did: &str) -> String {
+    let seed: [u8; 32] =
+        Sha256::digest(format!("laye's own connector for ROOT, of {laye_did}").as_bytes()).into();
+    did_of_seed(seed)
+}
+
+/// 「[Opus 5.6] Of laye's own two connectors, the one a journey is for: Claude names itself the same for both, and the」
+/// 「[Opus 5.6] address it was added by says which. Any other client is itself.」
+pub fn added_by(laye: &Laye<'_>, client: Client, asked: &HashMap<String, String>) -> Client {
+    let at_roots = asked.get("resource").is_some_and(|resource| {
+        origin(resource) == origin(laye.issuer) && resource.trim_end_matches('/').ends_with(ROOTS_ADDRESS)
+    });
+    if client.layes && at_roots { as_roots(laye, client) } else { client }
+}
+
+/// 「[Opus 5.6] Of the same two, the one a code or a refresh token was issued to.」
+fn issued_to(laye: &Laye<'_>, client: &Client, did: &str) -> Client {
+    if client.layes && did == roots_id(laye.did) {
+        as_roots(laye, client.clone())
+    } else {
+        client.clone()
+    }
+}
+
+fn as_roots(laye: &Laye<'_>, own: Client) -> Client {
+    Client {
+        did: roots_id(laye.did),
+        label: ROOTS.to_string(),
+        for_root: true,
+        ..own
+    }
 }
 
 // "but, i think i just want to make collected messages into the hands of people, without them needing to do more than getting the MCP connector done"
@@ -114,10 +160,11 @@ pub fn layes_own(laye: &Laye<'_>, id: &str) -> Option<Client> {
         return None;
     }
     let did = own_id(laye.did);
-    if did.is_empty() || (id != did && !CLAUDE_ARRIVES_AS.contains(&id)) {
+    let roots = id == roots_id(laye.did);
+    if did.is_empty() || (id != did && !roots && !CLAUDE_ARRIVES_AS.contains(&id)) {
         return None;
     }
-    Some(Client {
+    let own = Client {
         did,
         label: OWN.to_string(),
         back: CLAUDE_IS_SENT_BACK_TO.to_string(),
@@ -129,7 +176,9 @@ pub fn layes_own(laye: &Laye<'_>, id: &str) -> Option<Client> {
         arrives: true,
         layes: true,
         told: OWN_IS_TOLD.to_string(),
-    })
+        for_root: false,
+    };
+    Some(if roots { as_roots(laye, own) } else { own })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -317,7 +366,7 @@ pub async fn login(
             laye_said::governance::say("is-sent-back-to-and-nowhere-else", &[("label", &client.label.to_string()), ("back", &client.back.to_string())]),
         );
     }
-    if client.root && level != issuer::ROOT {
+    if (client.root || client.for_root) && level != issuer::ROOT {
         return refused(
             403,
             "access_denied",
@@ -337,7 +386,7 @@ pub async fn login(
         return refused(500, "server_error", laye_said::governance::say("the-code-was-not-written", &[]));
     };
     match etcd
-        .txn(&[], vec![Op::Put(format!("{CODES}{}", hash(&code)), value)])
+        .txn(&[], vec![Op::Put(format!("{CODES}{}", hash(&code)), value, Stays::For(CODE_LIFE))])
         .await
     {
         Ok(true) => {}
@@ -486,6 +535,7 @@ async fn by_code(
             laye_said::governance::say("the-code-kept-at-does-not-read", &[("key", &key.to_string())]),
         );
     };
+    let client = &issued_to(laye, client, &held.client);
     let verifier = asked
         .get("code_verifier")
         .map(String::as_str)
@@ -511,7 +561,7 @@ async fn by_code(
         person: held.person.clone(),
         until: laye.now + CAME_LIFE,
     }) {
-        ops.push(Op::Put(format!("{CAME}{}", hash(code)), came));
+        ops.push(Op::Put(format!("{CAME}{}", hash(code)), came, Stays::For(CAME_LIFE)));
     }
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
@@ -555,6 +605,7 @@ async fn by_refresh(
             laye_said::governance::say("the-refresh-token-kept-at-does-not", &[("key", &key.to_string())]),
         ));
     };
+    let client = &issued_to(laye, client, &held.client);
     if held.client != client.did {
         return Answered::Said(refused(
             400,
@@ -595,7 +646,7 @@ async fn by_refresh(
             laye_said::governance::say("the-spent-refresh-token-was-not-written", &[]),
         ));
     };
-    ops.push(Op::Put(key.clone(), value));
+    ops.push(Op::Put(key.clone(), value, Stays::until(held.until, laye.now)));
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
             eprintln!(
@@ -647,8 +698,8 @@ fn issue(
     let refresh_hash = hash(&refresh);
     let mut ops = Vec::new();
     if let (Ok(a), Ok(r)) = (serde_json::to_vec(&access), serde_json::to_vec(&renewed)) {
-        ops.push(Op::Put(format!("{TOKENS}{}", hash(&token)), a));
-        ops.push(Op::Put(format!("{REFRESH}{refresh_hash}"), r));
+        ops.push(Op::Put(format!("{TOKENS}{}", hash(&token)), a, Stays::For(TOKEN_LIFE)));
+        ops.push(Op::Put(format!("{REFRESH}{refresh_hash}"), r, Stays::For(REFRESH_LIFE)));
     }
     let answer = serde_json::json!({
         "access_token": token,
@@ -690,7 +741,7 @@ async fn revoke_after(etcd: &Etcd, mut next: Option<String>, now: u64) -> usize 
             break;
         };
         let ops = vec![
-            Op::Put(key.clone(), value),
+            Op::Put(key.clone(), value, Stays::until(held.until, now)),
             Op::Delete(format!("{TOKENS}{}", held.access)),
         ];
         if let Err(why) = etcd.txn(&[], ops).await {
@@ -702,6 +753,34 @@ async fn revoke_after(etcd: &Etcd, mut next: Option<String>, now: u64) -> usize 
         revoked += 1;
     }
     revoked
+}
+
+// "show if your connector is installed. In my case, the root connector."
+/// 「[Opus 5.6] Whether ROOT's own connector is signed in as one of `routes`: laye holds a refresh token of it that still」
+/// 「[Opus 5.6] lasts. Whoever takes the connector out in Claude tells laye nothing, so it is held until the token ends.」
+pub async fn roots_is_signed_in(etcd: &Etcd, laye: &str, routes: &[String], now: u64) -> Result<bool, String> {
+    let roots = roots_id(laye);
+    Ok(etcd.under(REFRESH).await?.iter().any(|(_, kv)| {
+        serde_json::from_slice::<Refresh>(&kv.value)
+            .is_ok_and(|r| r.client == roots && r.spent.is_none() && r.until > now && routes.contains(&r.person))
+    }))
+}
+
+/// 「[Opus 5.6] Where each code and token of these routes' connectors is kept, to take out with their account.」
+pub async fn kept_of(etcd: &Etcd, routes: &[String]) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    struct Of {
+        person: String,
+    }
+    let mut kept = Vec::new();
+    for under in [CODES, TOKENS, REFRESH, CAME] {
+        for (at, kv) in etcd.under(under).await? {
+            if serde_json::from_slice::<Of>(&kv.value).is_ok_and(|of| routes.contains(&of.person)) {
+                kept.push(at);
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// Who a token is, to the node asking: a token laye issued a node, or one it
