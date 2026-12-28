@@ -32,6 +32,8 @@ pub trait Rows {
     async fn row(&self, key: &str) -> Result<Option<Row>, String>;
     /// 「[Opus 5.5] Every row whose key starts with `prefix`, in key order.」
     async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>, String>;
+    /// 「[Opus 5.6] The first `most` rows whose key comes after `after`, in key order.」
+    async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>, String>;
     async fn put(&self, key: &str, row: Row) -> Result<(), String>;
     async fn delete(&self, key: &str) -> Result<(), String>;
     /// 「[Opus 5.5] The revision the store was last written at; 0 before anything was.」
@@ -130,6 +132,8 @@ impl<R: Rows> Store for &Kept<R> {
 /// 「[Opus 5.5] Where a key is kept in the Durable Object's storage: beside the revision.」
 const KEY: &str = "kept:";
 const REVISION: &str = "revision";
+/// 「[Opus 5.6] Where C keeps how far it is in taking out what is over (Pass).」
+const PASS: &str = "pass";
 
 /// 「[Opus 5.5] A key's value, as the Durable Object's storage holds it.」
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -155,33 +159,79 @@ impl Held {
 /// 「[Opus 5.6] How often C takes out what is over, in milliseconds: an hour.」
 const TAKEN_OUT_EVERY: i64 = 3_600_000;
 
+// "almost c down"
+/// 「[Opus 5.6] The most rows C reads, and so takes out, each time it wakes for it. Cloudflare's free plan」
+/// 「[Opus 5.6] has 5,000,000 rows read and 100,000 written a day, a delete being one written: this is at most」
+/// 「[Opus 5.6] 60,000 a day of each, however much C keeps. Every row each hour was 4,940,000 read.」
+const A_PAGE: usize = 2_500;
+
+/// 「[Opus 5.6] One pass over every row C keeps, a page each time C wakes: how far it is, and what it did.」
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Pass {
+    /// 「[Opus 5.6] The last key read. Empty when the pass is whole: the next begins at the first key.」
+    after: String,
+    pub read: usize,
+    pub out: usize,
+    /// 「[Opus 5.6] Whether it left a row that ends.」
+    ends: bool,
+}
+
+impl Pass {
+    pub fn is_whole(&self) -> bool {
+        self.after.is_empty()
+    }
+}
+
 /// 「[Opus 5.5] The rows in the Durable Object's storage.」
 pub struct InStorage(pub worker::Storage);
 
-/// 「[Opus 5.6] Deletes each row that is over. How many, and whether one is left that ends.」
-async fn without_over<R: Rows>(rows: &R, now: u64) -> Result<(usize, bool), String> {
-    let mut out = 0;
-    let mut ends = false;
-    for (key, row) in rows.rows("").await? {
-        if row.over(now) {
-            rows.delete(&key).await?;
-            out += 1;
-        } else if row.until.is_some() {
-            ends = true;
+/// 「[Opus 5.6] Reads the next page of the pass, and deletes each row of it that is over.」
+async fn without_over<R: Rows>(rows: &R, so_far: Pass, now: u64) -> Result<Pass, String> {
+    let mut pass = if so_far.is_whole() { Pass::default() } else { so_far };
+    let page = rows.page(&pass.after, A_PAGE).await?;
+    let last = page.len() < A_PAGE;
+    for (key, row) in page {
+        match row.until.or_else(|| crate::said::seen_until(&key, &row.value)) {
+            Some(until) if until <= now => {
+                rows.delete(&key).await?;
+                pass.out += 1;
+            }
+            Some(_) => pass.ends = true,
+            None => {}
         }
+        pass.read += 1;
+        pass.after = key;
     }
-    Ok((out, ends))
+    if last {
+        pass.after.clear();
+    }
+    Ok(pass)
 }
 
 impl InStorage {
-    /// 「[Opus 5.6] Takes out every row that is over, and says how many. It is asked for again while a」
-    /// 「[Opus 5.6] row is left that ends, so a C nothing is said to sleeps.」
-    pub async fn take_out_over(&self) -> Result<usize, String> {
-        let (out, ends) = without_over(self, now()).await?;
-        if ends {
+    /// 「[Opus 5.6] Takes out what is over of the next page, and says how far the pass is. It is asked for」
+    /// 「[Opus 5.6] again until the pass is whole, and while a row is left that ends, so a C nothing is said」
+    /// 「[Opus 5.6] to sleeps.」
+    pub async fn take_out_over(&self) -> Result<Pass, String> {
+        let pass = without_over(self, self.pass().await?, now()).await?;
+        self.0
+            .put(PASS, &pass)
+            .await
+            .map_err(|e| format!("how far C is in taking out what is over was not kept: {e}"))?;
+        if pass.ends || !pass.is_whole() {
             self.ask_for_alarm().await?;
         }
-        Ok(out)
+        Ok(pass)
+    }
+
+    /// 「[Opus 5.6] The pass C is in, or the last one when that is whole.」
+    pub async fn pass(&self) -> Result<Pass, String> {
+        let pass: Option<Pass> = self
+            .0
+            .get(PASS)
+            .await
+            .map_err(|e| format!("how far C is in taking out what is over was not read: {e}"))?;
+        Ok(pass.unwrap_or_default())
     }
 
     async fn ask_for_alarm(&self) -> Result<(), String> {
@@ -193,6 +243,28 @@ impl InStorage {
             .set_alarm(TAKEN_OUT_EVERY)
             .await
             .map_err(|e| format!("C was not asked to wake to take out what is over: {e}"))
+    }
+
+    /// 「[Opus 5.6] What storage lists, as rows.」
+    async fn listed(&self, options: worker::ListOptions<'_>, what: &str) -> Result<Vec<(String, Row)>, String> {
+        let listed = self
+            .0
+            .list_with_options(options)
+            .await
+            .map_err(|e| format!("{what} was not read: {e}"))?;
+        let mut rows = Vec::new();
+        for entry in listed.entries() {
+            let pair: js_sys::Array = entry
+                .map_err(|e| format!("{what} was not read: {e:?}"))?
+                .into();
+            let key = pair.get(0).as_string().unwrap_or_default();
+            let held: Held = serde_wasm_bindgen::from_value(pair.get(1))
+                .map_err(|e| format!("{key} does not read: {e}"))?;
+            let key = key.strip_prefix(KEY).unwrap_or(&key).to_string();
+            let row = held.row(&key)?;
+            rows.push((key, row));
+        }
+        Ok(rows)
     }
 }
 
@@ -208,24 +280,18 @@ impl Rows for InStorage {
 
     async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>, String> {
         let at = format!("{KEY}{prefix}");
-        let listed = self
-            .0
-            .list_with_options(worker::ListOptions::new().prefix(&at))
+        self.listed(worker::ListOptions::new().prefix(&at), &format!("what is under {prefix}"))
             .await
-            .map_err(|e| format!("what is under {prefix} was not read: {e}"))?;
-        let mut rows = Vec::new();
-        for entry in listed.entries() {
-            let pair: js_sys::Array = entry
-                .map_err(|e| format!("what is under {prefix} was not read: {e:?}"))?
-                .into();
-            let key = pair.get(0).as_string().unwrap_or_default();
-            let held: Held = serde_wasm_bindgen::from_value(pair.get(1))
-                .map_err(|e| format!("{key} does not read: {e}"))?;
-            let key = key.strip_prefix(KEY).unwrap_or(&key).to_string();
-            let row = held.row(&key)?;
-            rows.push((key, row));
-        }
-        Ok(rows)
+    }
+
+    async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>, String> {
+        // 「[Opus 5.6] Storage starts at a key and not after it: the first key after it is it and a NUL.」
+        let start = if after.is_empty() { KEY.to_string() } else { format!("{KEY}{after}\0") };
+        self.listed(
+            worker::ListOptions::new().prefix(KEY).start(&start).limit(most),
+            &format!("the page after {after:?}"),
+        )
+        .await
     }
 
     async fn put(&self, key: &str, row: Row) -> Result<(), String> {
@@ -284,7 +350,7 @@ pub(crate) mod tests {
     use laye_said::{Op, Stays, Store};
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    use super::{Kept, Row, Rows, now, without_over};
+    use super::{A_PAGE, Kept, Pass, Row, Rows, now, without_over};
 
     /// 「[Opus 5.5] Rows in memory: what the store's own rules are proven against, where」
     /// 「[Opus 5.5] no Durable Object runs.」
@@ -304,6 +370,16 @@ pub(crate) mod tests {
                 .borrow()
                 .iter()
                 .filter(|(k, _)| k.starts_with(prefix))
+                .map(|(k, row)| (k.clone(), row.clone()))
+                .collect())
+        }
+        async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>, String> {
+            Ok(self
+                .rows
+                .borrow()
+                .iter()
+                .filter(|(k, _)| k.as_str() > after)
+                .take(most)
                 .map(|(k, row)| (k.clone(), row.clone()))
                 .collect())
         }
@@ -339,11 +415,36 @@ pub(crate) mod tests {
         assert_eq!(kept.get("/seen/two").await.unwrap().unwrap().value, b"2");
         assert_eq!(kept.under("/seen/").await.unwrap().len(), 1);
         // 「[Opus 5.6] The alarm takes out that one alone, and is asked for again while one is left that ends.」
-        assert_eq!(without_over(&kept.0, now()).await.unwrap(), (1, true));
-        assert_eq!(without_over(&kept.0, now() + 61).await.unwrap(), (1, false));
+        let first = without_over(&kept.0, Pass::default(), now()).await.unwrap();
+        assert_eq!((first.out, first.ends, first.is_whole()), (1, true, true));
+        let next = without_over(&kept.0, first, now() + 61).await.unwrap();
+        assert_eq!((next.out, next.ends, next.is_whole()), (1, false, true));
         // 「[Opus 5.6] It is written as a key nothing is kept at.」
         assert!(kept.txn(&[("/seen/one", 0)], vec![put("/seen/one", "again")]).await.unwrap());
         assert_eq!(kept.get("/seen/one").await.unwrap().unwrap().value, b"again");
+    }
+
+    // "almost c down"
+    // 「[Opus 5.6] However much C keeps, it reads no more than a page each time it wakes, and a signature」
+    // 「[Opus 5.6] kept before rows said how long they stay is taken out by the end its value says.」
+    #[wasm_bindgen_test]
+    async fn no_more_than_a_page_is_read_at_once() {
+        let kept = Kept(Held::default());
+        let mut ops = vec![put("/names/slate", "a"), put("/tasks/1", "b")];
+        ops.extend((0..A_PAGE + 10).map(|n| put(&format!("/seen/{n:08}"), "1796000000")));
+        ops.push(put("/seen/later", &(now() + 60).to_string()));
+        assert!(kept.txn(&[], ops).await.unwrap());
+
+        let first = without_over(&kept.0, Pass::default(), now()).await.unwrap();
+        assert_eq!((first.read, first.out, first.is_whole()), (A_PAGE, A_PAGE - 1, false));
+        let whole = without_over(&kept.0, first, now()).await.unwrap();
+        assert_eq!((whole.read, whole.out), (A_PAGE + 13, A_PAGE + 10));
+        assert!(whole.is_whole() && whole.ends, "the signature that has not ended is left");
+
+        let left: Vec<String> = kept.under("").await.unwrap().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(left, ["/names/slate", "/seen/later", "/tasks/1"]);
+        let again = without_over(&kept.0, whole, now()).await.unwrap();
+        assert_eq!((again.read, again.out), (3, 0), "the next pass begins at the first key");
     }
 
     // "can't we have it work in a way that we dont need to build the same parser twice?"

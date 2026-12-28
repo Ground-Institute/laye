@@ -465,7 +465,7 @@ impl DurableObject for Peer {
     /// 「[Opus 5.6] C wakes to take out what is over. What it could not is said, and Cloudflare asks again.」
     async fn alarm(&self) -> Result<Response> {
         match kept::InStorage(self.state.storage()).take_out_over().await {
-            Ok(out) => Response::ok(format!("{out} taken out")),
+            Ok(pass) => Response::ok(format!("{} read, {} taken out", pass.read, pass.out)),
             Err(why) => {
                 worker::console_error!("cflaye: what is over was not all taken out: {why}");
                 Err(worker::Error::RustError(why))
@@ -485,11 +485,17 @@ impl DurableObject for Peer {
                 Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
             };
             let dial = format!("{}/p2p/{peer}", self.env.var("LISTEN")?);
+            // "nothing you create is a black box"
+            // 「[Opus 5.6] How far C is in taking out what is over (src/kept.rs Pass), or why that was not read.」
+            let over = match kept::InStorage(self.state.storage()).pass().await {
+                Ok(pass) => serde_json::json!({ "read": pass.read, "out": pass.out, "whole": pass.is_whole() }),
+                Err(why) => serde_json::json!({ "error": why }),
+            };
             let held = self.held.borrow();
             let recent = held.as_ref().map(|held| held.recent.borrow().clone()).unwrap_or_default();
             // 「[Opus 5.6] awake: whether the peer is held, which keeps the Durable Object awake with it.」
             return Response::from_json(
-                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "recent": recent }),
+                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "over": over, "recent": recent }),
             );
         }
         if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
