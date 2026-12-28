@@ -3,9 +3,9 @@
 // "the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
 // "and users and login"
 //
-// A passkey is made for one relying party, laye's. The binding that admitted the person is kept
-// beside it, so a sign-in re-verifies it: its signature, its signer still trusted, the account
-// still a root or still let in.
+// 「[Opus 5.6] A passkey is made for one relying party, laye's. The binding that admitted the person is kept」
+// 「[Opus 5.6] beside it, so a sign-in re-verifies it: its signature, its signer still trusted, the account」
+// 「[Opus 5.6] still a root or still let in.」
 
 use std::collections::BTreeMap;
 
@@ -19,56 +19,56 @@ use sha2::{Digest, Sha256};
 
 use crate::{Op, Stays, Store, begun, jwt};
 
-/// Where a passkey is kept, by its credential id in base64url: `/passkeys/<id>`.
+/// 「[Opus 5.6] Where a passkey is kept, by its credential id in base64url: `/passkeys/<id>`.」
 pub const PASSKEYS: &str = "/passkeys/";
-/// How long a ceremony may take, as QNTX allows one (ceremonyTimeout).
+/// 「[Opus 5.6] How long a ceremony may take, as QNTX allows one (ceremonyTimeout).」
 pub const CEREMONY_LIFE: u64 = 300;
-/// How long a person's session lasts.
+/// 「[Opus 5.6] How long a person's session lasts.」
 pub const SESSION_LIFE: u64 = 3600;
-/// How often a sign-in's record is written again when another laye wrote between.
+/// 「[Opus 5.6] How often a sign-in's record is written again when another laye wrote between.」
 const TRIES: usize = 5;
 
-/// COSE algorithms laye takes: EdDSA and ES256.
+/// 「[Opus 5.6] COSE algorithms laye takes: EdDSA and ES256.」
 pub const EDDSA: i64 = -8;
 pub const ES256: i64 = -7;
 
-/// The flags an authenticator sets (WebAuthn §6.1).
+/// 「[Opus 5.6] The flags an authenticator sets (WebAuthn §6.1).」
 const USER_PRESENT: u8 = 0x01;
 const USER_VERIFIED: u8 = 0x04;
 pub const ATTESTED: u8 = 0x40;
 
-/// laye's relying party, and the origins that may ask for its passkeys.
+/// 「[Opus 5.6] laye's relying party, and the origins that may ask for its passkeys.」
 #[derive(Clone, Debug, Deserialize)]
 pub struct PasskeysAt {
-    /// The relying party every passkey is made for: laye.ground.institute.
+    /// 「[Opus 5.6] The relying party every passkey is made for: laye.ground.institute.」
     pub rp_id: String,
-    /// The origins a ceremony may come from: https://laye.ground.institute,
-    /// https://l.sbvh.nl. Those beside the relying party's own are named in
-    /// its /.well-known/webauthn.
+    /// 「[Opus 5.6] The origins a ceremony may come from: https://laye.ground.institute,」
+    /// 「[Opus 5.6] https://l.sbvh.nl. Those beside the relying party's own are named in」
+    /// 「[Opus 5.6] its /.well-known/webauthn.」
     pub origins: Vec<String>,
 }
 
-/// One passkey, as laye keeps it.
+/// 「[Opus 5.6] One passkey, as laye keeps it.」
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Passkey {
-    /// Who it speaks for: the root identity or the invited account.
+    /// 「[Opus 5.6] Who it speaks for: the root identity or the invited account.」
     pub person: String,
-    /// ROOT or USER, as QNTX's levels are.
+    /// 「[Opus 5.6] ROOT or USER, as QNTX's levels are.」
     pub level: String,
-    /// What reached the person, re-verified at each sign-in. None for a root
-    /// that is a did:key, whose signature was the whole proof.
+    /// 「[Opus 5.6] What reached the person, re-verified at each sign-in. None for a root」
+    /// 「[Opus 5.6] that is a did:key, whose signature was the whole proof.」
     #[serde(default)]
     pub binding: Option<SignedBinding>,
-    /// The COSE algorithm the key signs with.
+    /// 「[Opus 5.6] The COSE algorithm the key signs with.」
     pub alg: i64,
-    /// The public key, base64: 32 bytes for EdDSA, 65 (SEC1) for ES256.
+    /// 「[Opus 5.6] The public key, base64: 32 bytes for EdDSA, 65 (SEC1) for ES256.」
     pub public_key: String,
     pub sign_count: u32,
-    /// The keys each device derives from the passkey (the PRF), the enrolling
-    /// one first.
+    /// 「[Opus 5.6] The keys each device derives from the passkey (the PRF), the enrolling」
+    /// 「[Opus 5.6] one first.」
     pub owners: Vec<String>,
     pub rp_id: String,
-    /// The laye that made it.
+    /// 「[Opus 5.6] The laye that made it.」
     pub by: String,
     pub at: u64,
     /// 「[Opus 5.6] What its person is shown as, as the laye that lets them in tells another. Where it is made,」
@@ -77,8 +77,8 @@ pub struct Passkey {
     pub shown: Option<Shown>,
 }
 
-/// What a person is shown as, as the provider showed them when they proved
-/// their account (QNTX `/auth/binding/result`): their name, their picture,
+/// 「[Opus 5.6] What a person is shown as, as the provider showed them when they proved」
+/// 「[Opus 5.6] their account (QNTX `/auth/binding/result`): their name, their picture,」
 /// and the account it came from. 「[Opus 5.6] And the name they said they go by at laye.」
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Shown {
@@ -105,7 +105,7 @@ pub async fn shown_by_passkey<K: Store>(kept: &K, person: &str) -> Result<Shown,
     Ok(Shown::default())
 }
 
-/// What laye answers: a status and its body, and a session to set.
+/// 「[Opus 5.6] What laye answers: a status and its body, and a session to set.」
 pub struct Answer {
     pub status: u16,
     pub body: serde_json::Value,
@@ -120,7 +120,7 @@ pub fn refused(status: u16, why: impl Into<String>) -> Answer {
     }
 }
 
-/// A response's base64url field, decoded.
+/// 「[Opus 5.6] A response's base64url field, decoded.」
 pub fn field(v: &serde_json::Value, path: &[&str]) -> Result<Vec<u8>, String> {
     let mut at = v;
     for name in path {
@@ -136,8 +136,8 @@ pub fn field(v: &serde_json::Value, path: &[&str]) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("{} is not base64url: {e}", path.join(".")))
 }
 
-/// What a ceremony's client data says, held to what laye asked: the kind, a
-/// challenge laye issued, an origin laye takes, not framed by another.
+/// 「[Opus 5.6] What a ceremony's client data says, held to what laye asked: the kind, a」
+/// 「[Opus 5.6] challenge laye issued, an origin laye takes, not framed by another.」
 pub struct ClientData {
     pub challenge: String,
     hash: [u8; 32],
@@ -173,8 +173,8 @@ pub fn client_data(raw: &[u8], kind: &str, origins: &[String]) -> Result<ClientD
     })
 }
 
-/// The authenticator data's head: the relying party it is for, its flags,
-/// its counter.
+/// 「[Opus 5.6] The authenticator data's head: the relying party it is for, its flags,」
+/// 「[Opus 5.6] its counter.」
 pub struct AuthData<'a> {
     rp_id_hash: &'a [u8],
     pub flags: u8,
@@ -200,7 +200,7 @@ pub fn auth_data(raw: &[u8]) -> Result<AuthData<'_>, String> {
     })
 }
 
-/// Whether `signature` is the key's over `message`.
+/// 「[Opus 5.6] Whether `signature` is the key's over `message`.」
 fn verifies(alg: i64, key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     match alg {
         EDDSA => libp2p_identity::ed25519::PublicKey::try_from_bytes(key)
@@ -219,9 +219,9 @@ fn verifies(alg: i64, key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     }
 }
 
-/// The key a device derived from the passkey, proven by its signature over
-/// the challenge as laye sent it (QNTX `verifiedOwnerDID`). None when the
-/// browser offered none.
+/// 「[Opus 5.6] The key a device derived from the passkey, proven by its signature over」
+/// 「[Opus 5.6] the challenge as laye sent it (QNTX `verifiedOwnerDID`). None when the」
+/// 「[Opus 5.6] browser offered none.」
 pub fn owner_of(body: &serde_json::Value, challenge: &str) -> Result<Option<String>, String> {
     let Some(did) = body
         .get("user_did")
@@ -269,11 +269,11 @@ pub fn is_to_one_begun(body: &[u8], at: &PasskeysAt, begun_by: &[String], now: u
     begun::read(&client.challenge, &sign_in(&at.rp_id), begun_by, now).map(|_| ())
 }
 
-/// A sign-in: the passkeys this browser made here, or, where it holds
-/// none, every passkey laye keeps. Each is named with the transports a
-/// platform passkey answers on: Firefox 156 below macOS 26.4 sends a
-/// sign-in whose allow list names neither internal nor hybrid to its
-/// security-key stack (QNTX credentials.go).
+/// 「[Opus 5.6] A sign-in: the passkeys this browser made here, or, where it holds」
+/// 「[Opus 5.6] none, every passkey laye keeps. Each is named with the transports a」
+/// 「[Opus 5.6] platform passkey answers on: Firefox 156 below macOS 26.4 sends a」
+/// 「[Opus 5.6] sign-in whose allow list names neither internal nor hybrid to its」
+/// 「[Opus 5.6] security-key stack (QNTX credentials.go).」
 pub async fn begin<K: Store>(kept: &K, at: &PasskeysAt, key: &Keypair, body: &[u8], now: u64) -> Answer {
     let named = named_in(body);
     let ids = if named.is_empty() {
@@ -325,8 +325,8 @@ pub fn begin_for(ids: &[String], at: &PasskeysAt, key: &Keypair, now: u64) -> An
     }
 }
 
-/// The passkey answered, checked against what laye keeps of it, and what
-/// admitted its person asked again: the passkey as kept, else why not.
+/// 「[Opus 5.6] The passkey answered, checked against what laye keeps of it, and what」
+/// 「[Opus 5.6] admitted its person asked again: the passkey as kept, else why not.」
 /// 「[Opus 5.6] `begun_by` are the layes whose sign-ins are taken here: begun at one, it may end at the」
 /// 「[Opus 5.6] other, so a laye that goes down halfway stops nobody.」
 pub async fn finish<K: Store>(
@@ -372,7 +372,7 @@ pub async fn finish<K: Store>(
         if !verifies(kept.alg, &public_key, &signed, &signature) {
             return Err((401, "the signature is not this passkey's".into()));
         }
-        // §7.2 step 22: a counter that did not advance is a sign it was copied.
+        // 「[Opus 5.6] §7.2 step 22: a counter that did not advance is a sign it was copied.」
         if (auth.sign_count != 0 || kept.sign_count != 0) && auth.sign_count <= kept.sign_count
         {
             return Err((
@@ -382,7 +382,7 @@ pub async fn finish<K: Store>(
         }
         still(&kept).map_err(|why| (403, why))?;
         kept.sign_count = auth.sign_count;
-        // The same passkey on one more device is recorded, not refused.
+        // 「[Opus 5.6] The same passkey on one more device is recorded, not refused.」
         if let Some(owner) = &owner
             && !kept.owners.contains(owner)
         {
@@ -474,7 +474,7 @@ pub fn session_for(kept: &Passkey, laye: &str, key: &Keypair, now: u64, how: &st
     }
 }
 
-/// A person's session: laye's signature naming them, for laye, short-lived.
+/// 「[Opus 5.6] A person's session: laye's signature naming them, for laye, short-lived.」
 fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String, String> {
     session_of(
         &kept.person,
@@ -487,7 +487,7 @@ fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String
     )
 }
 
-/// The cookie a person's session is carried in.
+/// 「[Opus 5.6] The cookie a person's session is carried in.」
 pub const SESSION_COOKIE: &str = "laye_person";
 
 /// 「[Opus 5.6] One cookie of those a request carries, by its name.」
@@ -501,8 +501,8 @@ pub fn cookie(session: Option<&str>) -> String {
     format!("{SESSION_COOKIE}={session}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={lasts}")
 }
 
-/// A session for person at level: what a passkey's yes gets, and what laye's
-/// app gets for its key and the account it is bound to (lib.rs, APP_SESSION).
+/// 「[Opus 5.6] A session for person at level: what a passkey's yes gets, and what laye's」
+/// 「[Opus 5.6] app gets for its key and the account it is bound to (lib.rs, APP_SESSION).」
 /// 「[Opus 5.5] `person` is the id of their User, and `route` is what they came in by.」
 pub fn session_of(
     person: &str,
