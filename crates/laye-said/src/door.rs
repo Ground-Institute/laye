@@ -56,6 +56,19 @@ pub struct Collected {
     pub until: u64,
 }
 
+// "I should be running on my laye, me being myself as my own operator with my own agents."
+/// 「[Opus 5.6] Where a laye sends a person back to, and whose journeys it takes: mycelia's door, and at a」
+/// 「[Opus 5.6] person's own laye that laye's own door, for who is shown to it by another (own.rs).」
+pub struct Doors<'a> {
+    pub to: &'a [String],
+    pub begun_by: &'a [String],
+}
+
+/// 「[Opus 5.6] mycelia's alone.」
+pub fn mycelias() -> Vec<String> {
+    DOORS.map(str::to_string).to_vec()
+}
+
 fn journey(door: &str) -> String {
     format!("journey from {door}")
 }
@@ -67,18 +80,18 @@ pub fn cookie(ticket: Option<&str>) -> String {
 }
 
 /// 「[Opus 5.6] A journey home from `door`: the ticket the browser carries.」
-pub fn open(key: &Keypair, door: &str, now: u64) -> Result<String, String> {
-    if !DOORS.contains(&door) {
+pub fn open(key: &Keypair, to: &[String], door: &str, now: u64) -> Result<String, String> {
+    if !to.iter().any(|one| one == door) {
         return Err(format!("laye sends nobody back to {door:?}"));
     }
     begun::begin(key, &journey(door), JOURNEY, now)
 }
 
 /// 「[Opus 5.6] The door a ticket is for, and what was begun: asked before anything that is kept is.」
-pub fn opened(ticket: &str, begun_by: &[String], now: u64) -> Result<(&'static str, Begun), String> {
+pub fn opened<'a>(ticket: &str, doors: &Doors<'a>, now: u64) -> Result<(&'a str, Begun), String> {
     let mut why = "no journey from a door is open for this browser".to_string();
-    for door in DOORS {
-        match begun::read(ticket, &journey(door), begun_by, now) {
+    for door in doors.to {
+        match begun::read(ticket, &journey(door), doors.begun_by, now) {
             Ok(begun) => return Ok((door, begun)),
             Err(not) => why = not,
         }
@@ -91,13 +104,13 @@ pub fn opened(ticket: &str, begun_by: &[String], now: u64) -> Result<(&'static s
 pub async fn send<K: Store>(
     kept: &K,
     ticket: &str,
-    begun_by: &[String],
+    doors: &Doors<'_>,
     who: &Who,
     laye: &str,
     key: &Keypair,
     now: u64,
 ) -> Result<String, (u16, String)> {
-    let (door, begun) = opened(ticket, begun_by, now).map_err(|why| (404, why))?;
+    let (door, begun) = opened(ticket, doors, now).map_err(|why| (404, why))?;
     let until = now + LIFE;
     let token = jwt::sign(
         key,
@@ -129,10 +142,10 @@ pub async fn collect<K: Store>(
     kept: &K,
     ticket: &str,
     door: &str,
-    begun_by: &[String],
+    doors: &Doors<'_>,
     now: u64,
 ) -> Result<Collected, (u16, String)> {
-    let (its, begun) = opened(ticket, begun_by, now).map_err(|why| (404, why))?;
+    let (its, begun) = opened(ticket, doors, now).map_err(|why| (404, why))?;
     if its != door {
         return Err((401, format!("this ticket's session is not {door:?}'s")));
     }
@@ -168,39 +181,41 @@ mod tests {
     #[test]
     fn a_door_collects_the_session_once_and_it_opens_what_is_collected_alone() {
         let (key, held) = (laye_me::fresh(), Held::default());
-        let (laye, by) = (did(&key), [did(&key)]);
-        let ticket = open(&key, DOOR, NOW).unwrap();
-        let none = done(collect(&held, &ticket, DOOR, &by, NOW)).unwrap_err();
+        let (laye, by, to) = (did(&key), [did(&key)], mycelias());
+        let doors = Doors { to: &to, begun_by: &by };
+        let ticket = open(&key, &mycelias(), DOOR, NOW).unwrap();
+        let none = done(collect(&held, &ticket, DOOR, &doors, NOW)).unwrap_err();
         assert_eq!(none.0, 404, "nobody signed in yet");
-        let to = done(send(&held, &ticket, &by, &signed_in(), &laye, &key, NOW + 60)).unwrap();
+        let to = done(send(&held, &ticket, &doors, &signed_in(), &laye, &key, NOW + 60)).unwrap();
         assert_eq!(to, format!("{DOOR}?home={ticket}"));
 
-        assert_eq!(done(collect(&held, &ticket, "mycelia://other", &by, NOW + 61)).unwrap_err().0, 401);
-        let got = done(collect(&held, &ticket, DOOR, &by, NOW + 70)).unwrap();
+        assert_eq!(done(collect(&held, &ticket, "mycelia://other", &doors, NOW + 61)).unwrap_err().0, 401);
+        let got = done(collect(&held, &ticket, DOOR, &doors, NOW + 70)).unwrap();
         assert_eq!((got.person.as_str(), got.until), ("github:1", NOW + 60 + LIFE));
         assert_eq!(sessions::door_who(&got.token, &laye, NOW + 60 + LIFE - 1).unwrap().person, "sbvh");
         assert!(sessions::door_who(&got.token, &laye, NOW + 60 + LIFE).is_err(), "a door's session ends");
         assert!(sessions::who(&got.token, &laye, NOW + 70).is_err(), "a door's session is no passkey session");
 
-        assert!(done(collect(&held, &ticket, DOOR, &by, NOW + 71)).is_err(), "a ticket is spent once");
-        assert!(done(send(&held, &ticket, &by, &signed_in(), &laye, &key, NOW + 72)).is_err(), "and sent once");
+        assert!(done(collect(&held, &ticket, DOOR, &doors, NOW + 71)).is_err(), "a ticket is spent once");
+        assert!(done(send(&held, &ticket, &doors, &signed_in(), &laye, &key, NOW + 72)).is_err(), "and sent once");
     }
 
     #[test]
     fn laye_sends_nobody_to_a_door_it_does_not_know_nor_late() {
         let (key, other, held) = (laye_me::fresh(), laye_me::fresh(), Held::default());
-        let (laye, by) = (did(&key), [did(&key)]);
-        assert!(open(&key, "https://elsewhere.example", NOW).is_err());
-        let ticket = open(&key, DOOR, NOW).unwrap();
-        let late = done(send(&held, &ticket, &by, &signed_in(), &laye, &key, NOW + JOURNEY));
+        let (laye, by, to) = (did(&key), [did(&key)], mycelias());
+        let doors = Doors { to: &to, begun_by: &by };
+        assert!(open(&key, &mycelias(), "https://elsewhere.example", NOW).is_err());
+        let ticket = open(&key, &mycelias(), DOOR, NOW).unwrap();
+        let late = done(send(&held, &ticket, &doors, &signed_in(), &laye, &key, NOW + JOURNEY));
         assert_eq!(late.unwrap_err().0, 404, "a journey waits ten minutes");
-        done(send(&held, &ticket, &by, &signed_in(), &laye, &key, NOW + 10)).unwrap();
-        assert!(done(collect(&held, &ticket, DOOR, &by, NOW + JOURNEY)).is_err(), "and so does what is held");
+        done(send(&held, &ticket, &doors, &signed_in(), &laye, &key, NOW + 10)).unwrap();
+        assert!(done(collect(&held, &ticket, DOOR, &doors, NOW + JOURNEY)).is_err(), "and so does what is held");
 
-        let made_up = open(&other, DOOR, NOW).unwrap();
-        assert_eq!(done(send(&held, &made_up, &by, &signed_in(), &laye, &key, NOW)).unwrap_err().0, 404);
-        assert!(opened("", &by, NOW).is_err());
+        let made_up = open(&other, &mycelias(), DOOR, NOW).unwrap();
+        assert_eq!(done(send(&held, &made_up, &doors, &signed_in(), &laye, &key, NOW)).unwrap_err().0, 404);
+        assert!(opened("", &doors, NOW).is_err());
         let sign_in = begun::begin(&key, "sign-in for laye.ground.institute", JOURNEY, NOW).unwrap();
-        assert!(opened(&sign_in, &by, NOW).is_err(), "a sign-in is no journey");
+        assert!(opened(&sign_in, &doors, NOW).is_err(), "a sign-in is no journey");
     }
 }

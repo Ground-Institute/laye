@@ -277,17 +277,27 @@ pub fn is_to_one_begun(body: &[u8], at: &PasskeysAt, begun_by: &[String], now: u
 pub async fn begin<K: Store>(kept: &K, at: &PasskeysAt, key: &Keypair, body: &[u8], now: u64) -> Answer {
     let named = named_in(body);
     let ids = if named.is_empty() {
-        match kept.under(PASSKEYS).await {
-            Ok(all) => all
-                .into_iter()
-                .filter_map(|(key, _)| key.strip_prefix(PASSKEYS).map(str::to_string))
-                .collect(),
+        match of_party(kept, &at.rp_id).await {
+            Ok(ids) => ids,
             Err(why) => return refused(503, why),
         }
     } else {
         named
     };
     begin_for(&ids, at, key, now)
+}
+
+/// 「[Opus 5.6] The passkeys kept for one relying party: a person's own laye keeps its own beside those of the」
+/// 「[Opus 5.6] laye it is asked through.」
+async fn of_party<K: Store>(kept: &K, rp_id: &str) -> Result<Vec<String>, String> {
+    let mut ids = Vec::new();
+    for (key, kv) in kept.under(PASSKEYS).await? {
+        let passkey: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+        if passkey.rp_id == rp_id {
+            ids.push(key.strip_prefix(PASSKEYS).unwrap_or(&key).to_string());
+        }
+    }
+    Ok(ids)
 }
 
 /// 「[Opus 5.6] The passkeys this browser says it made. Named, a sign-in begins without what is kept being」
@@ -366,6 +376,9 @@ pub async fn finish<K: Store>(
         };
         let mut kept: Passkey = serde_json::from_slice(&held.value)
             .map_err(|e| (500, format!("the passkey kept at {at} does not read: {e}")))?;
+        if kept.rp_id != relying.rp_id {
+            return Err((401, format!("this passkey is {}'s, and not {}'s", kept.rp_id, relying.rp_id)));
+        }
         let public_key = B64
             .decode(&kept.public_key)
             .map_err(|e| (500, format!("the key kept at {at} is not base64: {e}")))?;
@@ -413,13 +426,25 @@ pub async fn finish<K: Store>(
 /// 「[Opus 5.6] The laye that lets people in says them whole, so whoever it lets in no longer is out here」
 /// 「[Opus 5.6] too. What a passkey counted here, and on which devices it answered, stays. How many came and」
 /// 「[Opus 5.6] how many went.」
-pub async fn only_these<K: Store>(kept: &K, these: &BTreeMap<String, Passkey>) -> Result<(usize, usize), String> {
+///
+/// 「[Opus 5.6] What this laye made for its own name (`own`) is not theirs to say: it stays, and one said to be」
+/// 「[Opus 5.6] for that name is refused.」
+pub async fn only_these<K: Store>(kept: &K, own: Option<&str>, these: &BTreeMap<String, Passkey>) -> Result<(usize, usize), String> {
     // 「[Opus 5.6] A laye that read none of its own does not say that nobody is let in.」
     if these.is_empty() {
         return Err("no passkey was said, and who signs in here stays as it was".into());
     }
+    if let Some(own) = own.filter(|own| these.values().any(|one| one.rp_id == *own)) {
+        return Err(format!("who signs in at {own} is said by {own} alone"));
+    }
     for _ in 0..TRIES {
-        let held = kept.under(PASSKEYS).await?;
+        let mut held = Vec::new();
+        for (key, kv) in kept.under(PASSKEYS).await? {
+            let was: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+            if own != Some(was.rp_id.as_str()) {
+                held.push((key, kv));
+            }
+        }
         let mut unchanged: Vec<(&str, i64)> = held.iter().map(|(key, kv)| (key.as_str(), kv.mod_revision)).collect();
         let mut ops = Vec::new();
         let (mut came, mut went) = (0, 0);
@@ -644,17 +669,17 @@ mod tests {
         assert!(done(held.txn(&[], vec![put])).unwrap());
 
         let both = BTreeMap::from([(id.clone(), said.clone()), ("two".into(), said.clone())]);
-        assert_eq!(done(only_these(&held, &both)).unwrap(), (1, 0));
+        assert_eq!(done(only_these(&held, None, &both)).unwrap(), (1, 0));
         let now: Passkey = serde_json::from_slice(&done(held.get(&format!("{PASSKEYS}{id}"))).unwrap().unwrap().value).unwrap();
         assert_eq!((now.sign_count, now.owners.len()), (7, 1));
         let before = held.0.borrow().0;
-        assert_eq!(done(only_these(&held, &both)).unwrap(), (0, 0));
+        assert_eq!(done(only_these(&held, None, &both)).unwrap(), (0, 0));
         assert_eq!(held.0.borrow().0, before, "the same said again was written again");
 
         let body = answers(&passkey, &begun(&held, &c));
-        assert_eq!(done(only_these(&held, &BTreeMap::from([("two".into(), said)]))).unwrap(), (0, 1));
+        assert_eq!(done(only_these(&held, None, &BTreeMap::from([("two".into(), said)]))).unwrap(), (0, 1));
         assert_eq!(finished(&held, &[&c], &body, NOW + 1).unwrap_err().0, 401);
-        assert!(done(only_these(&held, &BTreeMap::new())).is_err(), "nobody said is nobody let in");
+        assert!(done(only_these(&held, None, &BTreeMap::new())).is_err(), "nobody said is nobody let in");
         assert_eq!(done(held.under(PASSKEYS)).unwrap().len(), 1);
     }
 
