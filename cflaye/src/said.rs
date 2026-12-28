@@ -1203,6 +1203,8 @@ mod tests {
                 route: person.into(),
                 level: "USER".into(),
                 until: NOW + 600,
+                key: String::new(),
+                at: 0,
             };
             let Answer::Said(200, shown) =
                 person_answer(&held, Asked::Collected, &who, b"", NOW).await

@@ -1,55 +1,72 @@
 // "for the Laye root console, I did check it out. And I think it gets a go."
+// "So yeah, I think we need to like just go for this essentially."
 //
-// 「[Opus 5.6] What the person who administers laye sees: the word, the card joined, and in it the invitations, each with its QR code; the」
-// 「[Opus 5.6] menu under it all. As agreed on the artifact (https://claude.ai/artifact/QkbYbreY5KfL6CVzFzuL4x), its numbers in locked.ts and」
-// 「[Opus 5.6] its look in root.css. The card, the level in it, the swipe out of each and the menu are teranos/elements'.」
+// 「[Opus 5.6] What somebody sees in laye: the word, and for the person who administers laye the card joined, with the invitations in it, each」
+// 「[Opus 5.6] with its QR code; the menu under it all, with their picture, which leads to the you page (you.ts). Somebody who is not signed in」
+// 「[Opus 5.6] sees the word and each way to sign in. As agreed on the artifact (https://claude.ai/artifact/XUczEkA8N7Nyiwzh2ziykV), its numbers」
+// 「[Opus 5.6] in locked.ts and its look in root.css. The card, the levels, the swipe out of each, the menu, the rows and the tables are elements'.」
 
-import { cardFrom, deeper, gapAt, menuFrom, pressFrom, sizeText } from '@teranos/elements';
+import { cardFrom, deeper, gapAt, menuFrom, sizeText } from '@teranos/elements';
 import qrcode from 'qrcode-generator';
 import { joinedByDay, rows, type Invitation } from './invitations';
 import { LOCKED, wearLocked } from './locked';
-import { mistIn } from './mist';
+import { createTable, drawn, el, fades, mark, ms, pressed, rowsOf, square } from './made';
+import { mistIn, type Mist } from './mist';
+import { picture, youPage, type You, type Yours } from './you';
 
-export type Root = {
-  /** 「[Opus 5.6] Every invitation laye holds. Undefined where laye did not say: what it said instead is shown already.」 */
+/** 「[Opus 5.6] What only the person who administers laye asks of it. Undefined where laye did not say: what it said instead is shown already.」 */
+export type Roots = {
+  /** 「[Opus 5.6] Every invitation laye holds.」 */
   all(): Promise<Invitation[] | undefined>;
-  /** 「[Opus 5.6] One more, for one person. Undefined as above.」 */
+  /** 「[Opus 5.6] One more, for one person.」 */
   make(): Promise<Invitation | undefined>;
-  /** 「[Opus 5.6] The person's own picture, as Google gave it.」 */
-  picture?: string;
-  failed(doing: string, error: unknown): void;
 };
 
-const SVG = 'http://www.w3.org/2000/svg';
-const ms = 1000 * LOCKED.slide;
+export type Person = Yours & { roots?: Roots };
 
-function el(tag: string, kind = '', text?: string): HTMLElement {
-  const made = document.createElement(tag);
-  if (kind) made.className = kind;
-  if (text !== undefined) made.textContent = text;
-  return made;
+/** 「[Opus 5.6] What stands on the screen, and takes it away again.」 */
+export type Stands = { gone(): Promise<void> };
+
+/** 「[Opus 5.6] The dark is one for as long as the app is open, and holds its lines back around the word that stands.」 */
+let dark: { canvas: HTMLCanvasElement; mist: Mist } | null = null;
+let word: HTMLElement;
+
+function screen(failed: Yours['failed']): { home: HTMLElement; dark: { canvas: HTMLCanvasElement; mist: Mist } } {
+  const home = el('section', 'root');
+  word = el('h1', 'word', 'laye');
+  home.append(word);
+  if (!dark) {
+    wearLocked(document.documentElement.style);
+    const canvas = el('canvas', 'dark');
+    canvas.setAttribute('aria-hidden', 'true');
+    document.body.prepend(canvas);
+    document.documentElement.classList.add('is-root');
+    // 「[Opus 5.6] The light rests where it does on the artifact: at the top, in the middle, under the word.」
+    dark = { canvas, mist: mistIn(canvas, () => ({ x: window.innerWidth / 2 + 0.5, y: 58.5 }), () => [word], (e) => { failed('drawing the mist', e); }) };
+  }
+  dark.canvas.after(home);
+  return { home, dark };
 }
 
-function drawn(tag: string, says: { [name: string]: string | number }): SVGElement {
-  const made = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(says)) made.setAttribute(name, String(value));
-  return made;
+async function leaves(home: HTMLElement): Promise<void> {
+  await fades(home, 1, 0, ms);
+  home.remove();
 }
 
-const DRAWN = {
-  // "we need like some kind of a QR code pictogram" 「[Opus 5.6] Lucide's qr-code (https://lucide.dev, ISC), as one path.」
-  qr: 'M4 3h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM17 3h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM4 16h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1zM21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1',
-  send: 'M12 15V3M7.5 7.5 12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
-  copy: 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
-};
+export type Way = { id: string; label: string; does: () => void };
 
-/** "The top left button will be a square button." 「[Opus 5.6] A square press of elements', wearing a line drawing.」 */
-function square(drawing: keyof typeof DRAWN, title: string, does: () => void | Promise<void>): HTMLElement {
-  const mark = drawn('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }) as SVGSVGElement;
-  mark.append(drawn('path', { d: DRAWN[drawing] }));
-  const place = el('div', 'square');
-  place.append(pressFrom({ id: `laye-${drawing}`, title, square: true, mark, does }).element);
-  return place;
+/** 「[Opus 5.6] Somebody who is not signed in: laye's name, and each way in.」 */
+export function doorStands(ways: readonly Way[], failed: Yours['failed']): Stands {
+  const { home } = screen(failed);
+  const list = rowsOf(() => ways.length, (it) => [it.card(ways.map(({ id, label, does }) => {
+    const row = pressed(it.set(`Sign in with ${label}`, ''), `Sign in with ${label}`, does);
+    row.firstElementChild!.prepend(...mark(id));
+    return row;
+  }))]);
+  home.classList.add('door');
+  home.append(list.host);
+  list.draw();
+  return { gone: () => leaves(home) };
 }
 
 // 「[Opus 5.6] The bars are one drawing, in the room the card has for them; on the screen the same drawing is wider.」
@@ -88,49 +105,33 @@ function invitation(link: string, fresh: boolean): HTMLElement {
   return page;
 }
 
-/** 「[Opus 5.6] The menu's head: the person's own picture, from Google, as QNTX-Web has it.」 */
-function who(picture?: string): HTMLElement {
-  const head = el('div');
-  if (picture) {
-    const img = document.createElement('img');
-    Object.assign(img, { className: 'who', src: picture, alt: 'you', referrerPolicy: 'no-referrer' });
-    head.append(img);
-  }
-  return head;
-}
 
-/** 「[Opus 5.6] Draws the root's screens over the page, once laye said its invitations. True where they stand.」 */
-export async function rootStands(root: Root): Promise<boolean> {
-  let all = await root.all();
-  if (!all) return false;
-
-  wearLocked(document.documentElement.style);
-  const dark = document.createElement('canvas'), home = el('section', 'root'), word = el('h1', 'word', 'laye');
-  dark.className = 'dark';
-  dark.setAttribute('aria-hidden', 'true');
-  home.append(word);
-
+/** 「[Opus 5.6] The card joined, and the invitations in it.」 */
+function joinedCard(home: HTMLElement, first: Invitation[], roots: Roots, mist: Mist, failed: Yours['failed']) {
+  let all = first;
   const chart = drawn('svg', { class: 'bars', preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Who joined on each of the last 20 days' });
-  const list = el('div', 'list');
+  // "the like first row isn't like really explaining what is like in it? It's not a table."
+  const list = rowsOf(() => rows(all), (it) => {
+    const each = rows(all), table = createTable('invitations', ['invitation', 'status'], each.map(({ number, says, link }) => (
+      { id: number, cells: [number, says], ...(link ? { onPress: () => { into(link, false); } } : {}) }
+    )));
+    for (const { number, link } of each) if (link) {
+      const row = table.querySelector<HTMLElement>(`tbody tr[data-id="${number}"]`)!;
+      row.tabIndex = 0;
+      row.setAttribute('aria-label', `Invitation ${number}, not claimed: show its QR code`);
+      row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') into(link, false); });
+    }
+    return each.length ? [it.card([table])] : [];
+  });
   const show = () => {
-    bars(chart, joinedByDay(all!, new Date()));
-    list.replaceChildren(...rows(all!).map(({ number, says, link }) => {
-      const row = el(link ? 'button' : 'div', 'inv');
-      gapAt(row, 'lg');
-      sizeText(row, 'lg');
-      row.append(el('span', 'n', number), el('span', '', says));
-      if (link) {
-        (row as HTMLButtonElement).type = 'button';
-        row.dataset.ownBox = '';
-        row.addEventListener('click', () => into(link, false));
-      }
-      return row;
-    }));
+    bars(chart, joinedByDay(all, new Date()));
+    list.draw();
   };
   const again = async () => {
-    const now = await root.all();
+    const now = await roots.all();
     if (now) { all = now; show(); }
   };
+  const reads = () => { again().catch((e) => { failed('reading the invitations again', e); }); };
 
   const card = cardFrom({
     id: 'joined', title: 'joined', className: 'card', ms,
@@ -143,15 +144,15 @@ export async function rootStands(root: Root): Promise<boolean> {
     },
     renderContent: () => {
       const held = el('div', 'held'), making = square('qr', 'Make an invitation', async () => {
-        const made = await root.make();
+        const made = await roots.make();
         if (!made?.link) return;
-        all = [...all!, made];
+        all = [...all, made];
         mist.pressed(1600);
         into(made.link, true);
         setTimeout(show, ms);   // 「[Opus 5.6] It stands in the list once the list is out of sight.」
       });
       making.classList.add('making');
-      held.append(making, list);
+      held.append(making, list.host);
       return held;
     },
   });
@@ -159,20 +160,55 @@ export async function rootStands(root: Root): Promise<boolean> {
   let grown = 0;
   card.onGrown((part) => {
     // 「[Opus 5.6] Nobody is told when one is claimed: it is seen the next time the list is opened, so it is read again then.」
-    if (grown === 0 && part > 0) again().catch((e) => root.failed('reading the invitations again', e));
+    if (grown === 0 && part > 0) reads();
     grown = part;
     home.style.opacity = String(1 - part);
   });
   show();
   home.append(card.element);
-  document.body.prepend(dark, home);
-  document.documentElement.classList.add('is-root');
-  menuFrom({ id: 'menu', label: 'the menu', className: 'menu', head: who(root.picture), rows: [] });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') again().catch((e) => root.failed('reading the invitations again', e));
-  });
+  return { reads };
+}
 
-  // 「[Opus 5.6] The light rests where it does on the artifact: at the top, in the middle, under the word.」
-  const mist = mistIn(dark, () => ({ x: window.innerWidth / 2 + 0.5, y: 58.5 }), () => [word], (e) => root.failed('drawing the mist', e));
-  return true;
+/** 「[Opus 5.6] Whoever laye let in: their screens, over the page. Undefined where laye did not say who they are, or, to a root, its」 
+ *  「[Opus 5.6] invitations.」 */
+export async function personStands(person: Person): Promise<Stands | undefined> {
+  const [you, all] = await Promise.all([person.you(), person.roots?.all()]);
+  if (!you || (person.roots && !all)) return undefined;
+
+  const { home, dark: { canvas, mist } } = screen(person.failed);
+  const joined = person.roots && all ? joinedCard(home, all, person.roots, mist, person.failed) : undefined;
+
+  // "a tiny green dot by your picture" "if it is not connected yet, it's like a tiny red dot." "Top right from your profile picture."
+  const head = el('div'), press = el('button', 'you-press'), dot = el('span', 'tiny');
+  press.type = 'button';
+  press.dataset.ownBox = '';
+  press.setAttribute('aria-label', 'you');
+  const wears = (now: You) => {
+    press.replaceChildren(picture(now.picture), ...(now.connector === null ? [] : [dot]));
+    dot.classList.toggle('green', now.connector === true);
+  };
+  wears(you);
+  const page = youPage(home, you, {
+    ...person,
+    async you() {
+      const now = await person.you();
+      if (now) wears(now);
+      return now;
+    },
+  }, [canvas, home]);
+  head.append(press);
+  const menu = menuFrom({ id: 'menu', label: 'the menu', className: 'menu', head, rows: [] });
+  press.addEventListener('click', () => { menu.shut(); page.opens(); });
+
+  const seen = () => { if (document.visibilityState === 'visible') joined?.reads(); };
+  document.addEventListener('visibilitychange', seen);
+  return {
+    async gone() {
+      document.removeEventListener('visibilitychange', seen);
+      menu.gone();
+      await fades(home, 1, 0, ms);
+      await page.shuts();
+      home.remove();
+    },
+  };
 }

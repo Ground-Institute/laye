@@ -23,6 +23,9 @@ pub struct Who {
     pub route: String,
     pub level: String,
     pub until: u64,
+    /// 「[Opus 5.6] The key that signed in, empty where the session does not say one, and when it was issued.」
+    pub key: String,
+    pub at: u64,
 }
 
 /// 「[Opus 5.5] Who a passkey session is, when `laye` issued it and it still lasts.」
@@ -37,6 +40,17 @@ pub fn door_who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
     read_who(token)
 }
 
+// "a user is allowed to log out a session from there"
+/// 「[Opus 5.6] The id of a session a key signed in for: the key, and what makes the session one of its own.」
+pub fn named_by(key: &str, fresh: &str) -> String {
+    if key.is_empty() { fresh.to_string() } else { format!("{key}/{fresh}") }
+}
+
+/// 「[Opus 5.6] The key a session's id names, empty where it names none.」
+fn by_key(jti: &str) -> &str {
+    jti.split_once('/').map_or("", |(key, _)| key)
+}
+
 fn read_who(token: &str) -> Result<Who, String> {
     let claims = jwt::read(token).map_err(|e| crate::governance::say("the-session-does-not-verify", &[("error", &e.to_string())]))?;
     let route = if claims.route.is_empty() {
@@ -49,6 +63,8 @@ fn read_who(token: &str) -> Result<Who, String> {
         route,
         level: claims.label,
         until: claims.exp,
+        key: by_key(&claims.jti).to_string(),
+        at: claims.iat,
     })
 }
 

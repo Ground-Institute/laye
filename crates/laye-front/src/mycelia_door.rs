@@ -178,6 +178,8 @@ mod tests {
             route: "did:key:zPerson".into(),
             level: level.into(),
             until: 0,
+            key: String::new(),
+            at: 0,
         }
     }
 

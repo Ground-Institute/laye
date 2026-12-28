@@ -17,6 +17,7 @@ use laye_me::SignedBinding;
 
 use crate::invitations::{Account, Admitted, Invitation, Invitations};
 use crate::roots::Roots;
+use crate::you::Out;
 use crate::{door, jwt};
 
 /// A node that logs its people in at laye: its did:key, and where they are
@@ -153,6 +154,8 @@ pub(crate) struct Laye<'a> {
     pub signers: &'a [String],
     pub issued: &'a Issued,
     pub invitations: &'a Invitations,
+    /// 「[Opus 5.6] What was logged out, and when (you.rs).」
+    pub out: &'a Out,
     /// Where an account proves itself: the provider ceremony's origin.
     pub ceremony: &'a str,
     /// 「[Fable 5.2] The node this laye stands in front of, by its did:key.」
@@ -476,6 +479,7 @@ impl Laye<'_> {
             return Err((401, laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[])));
         }
         let vouched = door::vouched(presented, self.signers).map_err(|why| (403, why))?;
+        self.out.lets_in(presented, self.signers).map_err(|why| (403, why))?;
         if self.roots.holds(&presented.did) {
             return Ok((presented.did.clone(), ROOT, None));
         }
@@ -553,7 +557,11 @@ impl Laye<'_> {
     pub(crate) fn held(&self, node: &str, token: &str) -> Option<Said> {
         let tokens = self.issued.tokens.lock().unwrap_or_else(|p| p.into_inner());
         let held = tokens.get(&hash(token))?;
-        if held.until <= self.now || held.node != node || !self.still_as(&held.identity, held.level)
+        let issued = held.until.saturating_sub(TOKEN_LIFE);
+        if held.until <= self.now
+            || held.node != node
+            || !self.still_as(&held.identity, held.level)
+            || self.out.since(&held.did, &held.identity, issued)
         {
             return None;
         }
@@ -573,7 +581,8 @@ impl Laye<'_> {
     }
 
     /// Who a login is: a root, or the account an invitation lets in.
-    fn who_logs_in(&self, presented: &door::Login) -> Result<(String, &'static str), String> {
+    pub(crate) fn who_logs_in(&self, presented: &door::Login) -> Result<(String, &'static str), String> {
+        self.out.lets_in(presented, self.signers)?;
         if let Ok(root) = door::admitted_as(presented, self.roots, self.signers) {
             return Ok((root, ROOT));
         }
