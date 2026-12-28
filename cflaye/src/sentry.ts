@@ -268,6 +268,9 @@ async function answer(request: Request, env: Env): Promise<Response> {
   // 「[Fable 5.2] At laye's own name C stands in front: what it does not answer itself」
   // 「[Fable 5.2] goes on, as it came, to the laye that name's record points at.」
   const peer = env.PEER.get(env.PEER.idFromName(env.NAME));
+  // 「[Opus 5.6] At C's own name too: there it is asked by the CFLaye in front of it (src/front.ts inTurn).」
+  const signsIn = AtC.at_c(request.method, url.pathname) ? await signingIn(request, env, url) : null;
+  if (signsIn) return signsIn;
   if (handedOn(url, env.LAYE)) {
     const here: Asks = (asked) => peer.fetch(asked);
     const { NEXT, NEXT_AT } = env;
@@ -294,8 +297,6 @@ async function answer(request: Request, env: Env): Promise<Response> {
     // 「[Opus 5.5] hold goes on as it came, its body read once by C and once there.」
     if (AtC.at_c(request.method, url.pathname)) {
       const asIt = request.clone();
-      const signsIn = await signingIn(request, env, url);
-      if (signsIn) return signsIn;
       const once = remembersNotHeld(url, request.method);
       if (once && notHeld.has(url.href)) return fetch(handedOnByC(asIt));
       const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));

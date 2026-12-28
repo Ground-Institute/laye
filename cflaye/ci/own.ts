@@ -180,8 +180,8 @@ try {
   const atC = await finish(answer, 200);
   await ask("what waits, by the session C signed", "/laye/collected", { headers: { Authorization: `Bearer ${atC}` } });
   // "kept. kept bro, i want to put my finger on, and then not have to thing about it anymore"
-  const at = async (path: string, want: number, cookies = "", method = "GET") => {
-    const headers = { Host: LAYE, ...(cookies ? { Cookie: cookies } : {}) };
+  const at = async (path: string, want: number, cookies = "", method = "GET", host = LAYE) => {
+    const headers = { Host: host, ...(cookies ? { Cookie: cookies } : {}) };
     const answered = await fetch(`http://localhost:${PORT}${path}`, { method, headers, redirect: "manual" });
     const body = await answered.text();
     console.log(`${method} ${path.slice(0, 40)}: ${answered.status} ${body.slice(0, 160)}`);
@@ -191,6 +191,10 @@ try {
   const door = encodeURIComponent("mycelia://door");
   await at(`/laye/door/home?door=${encodeURIComponent("https://elsewhere.example")}`, 401);
   const journey = await at(`/laye/door/home?door=${door}`, 302);
+  // 「[Opus 5.6] The CFLaye at laye's name asks C at C's own, and is answered the same.」
+  const next = await at(`/laye/door/home?door=${door}`, 302, "", "GET", "c.localhost");
+  if (!next.sets.startsWith("laye_door=")) throw new Error("at its own name C begins no journey");
+  await at("/laye/passkey/me", 200, `laye_person=${atC}`, "GET", "c.localhost");
   if (journey.to !== "/door") throw new Error(`mycelia's person is sent to ${journey.to}`);
   await at("/laye/passkey/me", 401);
   const me = await at("/laye/passkey/me", 200, `laye_person=${atC}`);
