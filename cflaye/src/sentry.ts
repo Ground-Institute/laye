@@ -278,7 +278,9 @@ async function answer(request: Request, env: Env): Promise<Response> {
     const each = whoIsAsked(here, next, !!env.ADMITTERS);
     const ask = each.length > 1 ? inTurn(here, next) : (each[0] ?? here);
     const keepsOwn = env.KEEPS_OWN === "yes";
-    if (request.method === "GET" && url.pathname === WATCH) return watched(request, each, env.NAME, keepsOwn ? "before another" : "with another");
+    // "but my messages should be C not lgi"
+    // 「[Opus 5.6] What a person's own laye keeps is shown as that laye says it, though it was asked through another.」
+    if (request.method === "GET" && url.pathname === WATCH) return watched(request, each, env.NAME, keepsOwn || next ? "before another" : "with another");
     // 「[Opus 5.5] The row a session reads its news off: the laye behind C's, with C's.」
     if (rowAsJson(url, request.method)) {
       const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));

@@ -7,10 +7,13 @@
 // 「[Opus 5.6] runtime runs it: one of their agents says something to another, the person sees it on the watch」
 // 「[Opus 5.6] as it is said, lets it go, and it is received. What nobody lets go goes by itself.」
 //
-// 「[Opus 5.6] bun ci/own.ts」
+// "but my messages should be C not lgi"
+// 「[Opus 5.6] Asked at its own name's front, or through another CFLaye that stands at laye's name (lgi).」
+//
+// 「[Opus 5.6] bun ci/own.ts [through another]」
 
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,10 +53,24 @@ const signed = (k: Key) => `Signed ${token(k, { sub: k.did, aud: `https://${LAYE
 const [itself, signsIn, person, slate, alder] = [fresh(), fresh(), fresh(), fresh(), fresh()];
 const session = `Bearer ${token(signsIn, { sub: "alice", route: "github:1", label: "ROOT", aud: "laye person" })}`;
 
-const vars = { LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: WAIT, ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}` };
+const vars = { LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}` };
+const root = join(import.meta.dir, "..");
+const dir = mkdtempSync(join(tmpdir(), "own-"));
+// 「[Opus 5.6] As cflaye/wrangler.jsonc says it, but for what a laye is told itself.」
+async function as(name: string, more: object, besides: object): Promise<string> {
+  const { default: cflaye } = await import(join(root, "wrangler.jsonc"));
+  const { build: _, ...rest } = cflaye;
+  const file = join(dir, `${name}.json`);
+  writeFileSync(file, JSON.stringify({ ...rest, name, main: join(root, "src/sentry.ts"), vars: { ...cflaye.vars, ...more, NAME: name }, ...besides }));
+  return file;
+}
+const through = process.argv[2] === "through";
+const told = through
+  ? ["-c", await as("lgi", { LAYE, NEXT_AT: "c.localhost", ADMITTERS: "", SIGNED_AT_TOO: "", SESSIONS_FROM: signsIn.did, C_KEY: fresh().kept }, { services: [{ binding: "NEXT", service: "c" }] }), "-c", await as("c", vars, {})]
+  : Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`]);
 const wrangler = Bun.spawn(
-  ["npx", "--yes", "wrangler@4.177.0", "dev", "--port", String(PORT), "--persist-to", mkdtempSync(join(tmpdir(), "own-")), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])],
-  { cwd: join(import.meta.dir, ".."), stdout: "inherit", stderr: "inherit", env: { ...process.env, CI: "1" } },
+  ["npx", "--yes", "wrangler@4.177.0", "dev", "--port", String(PORT), "--persist-to", join(dir, "kept"), ...told],
+  { cwd: root, stdout: "inherit", stderr: "inherit", env: { ...process.env, CI: "1" } },
 );
 
 async function ask(said: string, path: string, init: RequestInit, want = 200): Promise<any> {
@@ -121,6 +138,7 @@ try {
   }
 
   watches().catch((why) => {
+    wrangler.kill();
     console.error(why);
     process.exit(1);
   });
@@ -194,10 +212,12 @@ try {
   const door = encodeURIComponent("mycelia://door");
   await at(`/laye/door/home?door=${encodeURIComponent("https://elsewhere.example")}`, 401);
   const journey = await at(`/laye/door/home?door=${door}`, 302);
-  // 「[Opus 5.6] The CFLaye at laye's name asks C at C's own, and is answered the same.」
-  const next = await at(`/laye/door/home?door=${door}`, 302, "", "GET", "c.localhost");
-  if (!next.sets.startsWith("laye_door=")) throw new Error("at its own name C begins no journey");
-  await at("/laye/passkey/me", 200, `laye_person=${atC}`, "GET", "c.localhost");
+  // 「[Opus 5.6] The CFLaye at laye's name asks C at C's own, and is answered the same. Run through it, it does.」
+  if (!through) {
+    const next = await at(`/laye/door/home?door=${door}`, 302, "", "GET", "c.localhost");
+    if (!next.sets.startsWith("laye_door=")) throw new Error("at its own name C begins no journey");
+    await at("/laye/passkey/me", 200, `laye_person=${atC}`, "GET", "c.localhost");
+  }
   if (journey.to !== "/door") throw new Error(`mycelia's person is sent to ${journey.to}`);
   await at("/laye/passkey/me", 401);
   const me = await at("/laye/passkey/me", 200, `laye_person=${atC}`);
