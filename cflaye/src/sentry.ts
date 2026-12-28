@@ -16,8 +16,8 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { HANDS_ON, KEPT_WHY, WATCH, atItsName, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch } from "./front";
-import type { Asks, Collected, Half, Row } from "./front";
+import { HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import type { Asks, Collected, Row } from "./front";
 
 // "C will still be my C,"
 // "the one of Brandon."
@@ -33,6 +33,8 @@ type Env = {
   NEXT?: Fetcher;
   NEXT_AT?: string;
   SIGNED_AT_TOO?: string;
+  // 「[Opus 5.6] "yes" where this is a person's own laye (src/lib.rs KEEPS_OWN).」
+  KEEPS_OWN?: string;
   NODE?: string;
   SENTRY_DSN?: string;
 };
@@ -97,34 +99,39 @@ const STILL_THERE = 25_000;
 // "so comms stay online, even when working on a QNTX heavily"
 // 「[Opus 5.5] A person's watch at laye's name, as an event stream, as mycelia holds it:」
 // 「[Opus 5.5] each event what waits on them whole, C's and the laye behind C's, merged.」
-async function watched(request: Request, asks: Asks[], name: string): Promise<Response> {
+// 「[Opus 5.6] At a person's own laye the watch is held whether or not the laye behind it answers. At C's own」
+// 「[Opus 5.6] name there is none behind it: the laye that holds the person's phone watches there.」
+async function watched(request: Request, asks: Asks[], name: string, stands: "alone" | "before another" | "with another"): Promise<Response> {
   const authorization = request.headers.get("Authorization") || "";
-  const { behind, atC: watches } = await halves(
-    () => fetch(request),
-    () => Promise.all(asks.map((ask) => ask(new Request(request.url, { headers: { Upgrade: "websocket", Authorization: authorization } })).catch(() => null))),
-  );
-  if (!watches) return refused(BEHIND, behind);
-  const sockets = watches.flatMap((watch) => (watch?.webSocket ? [watch.webSocket] : []));
-  if (sockets.length === 0) return behind;
+  const open = () => Promise.all(asks.map((ask) => ask(new Request(request.url, { headers: { Upgrade: "websocket", Authorization: authorization } }))));
+  let behind: Promise<Response> | null = null;
+  let watches: Response[];
+  if (stands === "with another") {
+    const both = await halves(() => fetch(request), open);
+    if (!both.atC) return refused(BEHIND, both.behind);
+    watches = both.atC;
+    behind = Promise.resolve(both.behind);
+  } else {
+    watches = await open();
+    if (stands === "before another") behind = inTime((signal) => fetch(request, { signal }));
+  }
+  const sockets = watches.flatMap((watch) => (watch.webSocket ? [watch.webSocket] : []));
+  if (sockets.length === 0) return behind ?? watches[0] ?? refused(name, new Response("no watch was opened", { status: 503 }));
   for (const ws of sockets) ws.accept();
 
   const { readable, writable } = new TransformStream();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
-  const atEach: Half[] = sockets.map(() => ({ at: name, said: { collected: [] } }));
-  const fromBehind: Half = { at: BEHIND, said: { collected: [] } };
-  let open = true;
+  let held = true;
   const write = (text: string) => {
-    if (!open) return;
-    writer.write(encoder.encode(text)).catch(() => {
-      open = false;
-    });
+    if (!held) return;
+    writer.write(encoder.encode(text)).catch(end);
   };
-  const say = () => write(`data: ${JSON.stringify(onTheWatch([...atEach, fromBehind]))}\n\n`);
+  const says = new Watched(sockets.map(() => name), behind !== null, write);
   const still = setInterval(() => write(": still here\n\n"), STILL_THERE);
   const end = () => {
-    if (!open) return;
-    open = false;
+    if (!held) return;
+    held = false;
     clearInterval(still);
     writer.close().catch(() => {});
     for (const ws of sockets) {
@@ -139,25 +146,25 @@ async function watched(request: Request, asks: Asks[], name: string): Promise<Re
   sockets.forEach((ws, one) => {
     ws.addEventListener("message", (e) => {
       try {
-        atEach[one] = { at: name, said: JSON.parse(String(e.data)) };
-        say();
-      } catch {
-        // 「[Opus 5.5] What C handed is not what waits: kept as it was.」
+        says.atC(one, JSON.parse(String(e.data)));
+      } catch (why) {
+        // 「[Opus 5.6] What C handed is not what waits: kept as it was, and said.」
+        shown(from(name).receive(`${name}'s watch`, String(why)));
       }
     });
     ws.addEventListener("close", end);
   });
 
-  // 「[Opus 5.6] Refused by the laye behind C: said beside C's half, and asked again as mycelia opens this again.」
-  if (!behind.ok) {
-    fromBehind.said = { error: await behind.text().catch((unread: unknown) => String(unread)), status: behind.status };
-    say();
-    setTimeout(end, STILL_THERE);
-  }
-  const theirs = behind.ok ? behind.body : null;
-  if (theirs) {
+  if (behind) {
     (async () => {
-      const reader = theirs.getReader();
+      const answered = await behind;
+      // 「[Opus 5.6] Refused by the laye behind C: said beside C's half, and asked again as mycelia opens this again.」
+      if (!answered.ok || !answered.body) {
+        says.fromBehind({ error: await answered.text().catch((unread: unknown) => String(unread)), status: answered.status });
+        setTimeout(end, STILL_THERE);
+        return;
+      }
+      const reader = answered.body.getReader();
       const decoder = new TextDecoder();
       let said = "";
       for (;;) {
@@ -169,10 +176,10 @@ async function watched(request: Request, asks: Asks[], name: string): Promise<Re
         for (const data of read.events) {
           if (data === null) continue;
           try {
-            fromBehind.said = JSON.parse(data);
-            say();
-          } catch {
-            // 「[Opus 5.5] What the laye behind C said is not what waits: kept as it was.」
+            says.fromBehind(JSON.parse(data));
+          } catch (why) {
+            // 「[Opus 5.6] What the laye behind C said is not what waits: kept as it was, and said.」
+            shown(from(name).receive(`${name}'s watch`, String(why)));
           }
         }
       }
@@ -230,15 +237,15 @@ async function answer(request: Request, env: Env): Promise<Response> {
     const next: Asks | null = NEXT && NEXT_AT ? (asked) => NEXT.fetch(atItsName(asked, NEXT_AT)) : null;
     const each = whoIsAsked(here, next, !!env.ADMITTERS);
     const ask = each.length > 1 ? inTurn(here, next) : (each[0] ?? here);
-    if (request.method === "GET" && url.pathname === WATCH) return watched(request, each, env.NAME);
+    const keepsOwn = env.KEEPS_OWN === "yes";
+    if (request.method === "GET" && url.pathname === WATCH) return watched(request, each, env.NAME, keepsOwn ? "before another" : "with another");
     // 「[Opus 5.5] The row a session reads its news off: the laye behind C's, with C's.」
     if (rowAsJson(url, request.method)) {
       const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));
       const given = await kept.get(key);
       if (given) return given;
       const asIt = request.clone();
-      const rows = await Promise.all(each.map((one) => one(request.clone())));
-      const behind = await fetch(asIt);
+      const [behind, ...rows] = await Promise.all([inTime((signal) => fetch(asIt, { signal })), ...each.map((one) => one(request.clone()))]);
       const left = rows.filter((row) => row.ok && !row.headers.has(HANDS_ON));
       if (left.length === 0) return behind;
       let row = behind.ok ? await behind.json<Row>().catch(() => null) : null;
@@ -257,8 +264,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
       if (given) return given;
       // 「[Opus 5.5] What waits on a person is shown whole: C's and the laye behind C's.」
       if (request.method === "GET" && url.pathname === "/laye/collected") {
-        const atC = await Promise.all(each.map((one) => one(request.clone())));
-        const behind = await fetch(asIt);
+        const [behind, ...atC] = await Promise.all([inTime((signal) => fetch(asIt, { signal })), ...each.map((one) => one(request.clone()))]);
         // 「[Opus 5.5] C not answering is no reason to show the person less than they saw before.」
         const shown = [...atC, behind].filter((one) => one.ok && !one.headers.has(HANDS_ON));
         if (shown.length === 0) return behind;
@@ -279,6 +285,9 @@ async function answer(request: Request, env: Env): Promise<Response> {
   if (url.pathname === "/health") {
     const said = await (await peer.fetch("https://c/peer")).json();
     return Response.json({ [env.NAME]: "up", peer: said });
+  }
+  if (request.method === "GET" && url.pathname === WATCH && request.headers.get("Upgrade") !== "websocket") {
+    return watched(request, [(asked) => peer.fetch(asked)], env.NAME, "alone");
   }
   // "c should not care about a bad sender"
   // 「[Opus 5.5] At C's own name too, the same ask is one ask of C's Durable Object.」

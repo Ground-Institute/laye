@@ -71,6 +71,63 @@ export async function halves<T>(behind: () => Promise<Response>, atC: () => Prom
   return { behind: answered, atC: answered.status >= 500 ? null : await atC() };
 }
 
+// "yeah, but the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+// 「[Opus 5.6] How long the laye behind C is waited for beside what C holds itself, in milliseconds. After」
+// 「[Opus 5.6] it, C's own is answered, and that the other did not answer is said by name.」
+export const BEHIND_WAIT = 5_000;
+
+export async function inTime(ask: (signal: AbortSignal) => Promise<Response>, wait: number = BEHIND_WAIT): Promise<Response> {
+  const gives = new AbortController();
+  const timer = setTimeout(() => gives.abort(new Error(`nothing was answered within ${wait} ms`)), wait);
+  try {
+    return await ask(gives.signal);
+  } catch (unreached: unknown) {
+    return new Response(String(gives.signal.aborted ? gives.signal.reason : unreached), { status: 504 });
+  } finally {
+    // 「[Opus 5.6] Answered in time, it may go on saying: a watch lasts an hour.」
+    clearTimeout(timer);
+  }
+}
+
+// 「[Opus 5.6] A watch of C's own and what the laye behind C adds. C's is said at once where that laye was」
+// 「[Opus 5.6] heard, and nothing is said before it is heard or did not answer: half a list, unsaid to be」
+// 「[Opus 5.6] half, reads as if nothing else waits.」
+export class Watched {
+  private each: Half[];
+  private behind: Half | null;
+  // 「[Opus 5.6] Who has not said its first word yet.」
+  private unheard: Set<Half>;
+  private write: (said: string) => void;
+
+  constructor(names: string[], hasBehind: boolean, write: (said: string) => void) {
+    this.each = names.map((at) => ({ at, said: { collected: [] } }));
+    this.behind = hasBehind ? { at: BEHIND, said: { collected: [] } } : null;
+    this.unheard = new Set(this.behind ? [...this.each, this.behind] : this.each);
+    this.write = write;
+  }
+
+  atC(one: number, said: Half["said"]): void {
+    const half = this.each[one];
+    if (!half) return;
+    this.hears(half, said);
+  }
+
+  fromBehind(said: Half["said"]): void {
+    if (!this.behind) return;
+    this.hears(this.behind, said);
+  }
+
+  private hears(half: Half, said: Half["said"]): void {
+    half.said = said;
+    this.unheard.delete(half);
+    if (this.unheard.size === 0) this.say();
+  }
+
+  private say(): void {
+    this.write(`data: ${JSON.stringify(onTheWatch(this.behind ? [...this.each, this.behind] : this.each))}\n\n`);
+  }
+}
+
 // 「[Opus 5.5] The row as the laye behind C draws it, with what C left on it: its items」
 // 「[Opus 5.5] after the row's own. C's alone when the laye behind C did not answer.」
 export type Row = { items?: unknown; deploys?: unknown };
