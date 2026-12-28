@@ -11,6 +11,7 @@ pub mod devices;
 pub mod governance;
 pub mod jwt;
 pub mod names;
+pub mod passkeys;
 pub mod people;
 pub mod sessions;
 pub mod wire;

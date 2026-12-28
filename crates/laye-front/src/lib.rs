@@ -827,7 +827,7 @@ async fn as_person(
                 None => answer,
             }
         }
-        "/laye/passkey/signin/begin" if post => keys.sign_in_begin(body, now()).await,
+        "/laye/passkey/signin/begin" if post => keys.sign_in_begin(body, &inner.key, now()).await,
         "/laye/passkey/signin/finish" if post => {
             let laye = laye_of(inner);
             let (answer, kept) = keys
