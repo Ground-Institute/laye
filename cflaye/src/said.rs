@@ -425,6 +425,26 @@ pub fn of_a_person(asked: &Asked<'_>) -> bool {
     matches!(asked, Asked::Collected | Asked::Act { .. } | Asked::Watch)
 }
 
+// "so LGI doesnt own my own users, those stay mine."
+/// 「[Opus 5.6] Who signs in here, whole, as a laye whose sessions are taken here says it, and nobody else.」
+/// 「[Opus 5.6] A key that admits agents does not: an agent holds it, and would sign itself in as its person.」
+pub async fn let_in<S: Store>(kept: &S, subject: &str, signs_people_in: &[String], laye: &str, body: &[u8]) -> Answer {
+    let not = |status: u16, title: String, why: String| Answer::failed(status, made(status, title, why));
+    if !signs_people_in.iter().any(|one| one == subject) {
+        return not(403, format!("{subject} signs nobody in, and does not say who signs in here"), String::new());
+    }
+    let these: std::collections::BTreeMap<String, passkeys::Passkey> = match serde_json::from_slice(body) {
+        Ok(these) => these,
+        Err(why) => return not(400, "who signs in here is {\"<credential id>\": <passkey>, ...}".into(), why.to_string()),
+    };
+    match passkeys::only_these(kept, &these).await {
+        Ok((came, went)) => {
+            Answer::Said(200, json!({ "came": came, "went": went, "signs_in": these.len(), "signs": laye }).to_string())
+        }
+        Err(why) => not(if these.is_empty() { 400 } else { 503 }, "who signs in here was not changed".into(), why),
+    }
+}
+
 /// 「[Opus 5.6] A passkey answered at C: whose session it is, by the one id laye knows them by, and that」
 /// 「[Opus 5.6] session. Who is let in is who the laye that lets people in said (LetIn).」
 pub async fn signed_in<S: Store>(
@@ -738,29 +758,9 @@ pub async fn answer<S: Store, N: Store>(
             }
             Answer::Said(200, json!({ "kept": kept, "already": already }).to_string())
         }
-        Asked::LetIn => {
-            if !names.admitters.iter().any(|a| a == subject) {
-                return Answer::failed(
-                    403,
-                    made(403, format!("{subject} is not a key laye takes to admit, and only such a key says who signs in here"), ""),
-                );
-            }
-            let these = match serde_json::from_slice(body) {
-                Ok(these) => these,
-                Err(why) => {
-                    return Answer::failed(
-                        400,
-                        made(400, "who signs in here is {\"<credential id>\": <passkey>, ...}", why.to_string()),
-                    );
-                }
-            };
-            match laye_said::passkeys::only_these(held.kept, &these).await {
-                Ok((came, went)) => Answer::Said(200, json!({ "came": came, "went": went, "signs_in": these.len(), "signs": held.laye }).to_string()),
-                Err(why) => Answer::failed(if these.is_empty() { 400 } else { 503 }, made(if these.is_empty() { 400 } else { 503 }, "who signs in here was not changed", why)),
-            }
-        }
-        // 「[Opus 5.6] Asked by nobody known yet: answered before a signature is read (src/lib.rs signing_in).」
-        Asked::SignIn(_) => Answer::HandOn,
+        // 「[Opus 5.6] Asked by nobody known yet, or by the laye that signs people in alone: answered before it」
+        // 「[Opus 5.6] comes here (src/lib.rs signing_in, said).」
+        Asked::SignIn(_) | Asked::LetIn => Answer::HandOn,
         Asked::Export => {
             if !names.admitters.iter().any(|a| a == subject) {
                 return Answer::failed(

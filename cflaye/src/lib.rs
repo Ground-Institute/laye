@@ -366,7 +366,12 @@ impl Peer {
             said::Asked::Send { name } | said::Asked::SendAlone { name } => Some(name),
             _ => None,
         };
-        let answer = said::answer(&held, &names, asked, &signed.subject, &body, now).await;
+        let answer = if matches!(asked, said::Asked::LetIn) {
+            let signs_people_in = listed(&self.env.var("SESSIONS_FROM")?.to_string());
+            said::let_in(&kept, &signed.subject, &signs_people_in, &did, &body).await
+        } else {
+            said::answer(&held, &names, asked, &signed.subject, &body, now).await
+        };
         // "the receiver should be able to deal with not nice callers"
         // 「[Opus 5.5] Only what C answers is taken, before the answer leaves: no other request is」
         // 「[Opus 5.5] let in while C's storage is asked (kept.rs). What C hands on is presented」
