@@ -17,7 +17,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const PORT = 8790;
+const through = process.argv[2] === "through";
+// 「[Opus 5.6] A port each: on GitHub the walk before this one was still answering at it, 2026-12-28 20:28 UTC.」
+const PORT = through ? 8796 : 8790;
 const LAYE = "laye.localhost";
 const WAIT = 12;
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -64,7 +66,6 @@ async function as(name: string, more: object, besides: object): Promise<string> 
   writeFileSync(file, JSON.stringify({ ...rest, name, main: join(root, "src/sentry.ts"), vars: { ...cflaye.vars, ...more, NAME: name }, ...besides }));
   return file;
 }
-const through = process.argv[2] === "through";
 const told = through
   ? ["-c", await as("lgi", { LAYE, NEXT_AT: "c.localhost", ADMITTERS: "", SIGNED_AT_TOO: "", SESSIONS_FROM: signsIn.did, C_KEY: fresh().kept }, { services: [{ binding: "NEXT", service: "c" }] }), "-c", await as("c", vars, {})]
   : Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`]);
