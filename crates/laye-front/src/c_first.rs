@@ -189,10 +189,31 @@ impl C {
             hyper::header::HeaderValue::from_static("application/json"),
         );
         let body = serde_json::to_vec(these).map_err(|e| e.to_string())?;
-        match self
-            .ask(&Method::POST, "/laye/kept/import", &headers, body.into())
-            .await?
-        {
+        self.handed("/laye/kept/import", &headers, body).await
+    }
+
+    // "and users and login"
+    /// 「[Opus 5.6] Says C whose passkeys sign in there, whole: whoever is not said is out. Answered with」
+    /// 「[Opus 5.6] C's did:key, whose sessions are taken here from then on.」
+    pub async fn let_in(&self, key: &laye_me::Keypair, did: &str, these: &[u8], now: u64) -> Result<String, String> {
+        let signed = signed_for(key, did, &self.origin(), now)?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            hyper::header::AUTHORIZATION,
+            format!("Signed {signed}")
+                .parse()
+                .map_err(|e| format!("the signature is no header: {e}"))?,
+        );
+        let said = self.handed("/laye/kept/let-in", &headers, these.to_vec()).await?;
+        let read: serde_json::Value = serde_json::from_str(&said).map_err(|e| format!("C's answer does not read: {e}"))?;
+        read.get("signs")
+            .and_then(|signs| signs.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| format!("C did not say who signs its sessions: {said}"))
+    }
+
+    async fn handed(&self, path: &str, headers: &HeaderMap, body: Vec<u8>) -> Result<String, String> {
+        match self.ask(&Method::POST, path, headers, body.into()).await? {
             Some(answered) if answered.status == StatusCode::OK => {
                 Ok(String::from_utf8_lossy(&answered.body).into_owned())
             }

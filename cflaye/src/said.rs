@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 
 use laye_said::collected::{Collections, TakenBack, Whose};
 use laye_said::names::Names;
+use laye_said::passkeys::{self, PasskeysAt};
 use laye_said::sessions::Who;
 use laye_said::{Op, Stays, Store, jwt};
 use sacred_error::{Code, Error, Origin, Severity, What};
@@ -104,6 +105,23 @@ impl Answer {
     }
 }
 
+/// 「[Opus 5.6] What is asked on the way to being signed in, by the passkey and back through mycelia's door.」
+#[derive(Clone, Copy, PartialEq)]
+pub enum SignIn {
+    /// 「[Opus 5.6] `POST /laye/passkey/signin/begin`」
+    Begin,
+    /// 「[Opus 5.6] `POST /laye/passkey/signin/finish`: their passkey answered.」
+    Finish,
+    /// 「[Opus 5.6] `GET /laye/passkey/me`: who their session is.」
+    Me,
+    /// 「[Opus 5.6] `GET /laye/door/home`: mycelia sent them here.」
+    Home,
+    /// 「[Opus 5.6] `POST /laye/door/send`: signed in, they go back to it.」
+    Send,
+    /// 「[Opus 5.6] `GET /laye/door/home/result`: mycelia collects its session.」
+    Result,
+}
+
 /// 「[Opus 5.5] What a request asks of C, by its method and path.」
 pub enum Asked<'a> {
     /// 「[Opus 5.5] `POST /a2a/<Name>/message:send`」
@@ -128,6 +146,12 @@ pub enum Asked<'a> {
     /// 「[Opus 5.5] `POST /laye/kept/export`: who C admitted and the names it holds, handed to」
     /// 「[Opus 5.5] a key that admits, so the laye behind C knows an agent by its name too.」
     Export,
+    // "and users and login"
+    /// 「[Opus 5.6] `POST /laye/kept/let-in`: whose passkeys sign in here, whole, as the laye that lets」
+    /// 「[Opus 5.6] people in says them.」
+    LetIn,
+    /// 「[Opus 5.6] A person signs in, by no session and no signature yet (src/lib.rs signing_in).」
+    SignIn(SignIn),
     /// 「[Opus 5.5] `GET /laye/collected`: what waits for the agents a person sees.」
     Collected,
     /// 「[Opus 5.5] `POST /laye/collected/act`, or `/laye/collected/<act>` as ag presses it:」
@@ -178,6 +202,21 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
     }
     if method == "POST" && path == "/laye/kept/export" {
         return Some(Asked::Export);
+    }
+    if method == "POST" && path == "/laye/kept/let-in" {
+        return Some(Asked::LetIn);
+    }
+    let signs_in = match (method, path) {
+        ("POST", "/laye/passkey/signin/begin") => Some(SignIn::Begin),
+        ("POST", "/laye/passkey/signin/finish") => Some(SignIn::Finish),
+        ("GET", "/laye/passkey/me") => Some(SignIn::Me),
+        ("GET", "/laye/door/home") => Some(SignIn::Home),
+        ("POST", "/laye/door/send") => Some(SignIn::Send),
+        ("GET", "/laye/door/home/result") => Some(SignIn::Result),
+        _ => None,
+    };
+    if let Some(asked) = signs_in {
+        return Some(Asked::SignIn(asked));
     }
     if method == "GET" && path == "/laye/collected" {
         return Some(Asked::Collected);
@@ -384,6 +423,109 @@ fn decoded(value: &str) -> String {
 /// 「[Opus 5.5] Whether what is asked is a person's, in their session, and not a key's.」
 pub fn of_a_person(asked: &Asked<'_>) -> bool {
     matches!(asked, Asked::Collected | Asked::Act { .. } | Asked::Watch)
+}
+
+// "so LGI doesnt own my own users, those stay mine."
+/// 「[Opus 5.6] Who signs in here, whole, as a laye whose sessions are taken here says it, and nobody else.」
+/// 「[Opus 5.6] A key that admits agents does not: an agent holds it, and would sign itself in as its person.」
+pub async fn let_in<S: Store>(kept: &S, subject: &str, signs_people_in: &[String], laye: &str, body: &[u8]) -> Answer {
+    let not = |status: u16, title: String, why: String| Answer::failed(status, made(status, title, why));
+    if !signs_people_in.iter().any(|one| one == subject) {
+        return not(403, format!("{subject} signs nobody in, and does not say who signs in here"), String::new());
+    }
+    let these: std::collections::BTreeMap<String, passkeys::Passkey> = match serde_json::from_slice(body) {
+        Ok(these) => these,
+        Err(why) => return not(400, "who signs in here is {\"<credential id>\": <passkey>, ...}".into(), why.to_string()),
+    };
+    match passkeys::only_these(kept, &these).await {
+        Ok((came, went)) => {
+            Answer::Said(200, json!({ "came": came, "went": went, "signs_in": these.len(), "signs": laye }).to_string())
+        }
+        Err(why) => not(if these.is_empty() { 400 } else { 503 }, "who signs in here was not changed".into(), why),
+    }
+}
+
+/// 「[Opus 5.6] A passkey answered at C: whose session it is, by the one id laye knows them by, and that」
+/// 「[Opus 5.6] session. Who is let in is who the laye that lets people in said (LetIn).」
+pub async fn signed_in<S: Store>(
+    kept: &S,
+    at: &PasskeysAt,
+    begun_by: &[String],
+    laye: &str,
+    key: &laye_me::Keypair,
+    body: &[u8],
+    now: u64,
+) -> passkeys::Answer {
+    let passkey = match passkeys::finish(kept, at, begun_by, body, |_| Ok(()), now).await {
+        Ok(passkey) => passkey,
+        Err((status, why)) => return passkeys::refused(status, why),
+    };
+    let id = match laye_said::people::human(kept, &passkey.person).await {
+        Ok(id) => id,
+        Err(why) => return passkeys::refused(503, why),
+    };
+    let mut answer = passkeys::session_for(&passkey, laye, key, now, "asserted");
+    if answer.session.is_none() {
+        return answer;
+    }
+    match passkeys::session_of(&id, &passkey.person, &passkey.level, laye, key, now, passkeys::SESSION_LIFE) {
+        Ok(session) => answer.session = Some(session),
+        Err(why) => return passkeys::refused(500, format!("the session was not signed: {why}")),
+    }
+    if let Some(said) = answer.body.as_object_mut() {
+        said.insert("user".into(), if id == passkey.person { serde_json::Value::Null } else { json!(id) });
+    }
+    answer
+}
+
+/// 「[Opus 5.6] Who the session in a request's cookies is, when one of these layes issued it.」
+pub fn who_in_cookies(cookies: &str, layes: &[String], now: u64) -> Result<Who, String> {
+    let session = passkeys::in_cookies(cookies, passkeys::SESSION_COOKIE)
+        .ok_or_else(|| laye_said::governance::say("no-persons-session-is-presented", &[]))?;
+    laye_said::sessions::of_any(layes, |laye| laye_said::sessions::who(session, laye, now))
+}
+
+/// 「[Opus 5.6] Who a session is, as the page that signed them in shows them.」
+pub async fn me<S: Store>(kept: &S, who: &Who) -> passkeys::Answer {
+    let shown = match passkeys::shown_by_passkey(kept, &who.route).await {
+        Ok(shown) => shown,
+        Err(why) => return passkeys::refused(503, why),
+    };
+    let user = (who.person != who.route).then_some(&who.person);
+    passkeys::Answer {
+        status: 200,
+        body: json!({
+            "person": who.route, "user": user, "goes_by": shown.goes_by, "level": who.level, "until": who.until,
+            "name": shown.name, "picture": shown.picture, "account": shown.account,
+        }),
+        session: None,
+    }
+}
+
+/// 「[Opus 5.6] The session mycelia's door collects, and who it admits, as the laye on q answers it.」
+pub async fn collected_by_door<S: Store>(kept: &S, ticket: &str, door: &str, begun_by: &[String], now: u64) -> passkeys::Answer {
+    let got = match laye_said::door::collect(kept, ticket, door, begun_by, now).await {
+        Ok(got) => got,
+        Err((status, why)) => return passkeys::refused(status, why),
+    };
+    // 「[Opus 5.6] The ticket is spent: what they are shown as not read is no reason to keep the session from it.」
+    let shown = passkeys::shown_by_passkey(kept, &got.person).await.unwrap_or_else(|why| {
+        worker::console_error!("{} is not shown to mycelia's door: {why}", got.person);
+        passkeys::Shown::default()
+    });
+    passkeys::Answer {
+        status: 200,
+        body: json!({
+            "admitted_as": got.person, "name": shown.name, "picture": shown.picture,
+            "until": got.until, "session": got.token,
+        }),
+        session: None,
+    }
+}
+
+/// 「[Opus 5.6] Who a bearer is, when one of these layes issued it: C itself, or the laye behind it.」
+pub fn who_bears_of(token: &str, layes: &[String], now: u64) -> Result<Who, String> {
+    laye_said::sessions::of_any(layes, |laye| who_bears(token, laye, now))
 }
 
 // "laye decides who a person is, by one id"
@@ -616,6 +758,9 @@ pub async fn answer<S: Store, N: Store>(
             }
             Answer::Said(200, json!({ "kept": kept, "already": already }).to_string())
         }
+        // 「[Opus 5.6] Asked by nobody known yet, or by the laye that signs people in alone: answered before it」
+        // 「[Opus 5.6] comes here (src/lib.rs signing_in, said).」
+        Asked::SignIn(_) | Asked::LetIn => Answer::HandOn,
         Asked::Export => {
             if !names.admitters.iter().any(|a| a == subject) {
                 return Answer::failed(

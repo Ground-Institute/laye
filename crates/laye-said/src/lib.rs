@@ -6,11 +6,16 @@
 // "can't we have it work in a way that we dont need to build the same parser twice?"
 
 pub mod at_c;
+pub mod begun;
 pub mod collected;
 pub mod devices;
+pub mod door;
 pub mod governance;
+#[cfg(test)]
+mod held_in_tests;
 pub mod jwt;
 pub mod names;
+pub mod passkeys;
 pub mod people;
 pub mod sessions;
 pub mod wire;
