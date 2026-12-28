@@ -1013,3 +1013,33 @@ control {
   name: "the-doors-session-is-over"
   msg: "the door's session is over"
 }
+
+control {
+  name: "the-session-was-logged-out"
+  msg: "the session was logged out"
+}
+
+control {
+  name: "was-logged-out-sign-in-again"
+  msg: "${did} was logged out: sign in again"
+}
+
+control {
+  name: "a-log-out-is-key"
+  msg: "a log out is {key}"
+}
+
+control {
+  name: "that-is-no-session-of-yours"
+  msg: "that is no session of yours"
+}
+
+control {
+  name: "root-is-not-deleted"
+  msg: "the account that administers laye is not deleted"
+}
+
+control {
+  name: "log-out-every-other-session-first"
+  msg: "another session of yours is still active: log it out first"
+}

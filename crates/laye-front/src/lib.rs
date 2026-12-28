@@ -40,6 +40,7 @@ pub mod speaks;
 pub mod roots;
 pub mod users;
 pub mod watched;
+mod you;
 
 pub use issuer::Node;
 
@@ -232,6 +233,8 @@ struct Inner {
     held: Mutex<Vec<Held>>,
     issued: issuer::Issued,
     invitations: invitations::Invitations,
+    /// 「[Opus 5.6] What was logged out, and when.」
+    out: you::Out,
     names: Option<names::Names<etcd::Etcd>>,
     passkeys: Option<passkeys::Passkeys>,
     web: Option<PathBuf>,
@@ -348,6 +351,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         held: Mutex::new(held),
         issued: issuer::Issued::default(),
         invitations: invited,
+        out: you::Out::default(),
         asks_changed: tokio::sync::watch::Sender::new(()),
         collected_changed: tokio::sync::watch::Sender::new(()),
         journeys: mycelia_door::Journeys::default(),
@@ -358,6 +362,12 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     // 「[Fable 5.2] such a laye asks again, for up to a minute, before it answers anybody.」
     let mut asked = 0;
     while !roots_read(&inner).await && inner.roots.by_the_user() && asked < ROOT_READS_AT_START {
+        asked += 1;
+        tokio::time::sleep(RETRY).await;
+    }
+    // 「[Opus 5.6] What was logged out is read before anybody is answered too, for as long.」
+    let mut asked = 0;
+    while !out_read(&inner).await && asked < ROOT_READS_AT_START {
         asked += 1;
         tokio::time::sleep(RETRY).await;
     }
@@ -379,6 +389,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             // 「[Opus 5.5] What was released for QNTX's own agent goes to QNTX.」
             if ticks.is_multiple_of(5) {
                 roots_read(&inner).await;
+                out_read(&inner).await;
             }
             if ticks.is_multiple_of(5)
                 && let Some(keys) = &inner.passkeys
@@ -520,6 +531,7 @@ fn laye_of(inner: &Inner) -> issuer::Laye<'_> {
         signers: &inner.config.binding_signers,
         issued: &inner.issued,
         invitations: &inner.invitations,
+        out: &inner.out,
         ceremony: &inner.config.ceremony_at,
         in_front_of: &inner.config.qntx_did,
         now: now(),
@@ -556,7 +568,30 @@ fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
                 .and_then(|rest| rest.strip_prefix('='))
         })
         .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
-    laye_said::sessions::who(token, &inner.did, now())
+    laye_said::sessions::who(token, &inner.did, now()).and_then(|who| still_in(inner, who))
+}
+
+// "a user is allowed to log out a session from there"
+/// 「[Opus 5.6] A session, unless its key was logged out or its account deleted since it was issued.」
+fn still_in(inner: &Inner, who: Who) -> Result<Who, String> {
+    if inner.out.since(&who.key, &who.route, who.at) {
+        return Err(laye_said::governance::say("the-session-was-logged-out", &[]));
+    }
+    Ok(who)
+}
+
+/// 「[Opus 5.6] What was logged out, read. Whether it was, or there is no etcd to read it from.」
+async fn out_read(inner: &Inner) -> bool {
+    let Some(keys) = &inner.passkeys else {
+        return true;
+    };
+    match inner.out.read(&keys.etcd).await {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("laye-front: what was logged out was not read, and stands as it was last read: {why}");
+            false
+        }
+    }
 }
 
 /// A cookie the request carries, by name.
@@ -586,6 +621,7 @@ fn collecting_for(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<
                 laye_said::sessions::who(token.trim(), &inner.did, now())
                     .map_err(|session| format!("{door}; {session}"))
             })
+            .and_then(|who| still_in(inner, who))
         }
         None => session_asking(inner, parts),
     }
@@ -661,7 +697,7 @@ async fn as_person(
         // bound to, as at /laye/login, and holds the session it is given
         // where the island reads one (ios-common island/app/WaitsNode.swift).
         APP_SESSION if post => {
-            let (_, person, level) = match laye_of(inner).proven(body) {
+            let (login, person, level) = match laye_of(inner).proven(body) {
                 Ok(proven) => proven,
                 Err((status, _, text)) => {
                     return Some(json(
@@ -670,6 +706,7 @@ async fn as_person(
                     ));
                 }
             };
+            you::came_in(&laye_of(inner), &keys.etcd, body, you::At::Device).await;
             let t = now();
             let who = user_of(&keys.etcd, &person)
                 .await
@@ -678,6 +715,7 @@ async fn as_person(
                 &who,
                 &person,
                 level,
+                &login.did,
                 &inner.did,
                 &inner.key,
                 t,
@@ -1190,6 +1228,23 @@ async fn as_person(
                 return None;
             };
             return Some(json(code(status), body.to_string()));
+        }
+        // "You would think that there has to be a button on the you page that lets you log out."
+        you::YOU | you::LOG_OUT | you::DELETE => {
+            let who = match collecting_for(inner, parts) {
+                Ok(who) => who,
+                Err(why) => {
+                    return Some(json(StatusCode::UNAUTHORIZED, serde_json::json!({ "error": why }).to_string()));
+                }
+            };
+            let laye = laye_of(inner);
+            let (status, words) = match path {
+                you::YOU if get => you::told(&laye, &keys.etcd, &who).await,
+                you::LOG_OUT if post => you::log_out(&laye, &keys.etcd, &who, body).await,
+                you::DELETE if post => you::delete(&laye, &keys.etcd, &who).await,
+                _ => return None,
+            };
+            return Some(json(code(status), words.to_string()));
         }
         "/laye/person" if post => {
             // A person's name and photo, as the provider showed them: taken
@@ -1972,6 +2027,7 @@ fn going_by_user(
             id,
             &kept.person,
             &kept.level,
+            "",
             &inner.did,
             &inner.key,
             now(),
@@ -2201,6 +2257,14 @@ fn an_mcp_address(path: &str) -> bool {
         || path
             .strip_prefix("/mcp/")
             .is_some_and(|namespace| !namespace.is_empty() && !namespace.contains('/'))
+}
+
+/// 「[Opus 5.6] A sign-in on laye's page, for a node or a connector, is kept as the key that browser holds.」
+async fn signed_in_there(inner: &Inner, parts: &hyper::http::request::Parts, body: &[u8], answered: &Response<Body>) {
+    let signed_in = parts.method == hyper::Method::POST && parts.uri.path() == "/laye/login" && answered.status() == StatusCode::OK;
+    if let (true, Some(keys)) = (signed_in, &inner.passkeys) {
+        you::came_in(&laye_of(inner), &keys.etcd, body, you::At::Browser).await;
+    }
 }
 
 /// Whether a request is to laye's own name.
@@ -2489,11 +2553,13 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     }
 
     if let Some(answered) = as_connectors(inner, &parts, &body).await {
+        signed_in_there(inner, &parts, &body, &answered).await;
         return answered;
     }
 
     let inviting = parts.method == hyper::Method::POST && parts.uri.path() == "/laye/invitations";
     if let Some(answered) = as_laye(inner, &parts, &body) {
+        signed_in_there(inner, &parts, &body, &answered).await;
         if inviting && answered.status() == StatusCode::OK {
             return mailed(inner, answered).await;
         }
@@ -3459,6 +3525,8 @@ async fn for_a_person(
         route,
         level: level.into(),
         until: 0,
+        key: String::new(),
+        at: now(),
     };
     let held = collected::Collections {
         kept: &keys.etcd,

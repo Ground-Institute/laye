@@ -755,6 +755,34 @@ async fn revoke_after(etcd: &Etcd, mut next: Option<String>, now: u64) -> usize 
     revoked
 }
 
+// "show if your connector is installed. In my case, the root connector."
+/// 「[Opus 5.6] Whether ROOT's own connector is signed in as one of `routes`: laye holds a refresh token of it that still」
+/// 「[Opus 5.6] lasts. Whoever takes the connector out in Claude tells laye nothing, so it is held until the token ends.」
+pub async fn roots_is_signed_in(etcd: &Etcd, laye: &str, routes: &[String], now: u64) -> Result<bool, String> {
+    let roots = roots_id(laye);
+    Ok(etcd.under(REFRESH).await?.iter().any(|(_, kv)| {
+        serde_json::from_slice::<Refresh>(&kv.value)
+            .is_ok_and(|r| r.client == roots && r.spent.is_none() && r.until > now && routes.contains(&r.person))
+    }))
+}
+
+/// 「[Opus 5.6] Where each code and token of these routes' connectors is kept, to take out with their account.」
+pub async fn kept_of(etcd: &Etcd, routes: &[String]) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    struct Of {
+        person: String,
+    }
+    let mut kept = Vec::new();
+    for under in [CODES, TOKENS, REFRESH, CAME] {
+        for (at, kv) in etcd.under(under).await? {
+            if serde_json::from_slice::<Of>(&kv.value).is_ok_and(|of| routes.contains(&of.person)) {
+                kept.push(at);
+            }
+        }
+    }
+    Ok(kept)
+}
+
 /// Who a token is, to the node asking: a token laye issued a node, or one it
 /// issued a connector for that node.
 pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {

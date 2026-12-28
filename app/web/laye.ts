@@ -16,7 +16,8 @@ import { define, type SacredErrorElement } from 'sacred-error/element';
 import { shown } from 'sacred-error/report';
 import { drawAsked, type Json } from './asked';
 import type { Invitation } from './invitations';
-import { rootStands } from './root';
+import { doorStands, personStands, type Stands, type Way } from './root';
+import type { You } from './you';
 
 const LAYE = 'https://laye.ground.institute';
 const CEREMONY = 'https://api.q.sbvh.nl';
@@ -209,48 +210,108 @@ async function hold() {
   // What laye says is read as it came: a laye without /laye/session answers in
   // plain text, and parsing that as JSON says only that it is not JSON.
   const text = await answer.text();
-  if (!answer.ok) { refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status); return; }
+  if (!answer.ok) {
+    refused('laye /laye/session', text, 'the app asked laye for a session and was answered ' + answer.status);
+    // "a user is allowed to log out a session from there"
+    // 「[Opus 5.6] Not let in, or logged out from somewhere else: the app stands where whoever is not signed in does. Anything else that」
+    // 「[Opus 5.6] laye did wrong leaves the account held, and what stood standing.」
+    if (answer.status === 403) { await forgotten(); await drawn(); } else if (screen?.of === 'door') await shows(null);
+    return;
+  }
   const { session, level } = JSON.parse(text) as { session: string; level: string };
   localStorage.setItem(SESSION, session);
-  if (level === 'ROOT') await stands(held);
+  await stands(held, level === 'ROOT');
 }
 
 // "for the Laye root console, I did check it out. And I think it gets a go."
-// 「[Opus 5.6] The root's screens stand once laye let a root in. laye is asked for its invitations in the session it just gave: it gives it」
-// 「[Opus 5.6] as its page's cookie too, and the app's http keeps that and says it back (laye-front the_app_holds_a_laye_session.rs).」
-let standing = false;
+// "So yeah, I think we need to like just go for this essentially."
+// 「[Opus 5.6] The console stands once laye let somebody in: a root's with the invitations, anybody else's without. laye is asked in the」
+// 「[Opus 5.6] session it just gave: it gives it as its page's cookie too, and the app's http keeps that and says it back (laye-front」
+// 「[Opus 5.6] the_app_holds_a_laye_session.rs); the you page's asks carry it themselves.」
+let screen: { of: 'door' | 'person'; stands: Stands } | null = null;
+// 「[Opus 5.6] One change of screen at a time.」
+let changing: Promise<unknown> = Promise.resolve();
+const change = <T>(to: () => Promise<T>): Promise<T> => {
+  const done = changing.then(to, to);
+  changing = done.catch(() => {});
+  return done;
+};
 
-async function invitations(what: string, how: { method: string; headers?: Record<string, string>; body?: string }): Promise<string | undefined> {
-  const answer = await ask(LAYE + '/laye/invitations', how);
+/** 「[Opus 5.6] What stands gives way to what stands next, or to the page under it.」 */
+async function shows(next: typeof screen) {
+  await screen?.stands.gone();
+  screen = next;
+  document.documentElement.classList.toggle('is-standing', Boolean(next));
+}
+
+/** 「[Opus 5.6] What laye answered, or undefined where it refused, which is shown.」 */
+async function asks(what: string, path: string, how: { method: string; headers?: Record<string, string>; body?: string } = { method: 'GET' }): Promise<string | undefined> {
+  const answer = await ask(LAYE + path, how);
   const text = await answer.text();
   if (answer.ok) return text;
-  refused('laye /laye/invitations', text, `the app asked laye ${what} and was answered ${answer.status}`);
+  refused('laye ' + path, text, `the app asked laye ${what} and was answered ${answer.status}`);
   return undefined;
 }
 
-async function stands(held: Held) {
-  if (standing) return;
-  standing = true;
-  try {
-    standing = await rootStands({
-      picture: held.picture,
-      failed,
-      async all() {
-        const text = await invitations('for its invitations', { method: 'GET' });
-        return text === undefined ? undefined : (JSON.parse(text) as { invitations: Invitation[] }).invitations;
+/** 「[Opus 5.6] The same, in the session this page holds.」 */
+const mine = (what: string, path: string, method: 'GET' | 'POST' = 'GET', body?: object) => asks(what, path, {
+  method,
+  headers: { Authorization: 'Bearer ' + (localStorage.getItem(SESSION) ?? ''), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+  ...(body ? { body: JSON.stringify(body) } : {}),
+});
+
+const stands = (held: Held, root: boolean) => change(async () => {
+  if (screen?.of === 'person') return;
+  const person = await personStands({
+    failed,
+    async you() {
+      const text = await mine('who it has you as', '/laye/you');
+      if (text === undefined) return undefined;
+      const you = JSON.parse(text) as You;
+      return { ...you, name: you.name || held.name || '', picture: you.picture || held.picture || '' };
+    },
+    ends: async (key) => (await mine('to log out a session', '/laye/you/out', 'POST', { key })) !== undefined,
+    async deletes() {
+      if (await mine('to delete the account', '/laye/you/delete', 'POST', {}) === undefined) return false;
+      await forgotten();
+      await write('keys', 'me', undefined);
+      return true;
+    },
+    logOut: () => { void step('logging out', logOut); },
+    goes: (url) => { void step('opening ' + url, () => tauri!.opener.openUrl(url)); },
+    ...(root ? {
+      roots: {
+        async all() {
+          const text = await asks('for its invitations', '/laye/invitations');
+          return text === undefined ? undefined : (JSON.parse(text) as { invitations: Invitation[] }).invitations;
+        },
+        async make() {
+          const text = await asks('for an invitation', '/laye/invitations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seats: 1 }) });
+          return text === undefined ? undefined : JSON.parse(text) as Invitation;
+        },
       },
-      async make() {
-        const text = await invitations('for an invitation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seats: 1 }) });
-        return text === undefined ? undefined : JSON.parse(text) as Invitation;
-      },
-    });
-  } catch (e) {
-    standing = false;
-    throw e;
-  }
-  // 「[Opus 5.6] What was said over the root's screens goes at the next touch.」
-  if (standing) document.addEventListener('pointerdown', () => said(''));
+    } : {}),
+  });
+  if (!person) return;
+  await shows({ of: 'person', stands: person });
+});
+
+/** 「[Opus 5.6] What this app holds of who was signed in, gone from it.」 */
+async function forgotten() {
+  await write('held', 'binding', undefined);
+  try { localStorage.removeItem(SESSION); } catch { /* kept nowhere */ }
 }
+
+// "You would think that there has to be a button on the you page that lets you log out."
+// 「[Opus 5.6] laye logs this key out, and the app forgets the account whether or not laye answered: what laye did not do is shown.」
+async function logOut() {
+  await step('logging out at laye', async () => mine('to log this session out', '/laye/you/out', 'POST', { key: (await me()).did }));
+  await forgotten();
+  await drawn();
+}
+
+// 「[Opus 5.6] What was said over the console goes at the next touch.」
+document.addEventListener('pointerdown', () => { if (screen) said(''); });
 
 async function cameBack(url: string) {
   const ticket = new URL(url).searchParams.get('ceremony');
@@ -374,33 +435,38 @@ type Provider = { id: string; kind: string; label: string; host_prompt?: string;
 async function draw(): Promise<void> {
   const held = await proven();
   const presses = document.getElementById('presses')!;
-  const pressed: HTMLButtonElement[] = [];
   const you = document.getElementById('you')!;
   you.hidden = !held;
   if (held) {
     const claim = held.binding?.claim ?? {};
     document.getElementById('name')!.textContent = held.name || claim.canonical_id || '';
     document.getElementById('account')!.textContent = held.name ? claim.canonical_id ?? '' : (await me()).did;
-    pressed.push(press('forget this account', true, async () => {
-      await write('held', 'binding', undefined);
-      await hold();
-      await drawn();
-    }));
-    presses.replaceChildren(...pressed);
+    // 「[Opus 5.6] What stands where laye did not let the account in: who it is, and the way to another.」
+    presses.replaceChildren(press('forget this account', true, logOut));
     return;
   }
+  const ways: Way[] = [];
   const { providers } = (await (await ask(CEREMONY + '/auth/binding/providers?door=' + encodeURIComponent(DOOR))).json()) as { providers: Provider[] };
   for (const p of providers.filter((p) => p.kind === 'redirect')) {
-    pressed.push(press('Sign in with ' + p.label, false, async () => {
-      let host = '';
-      if (p.host_prompt) {
-        host = prompt(p.host_prompt, p.host_placeholder) ?? '';
-        if (!host) return;
-      }
-      await prove(p.id, host);
-    }));
+    ways.push({
+      id: p.id,
+      label: p.label,
+      does: () => {
+        void step('Sign in with ' + p.label, async () => {
+          let host = '';
+          if (p.host_prompt) {
+            host = prompt(p.host_prompt, p.host_placeholder) ?? '';
+            if (!host) return;
+          }
+          await prove(p.id, host);
+        });
+      },
+    });
   }
-  presses.replaceChildren(...pressed);
+  presses.replaceChildren();
+  await change(async () => {
+    if (screen?.of !== 'door') await shows({ of: 'door', stands: doorStands(ways, failed) });
+  });
 }
 
 // 「[Opus 5.5] Each step named, so what fails as the app opens says which step it was.」
