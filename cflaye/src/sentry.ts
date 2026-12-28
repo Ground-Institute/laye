@@ -147,8 +147,9 @@ async function watched(request: Request, asks: Asks[], name: string, stands: "al
     ws.addEventListener("message", (e) => {
       try {
         says.atC(one, JSON.parse(String(e.data)));
-      } catch {
-        // 「[Opus 5.5] What C handed is not what waits: kept as it was.」
+      } catch (why) {
+        // 「[Opus 5.6] What C handed is not what waits: kept as it was, and said.」
+        shown(from(name).receive(`${name}'s watch`, String(why)));
       }
     });
     ws.addEventListener("close", end);
@@ -176,8 +177,9 @@ async function watched(request: Request, asks: Asks[], name: string, stands: "al
           if (data === null) continue;
           try {
             says.fromBehind(JSON.parse(data));
-          } catch {
-            // 「[Opus 5.5] What the laye behind C said is not what waits: kept as it was.」
+          } catch (why) {
+            // 「[Opus 5.6] What the laye behind C said is not what waits: kept as it was, and said.」
+            shown(from(name).receive(`${name}'s watch`, String(why)));
           }
         }
       }

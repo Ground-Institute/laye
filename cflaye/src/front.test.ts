@@ -86,6 +86,15 @@ test("a person's own laye says its half with the other named as not answering, a
   assert.deepEqual(said.pop(), { collected: [{ did: "b" }] });
 });
 
+test("a laye behind it that fails before C's first word does not have C's half said as empty", () => {
+  const said: any[] = [];
+  const watch = new Watched(["c"], true, (event) => said.push(...events(event).events.map((data) => JSON.parse(String(data)))));
+  watch.fromBehind({ error: "connection refused", status: 504 });
+  assert.deepEqual(said, [], "nothing was said to wait before C said what does");
+  watch.atC(0, { collected: [{ did: "a" }] });
+  assert.deepEqual(said.pop().collected, [{ did: "a" }]);
+});
+
 test("with no laye behind it, what C holds is all of it", () => {
   const said: string[] = [];
   new Watched(["c"], false, (event) => said.push(event)).atC(0, { collected: [{ did: "a" }] });
