@@ -56,6 +56,16 @@ pub struct Stands {
     /// 「[Opus 5.5] When the app handed it, in seconds since 1970.」
     #[serde(default)]
     pub since: u64,
+    /// 「[Opus 5.6] The app it stands in (apns.rs, app_of); empty, laye's own.」
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
+}
+
+/// 「[Opus 5.6] A phone's token, as laye keeps it: the app Apple gave it to.」
+#[derive(Serialize, Deserialize, Default)]
+struct Phone {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    app: String,
 }
 
 /// "Apple is saying max 8 hours per activity, we dont care, we keep it going
@@ -102,11 +112,12 @@ pub fn a_token(said: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-/// Keeps what the app handed for `person`.
+/// Keeps what the app handed for `person`: which app, by `apns::app_of`.
 pub async fn keep(
     held: &Collections<'_, Etcd>,
     person: &str,
     handed: &Handed,
+    app: String,
     now: u64,
 ) -> Result<(), String> {
     let token = handed.token.trim().to_ascii_lowercase();
@@ -119,7 +130,11 @@ pub async fn keep(
             Op::Delete(key)
         } else {
             // 「[Opus 5.6] Until the app or Apple says the phone is gone.」
-            Op::Put(key, b"{}".to_vec(), Stays::UntilTakenOut)
+            Op::Put(
+                key,
+                serde_json::to_vec(&Phone { app }).map_err(|e| e.to_string())?,
+                Stays::UntilTakenOut,
+            )
         }
     } else {
         let key = format!("{STANDS}{token}");
@@ -146,6 +161,7 @@ pub async fn keep(
                 phone: handed.phone.trim().to_ascii_lowercase(),
                 shows,
                 since,
+                app,
             };
             Op::Put(
                 key,
@@ -1039,7 +1055,14 @@ pub async fn show(
             }
         }
         let waits = waits_on(person);
-        for (key, _) in phones {
+        for (key, kv) in phones {
+            let app = match serde_json::from_slice::<Phone>(&kv.value) {
+                Ok(kept) => kept.app,
+                Err(e) => {
+                    failed.push(format!("a phone of {person} does not read: {e}"));
+                    continue;
+                }
+            };
             let Some(phone) = key.rsplit('/').next().map(str::to_string) else {
                 continue;
             };
@@ -1072,6 +1095,7 @@ pub async fn show(
                     .to_string()
             };
             let said = Said {
+                app,
                 token: phone.clone(),
                 event: "start",
                 state: state.clone(),
@@ -1143,6 +1167,7 @@ pub async fn show(
             ),
         };
         let said = Said {
+            app: stands.app.clone(),
             token: token.clone(),
             event,
             state: state.clone(),

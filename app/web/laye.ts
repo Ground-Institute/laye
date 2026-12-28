@@ -19,8 +19,11 @@ import type { Invitation } from './invitations';
 import { doorStands, personStands, type Stands, type Way } from './root';
 import type { You } from './you';
 
-const LAYE = 'https://laye.ground.institute';
-const CEREMONY = 'https://api.q.sbvh.nl';
+// 「[Opus 5.6] Said when the page is built (app/page.sh).」
+declare const LAYE_AT: string;
+declare const LAYE_CEREMONY: string;
+const LAYE = LAYE_AT;
+const CEREMONY = LAYE_CEREMONY;
 // Where the ceremony returns to: a door the node names in am.toml.
 const DOOR = 'laye://door';
 
@@ -193,8 +196,17 @@ async function prove(provider: string, host: string) {
 const SESSION = 'session';
 const SESSION_AGAIN = 30 * 60 * 1000;
 
+// "invitation link with max x who can claim"
+// 「[Opus 5.6] The code of the invitation link the person gave the app, kept until laye let them in by it.」
+const INVITE = 'laye.invite';
+const carried = () => localStorage.getItem(INVITE) ?? undefined;
+
+// 「[Opus 5.6] Whether laye gave this key a session since the app opened.」
+let inside = false;
+
 async function hold() {
   const held = await proven();
+  inside = false;
   if (!held) {
     try { localStorage.removeItem(SESSION); } catch { /* kept nowhere */ }
     return;
@@ -205,7 +217,7 @@ async function hold() {
   const answer = await ask(LAYE + '/laye/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ did: self.did, signature: b64url(signature), challenge, bindings: [held.binding] }),
+    body: JSON.stringify({ did: self.did, signature: b64url(signature), challenge, bindings: [held.binding], invite: carried() }),
   });
   // What laye says is read as it came: a laye without /laye/session answers in
   // plain text, and parsing that as JSON says only that it is not JSON.
@@ -220,7 +232,43 @@ async function hold() {
   }
   const { session, level } = JSON.parse(text) as { session: string; level: string };
   localStorage.setItem(SESSION, session);
+  localStorage.removeItem(INVITE);
+  inside = true;
+  drawInvitation();
   await stands(held, level === 'ROOT');
+}
+
+// 「[Opus 5.6] An invitation link is laye's page with its code: https://laye.ground.institute/?invite=<code>.」
+function codeOf(link: string): string | null {
+  try { return new URL(link.trim()).searchParams.get('invite'); } catch { return null; }
+}
+
+// 「[Opus 5.6] The link, pasted, or handed over as laye-app://invite?invite=<code>.」
+async function invitedBy(link: string) {
+  const code = codeOf(link);
+  if (!code) { said('that is no invitation link', true); return; }
+  localStorage.setItem(INVITE, code);
+  if (!(await proven())) { said('now sign in'); return; }
+  said('');
+  await hold();
+}
+
+function field(label: string, type: string): HTMLInputElement {
+  const input = document.createElement('input');
+  input.type = type;
+  input.placeholder = label;
+  input.setAttribute('aria-label', label);
+  return input;
+}
+
+// 「[Opus 5.6] Where an invitation link goes, until laye lets the person in. A root's invitations are the root's screens'.」
+function drawInvitation() {
+  const place = document.getElementById('invitation')!;
+  if (inside) { place.replaceChildren(); return; }
+  const link = field('paste your invitation link', 'url');
+  place.replaceChildren(link, press('take the invitation', false, async () => {
+    await invitedBy(link.value);
+  }));
 }
 
 // "for the Laye root console, I did check it out. And I think it gets a go."
@@ -347,6 +395,7 @@ async function signIn(journey: string) {
       challenge,
       bindings: held ? [held.binding] : [],
       authorize: journey,
+      invite: carried(),
     }),
   });
   const text = await answer.text();
@@ -360,6 +409,7 @@ async function arrived(url: string) {
   const at = new URL(url);
   if (at.host === 'door') return cameBack(url);
   if (at.host === 'sign') return signIn(at.search.replace(/^\?/, ''));
+  if (at.host === 'invite') return invitedBy(url);
   if (at.host === 'error') return opened(at.searchParams.get('e') ?? '');
   if (at.host === 'asked') return answering(at.pathname.replace(/^\//, ''));
 }
@@ -442,7 +492,7 @@ async function draw(): Promise<void> {
     document.getElementById('name')!.textContent = held.name || claim.canonical_id || '';
     document.getElementById('account')!.textContent = held.name ? claim.canonical_id ?? '' : (await me()).did;
     // 「[Opus 5.6] What stands where laye did not let the account in: who it is, and the way to another.」
-    presses.replaceChildren(press('forget this account', true, logOut));
+    presses.replaceChildren(press('forget this account', true, async () => { await logOut(); drawInvitation(); }));
     return;
   }
   const ways: Way[] = [];
@@ -475,7 +525,10 @@ async function begin() {
   const opening = document.documentElement.classList;
   if (await step('reading the account this app holds', proven)) opening.add('is-opening');
   await step('drawing the page', drawn);
-  step('holding a laye session', hold).finally(() => opening.remove('is-opening'));
+  step('holding a laye session', async () => {
+    await hold();
+    if (!inside) drawInvitation();
+  }).finally(() => opening.remove('is-opening'));
   setInterval(() => step('holding a laye session again', hold), SESSION_AGAIN);
   const deepLink = tauri?.deepLink;
   if (!deepLink) return;

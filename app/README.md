@@ -17,6 +17,19 @@ cargo tauri ios build
 
 「[Fable 5.2] `page.sh` builds the page from its TypeScript before each of them.」
 
+## laye App
+
+"i would have two Laye's on my phone in order to test this flow out."
+"and i want to shed bevy"
+
+「[Opus 5.6] The same app with no scene, under an identity of its own, so it stands beside laye on one phone. What differs is `laye-app/`.」
+
+```
+cargo tauri dev --config laye-app/tauri.conf.json
+```
+
+「[Opus 5.6] Its build asks Apple which app it is (`laye-app/at_apple.py`), and is sent to TestFlight once App Store Connect has it.」
+
 ## What the node has to name
 
 The ceremony sends the app back to `laye://door`. A node returns a ceremony
