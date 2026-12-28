@@ -237,6 +237,15 @@ const SEEN: &str = "/seen/";
 /// 「[Opus 5.6] Seconds past its end that a signature is still known as presented: clocks differ.」
 const SEEN_PAST: u64 = 300;
 
+// "almost c down"
+/// 「[Opus 5.6] When a signature C kept is over, by its value: those kept before 2026-12-26 say it nowhere」
+/// 「[Opus 5.6] else. None for any other row.」
+pub fn seen_until(key: &str, value: &[u8]) -> Option<u64> {
+    key.strip_prefix(SEEN)?;
+    let until: u64 = std::str::from_utf8(value).ok()?.parse().ok()?;
+    Some(until.saturating_add(SEEN_PAST))
+}
+
 // "the receiver should be able to deal with not nice callers"
 /// 「[Opus 5.5] A request's signature, read and not yet taken: who signed it, and where C keeps」
 /// 「[Opus 5.5] that it was presented.」
@@ -474,6 +483,62 @@ pub async fn between<S: Store>(
         .then_some("the sender and the receiver are two people's"))
 }
 
+// "yeah, but the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+/// 「[Opus 5.6] What of one person's own agents is due goes by itself, and what of it goes next, and when.」
+/// 「[Opus 5.6] What is said between two people goes only as a person lets it go. Why any did not go is said.」
+pub async fn deliver_own_due<S: Store>(held: &Collections<'_, S>, now: u64) -> Due {
+    let mut due = Due::default();
+    let all = match held.all().await {
+        Ok(all) => all,
+        Err(why) => {
+            due.not.push(why);
+            due.next = Some(now + TRIED_AGAIN);
+            return due;
+        }
+    };
+    for one in all {
+        let Some(goes) = one.next_goes().filter(|goes| now <= goes + LATE_AT_MOST) else {
+            continue;
+        };
+        let next = match between(held, &one.from_did, &one.did).await {
+            Ok(Some(_)) => continue,
+            Ok(None) if now < goes => goes,
+            Ok(None) => match held.deliver_if_due(&one, now).await {
+                Ok(gone) => {
+                    due.gone += usize::from(gone);
+                    continue;
+                }
+                Err(why) => {
+                    due.not.push(why);
+                    now + TRIED_AGAIN
+                }
+            },
+            Err(why) => {
+                due.not.push(why);
+                now + TRIED_AGAIN
+            }
+        };
+        due.next = Some(due.next.map_or(next, |sooner| sooner.min(next)));
+    }
+    due
+}
+
+// "i can decide for myself for each of those due ones if i still want it or not."
+/// 「[Opus 5.6] Seconds past its time that something still goes by itself. C kept some for weeks before it」
+/// 「[Opus 5.6] had a clock: those wait for the person.」
+const LATE_AT_MOST: u64 = 24 * 3600;
+
+/// 「[Opus 5.6] Seconds until what did not go is tried again.」
+const TRIED_AGAIN: u64 = 60;
+
+/// 「[Opus 5.6] How many collections went, why any did not, and when the next one goes.」
+#[derive(Debug, Default)]
+pub struct Due {
+    pub gone: usize,
+    pub not: Vec<String>,
+    pub next: Option<u64>,
+}
+
 /// 「[Fable 5.2] The same, for the name a send was to.」
 pub async fn kept_because<S: Store>(
     held: &Collections<'_, S>,
@@ -683,7 +748,10 @@ pub async fn answer<S: Store, N: Store>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Answer, Asked, Who, answer, asked, between, person_answer, signer, took, who_bears};
+    use super::{
+        Answer, Asked, LATE_AT_MOST, TRIED_AGAIN, Who, answer, asked, between, deliver_own_due, person_answer, signer, took,
+        who_bears,
+    };
     use crate::kept::Kept;
     use crate::kept::tests::Held;
     use laye_said::Store;
@@ -981,6 +1049,64 @@ mod tests {
             Some("/names/slate")
         );
         assert!(handed.contains_key("/names/slate"));
+    }
+
+    // "It releases by itself. Everything A said reaches agent B."
+    // 「[Opus 5.6] What one of a person's agents says to another goes by itself when it is due, and C knows」
+    // 「[Opus 5.6] when to wake for it. What another person's agent says waits for the person.」
+    #[wasm_bindgen_test]
+    async fn what_a_persons_own_agents_say_goes_when_it_is_due() {
+        let kept = Kept(Held::default());
+        let (yes, alder, slate, stranger) = (laye_me::fresh(), laye_me::fresh(), laye_me::fresh(), laye_me::fresh());
+        let held = Collections {
+            kept: &kept,
+            laye: "did:key:c",
+        };
+        let names = Names {
+            kept: &kept,
+            admitters: vec![did_of(&yes)],
+        };
+        let said_yes = serde_json::json!({ "person": "alice", "level": "ROOT", "label": "l", "at": 1, "by": "did:key:laye" });
+        let whose = laye_said::Op::Put(
+            format!("/keys/{}", did_of(&yes)),
+            said_yes.to_string().into_bytes(),
+            laye_said::Stays::UntilTakenOut,
+        );
+        kept.txn(&[], vec![whose]).await.unwrap();
+        for (agent, name) in [(&slate, "Slate"), (&alder, "Alder")] {
+            let form = format!("did={}&label={name}", did_of(agent).replace(':', "%3A"));
+            answer(&held, &names, Asked::Admit, &did_of(&yes), form.as_bytes(), NOW).await;
+            let named = serde_json::json!({ "name": name }).to_string();
+            answer(&held, &names, Asked::Name, &did_of(agent), named.as_bytes(), NOW).await;
+        }
+        assert_eq!(deliver_own_due(&held, NOW).await.next, None, "nothing waits, and C wakes for nothing");
+
+        let say = |says: &str| serde_json::json!({ "message": { "parts": [{ "text": says }] } }).to_string();
+        for (by, says) in [(&alder, "the build on k is red"), (&stranger, "hello")] {
+            let sent = answer(&held, &names, Asked::SendAlone { name: "Slate" }, &did_of(by), say(says).as_bytes(), NOW).await;
+            assert!(matches!(sent, Answer::Said(200, _)), "{sent:?}");
+        }
+        let goes = NOW + laye_said::collected::wait();
+        let before = deliver_own_due(&held, goes - 1).await;
+        assert_eq!((before.gone, before.next, before.not.len()), (0, Some(goes), 0));
+        let weeks_late = deliver_own_due(&held, goes + LATE_AT_MOST + 1).await;
+        assert_eq!((weeks_late.gone, weeks_late.next), (0, None), "what was kept for weeks went all at once");
+        let then = deliver_own_due(&held, goes).await;
+        assert_eq!((then.gone, then.next, then.not.len()), (1, None, 0));
+
+        let news = kept.under(laye_said::collected::NEWS).await.unwrap();
+        assert_eq!(news.len(), 1, "what a stranger's agent said went by itself");
+        let note = String::from_utf8(news[0].1.value.clone()).unwrap();
+        assert!(note.contains("the build on k is red") && !note.contains("hello"), "{note}");
+        let waits = held.shown_to("alice", "ROOT").await.unwrap();
+        assert_eq!(waits.iter().map(|c| c.waiting.len()).sum::<usize>(), 1, "the stranger's still waits");
+
+        let unread = Collections {
+            kept: &Refusing,
+            laye: "did:key:c",
+        };
+        let not = deliver_own_due(&unread, goes).await;
+        assert_eq!((not.not, not.next), (vec![REFUSED.to_string()], Some(goes + TRIED_AGAIN)), "C forgot what it could not read");
     }
 
     // "ok, i agree with the plan"

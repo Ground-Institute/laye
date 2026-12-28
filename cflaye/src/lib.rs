@@ -30,6 +30,20 @@ const ALONE: &str = "x-c-alone";
 /// 「[Fable 5.2] On C's answer to a send it kept: why it was C's to keep (src/said.rs between).」
 const KEPT_WHY: &str = "x-c-kept-why";
 
+// "yeah, but the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+/// 「[Opus 5.6] Set in a deployment's wrangler.jsonc where it is a person's own laye: what one of their agents」
+/// 「[Opus 5.6] says to another is kept here, and is asked of no laye behind it.」
+const KEEPS_OWN: &str = "KEEPS_OWN";
+
+/// 「[Opus 5.6] The person's zone: what is due in their night goes in their morning (laye-said, wakes_at).」
+const NIGHT_ZONE: &str = "NIGHT_ZONE";
+
+/// 「[Opus 5.6] How long what an agent says waits, in seconds, where the person sets it. Unset, it is laye's own.」
+const WAIT_SECONDS: &str = "WAIT_SECONDS";
+
+/// 「[Opus 5.6] Where a press was made, as the laye that holds the phone says it: the island.」
+const PRESSED_ON: &str = "x-laye-pressed-on";
+
 const IDENTIFY: &str = "/laye/1.0.0";
 
 // "but these are' layes' what  if laye adds another one"
@@ -208,9 +222,14 @@ impl Peer {
             }
             let body = req.bytes().await?;
             let changes = matches!(asked, said::Asked::Act { .. });
+            let on_the_island = req.headers().get(PRESSED_ON)?.as_deref() == Some("the island");
+            let asked = match asked {
+                said::Asked::Act { named, .. } if on_the_island => said::Asked::Act { named, from: "the island" },
+                asked => asked,
+            };
             let answer = said::person_answer(&held, asked, &who, &body, now).await;
             if changes && matches!(answer, said::Answer::Said(200, _)) {
-                self.tell_watchers(&held).await;
+                self.changed(&held, now).await;
             }
             return answered(answer);
         }
@@ -221,7 +240,8 @@ impl Peer {
                 Ok(None) => return handed_on("1"),
                 Err(refused) => return answered(refused),
             };
-        let alone = req.headers().has(ALONE)?;
+        let own = self.keeps_own();
+        let alone = own || req.headers().has(ALONE)?;
         let body = req.bytes().await?;
         let held = laye_said::collected::Collections {
             kept: &kept,
@@ -282,9 +302,12 @@ impl Peer {
             return answered(refused);
         }
         if changes && matches!(answer, said::Answer::Said(200, _)) {
-            self.tell_watchers(&held).await;
+            self.changed(&held, now).await;
         }
         let why = match (sent_to, &answer) {
+            (Some(_), said::Answer::Said(200, _)) if own => {
+                Some("it is the laye of the person whose agent said it".to_string())
+            }
             (Some(_), said::Answer::Said(200, _)) if alone => {
                 Some("their own laye did not take it".to_string())
             }
@@ -316,6 +339,36 @@ impl Peer {
         })?;
         pair.server.send_with_str(waits_on(held, person, level).await)?;
         Response::from_websocket(pair.client)
+    }
+
+    fn keeps_own(&self) -> bool {
+        self.env.var(KEEPS_OWN).is_ok_and(|v| v.to_string() == "yes")
+    }
+
+    /// 「[Opus 5.6] What waits changed: each who watches is handed it, and C wakes when the next of it is due.」
+    async fn changed(&self, held: &Held_<'_>, now: u64) {
+        self.tell_watchers(held).await;
+        if self.keeps_own()
+            && let Err(why) = self.deliver_due(held, now).await
+        {
+            console_error!("what is due does not go by itself: {why}");
+        }
+    }
+
+    // "It releases by itself. Everything A said reaches agent B."
+    /// 「[Opus 5.6] What is due goes, and C asks to be woken for the next. It sleeps until then.」
+    async fn deliver_due(&self, held: &Held_<'_>, now: u64) -> std::result::Result<(), String> {
+        let due = said::deliver_own_due(held, now).await;
+        for why in &due.not {
+            console_error!("what was collected and due was not delivered: {why}");
+        }
+        if due.gone > 0 {
+            self.tell_watchers(held).await;
+        }
+        match due.next {
+            Some(at) => kept::InStorage(self.state.storage()).wakes_by(at.saturating_mul(1000)).await,
+            None => Ok(()),
+        }
     }
 
     /// 「[Opus 5.5] Each person watching is handed what waits on them, whole, as it is now.」
@@ -454,6 +507,23 @@ impl DurableObject for Peer {
         if let Ok(name) = env.var("NAME") {
             said::named_as(&name.to_string());
         }
+        // 「[Opus 5.6] One isolate is one deployment, so the zone it holds already is this one.」
+        if let Ok(zone) = env.var(NIGHT_ZONE) {
+            match zone.to_string().parse() {
+                Ok(zone) => {
+                    laye_said::collected::keep_night(zone);
+                }
+                Err(why) => console_error!("{NIGHT_ZONE} is no zone, and nothing waits for the morning: {why}"),
+            }
+        }
+        if let Ok(wait) = env.var(WAIT_SECONDS) {
+            match wait.to_string().parse() {
+                Ok(seconds) => {
+                    laye_said::collected::keep_wait(seconds);
+                }
+                Err(why) => console_error!("{WAIT_SECONDS} is no number of seconds, and laye's own stands: {why}"),
+            }
+        }
         Self {
             state,
             env,
@@ -464,8 +534,21 @@ impl DurableObject for Peer {
     // "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
     /// 「[Opus 5.6] C wakes to take out what is over. What it could not is said, and Cloudflare asks again.」
     async fn alarm(&self) -> Result<Response> {
+        if self.keeps_own() {
+            let did = self.own()?.did;
+            let kept = kept::Kept(kept::InStorage(self.state.storage()));
+            let held = laye_said::collected::Collections {
+                kept: &kept,
+                laye: &did,
+            };
+            let now = (js_sys::Date::now() / 1000.0) as u64;
+            if let Err(why) = self.deliver_due(&held, now).await {
+                console_error!("C was not asked to wake for what is due: {why}");
+                return Err(worker::Error::RustError(why));
+            }
+        }
         match kept::InStorage(self.state.storage()).take_out_over().await {
-            Ok(out) => Response::ok(format!("{out} taken out")),
+            Ok(pass) => Response::ok(format!("{} read, {} taken out", pass.read, pass.out)),
             Err(why) => {
                 worker::console_error!("cflaye: what is over was not all taken out: {why}");
                 Err(worker::Error::RustError(why))
@@ -485,11 +568,17 @@ impl DurableObject for Peer {
                 Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
             };
             let dial = format!("{}/p2p/{peer}", self.env.var("LISTEN")?);
+            // "nothing you create is a black box"
+            // 「[Opus 5.6] How far C is in taking out what is over (src/kept.rs Pass), or why that was not read.」
+            let over = match kept::InStorage(self.state.storage()).pass().await {
+                Ok(pass) => serde_json::json!({ "read": pass.read, "out": pass.out, "whole": pass.is_whole() }),
+                Err(why) => serde_json::json!({ "error": why }),
+            };
             let held = self.held.borrow();
             let recent = held.as_ref().map(|held| held.recent.borrow().clone()).unwrap_or_default();
             // 「[Opus 5.6] awake: whether the peer is held, which keeps the Durable Object awake with it.」
             return Response::from_json(
-                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "recent": recent }),
+                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "over": over, "recent": recent }),
             );
         }
         if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {

@@ -15,10 +15,9 @@ let
     ref = "refs/tags/${tag}";
   }}/ci/ios.nix";
   inherit (import ./shared/page.nix) bun;
+  # "doesnt eh app have its own code"
   paths = [
     "app/**"
-    "Cargo.toml"
-    "Cargo.lock"
     "ci/app.nix"
     "ci/shared/**"
     ".github/workflows/app.yml"
@@ -27,8 +26,11 @@ in
 {
   name = "app";
   on = {
-    push = { inherit paths; };
-    pull_request = { inherit paths; };
+    # "make the Mac jobs after things land on main, not on every commit to a pr"
+    push = {
+      branches = [ "main" ];
+      inherit paths;
+    };
     workflow_dispatch = { };
   };
   jobs = {

@@ -1,0 +1,148 @@
+// "yeah, but the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+// "i care about a couple of things"
+// "agent harness sessions"
+// "them receiving and being able to send"
+// "Code that lands on main has ran somewhere before."
+// 「[Opus 5.6] A person's own CFLaye, at laye's name, with the laye behind it not there, as Cloudflare's own」
+// 「[Opus 5.6] runtime runs it: one of their agents says something to another, the person sees it on the watch」
+// 「[Opus 5.6] as it is said, lets it go, and it is received. What nobody lets go goes by itself.」
+//
+// 「[Opus 5.6] bun ci/own.ts」
+
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const PORT = 8790;
+const LAYE = "laye.localhost";
+const WAIT = 12;
+const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+type Key = { did: string; key: KeyObject; kept: string };
+
+function base58(bytes: Uint8Array): string {
+  let n = BigInt("0x" + Buffer.from(bytes).toString("hex"));
+  let out = "";
+  for (; n > 0n; n /= 58n) out = ALPHABET[Number(n % 58n)] + out;
+  return out;
+}
+
+function fresh(): Key {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const pub = Buffer.from(publicKey.export({ format: "jwk" }).x as string, "base64url");
+  const seed = Buffer.from(privateKey.export({ format: "jwk" }).d as string, "base64url");
+  return {
+    did: `did:key:z${base58(Buffer.concat([Buffer.from([0xed, 0x01]), pub]))}`,
+    key: privateKey,
+    kept: Buffer.concat([Buffer.from([0x08, 0x01, 0x12, 0x40]), seed, pub]).toString("base64"),
+  };
+}
+
+function token(k: Key, more: object): string {
+  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const claims = { iss: k.did, exp: Math.floor(Date.now() / 1000) + 600, jti: randomBytes(16).toString("hex"), ...more };
+  const input = `${part({ alg: "EdDSA", typ: "JWT" })}.${part(claims)}`;
+  return `${input}.${sign(null, Buffer.from(input), k.key).toString("base64url")}`;
+}
+
+const signed = (k: Key) => `Signed ${token(k, { sub: k.did, aud: `https://${LAYE}`, exp: Math.floor(Date.now() / 1000) + 60 })}`;
+
+const [itself, signsIn, person, slate, alder] = [fresh(), fresh(), fresh(), fresh(), fresh()];
+const session = `Bearer ${token(signsIn, { sub: "alice", route: "github:1", label: "ROOT", aud: "laye person" })}`;
+
+const vars = { LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: WAIT, ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept };
+const wrangler = Bun.spawn(
+  ["npx", "--yes", "wrangler@4.177.0", "dev", "--port", String(PORT), "--persist-to", mkdtempSync(join(tmpdir(), "own-")), ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])],
+  { cwd: join(import.meta.dir, ".."), stdout: "inherit", stderr: "inherit", env: { ...process.env, CI: "1" } },
+);
+
+async function ask(said: string, path: string, init: RequestInit, want = 200): Promise<any> {
+  const began = Date.now();
+  const answered = await fetch(`http://localhost:${PORT}${path}`, { ...init, headers: { ...(init.headers as object), Host: LAYE } });
+  const body = await answered.text();
+  console.log(`${said} (${Date.now() - began} ms): ${answered.status} ${body.slice(0, 300)}`);
+  if (answered.status !== want) throw new Error(`${said}: wanted ${want}, was answered ${answered.status}`);
+  return JSON.parse(body);
+}
+
+// 「[Opus 5.6] The person's watch, as mycelia holds it: each whole it said, and when.」
+const whole: { at: number; list: any }[] = [];
+function watches(): void {
+  const asked = request({ port: PORT, path: "/laye/collected/watch", headers: { Host: LAYE, Authorization: session } }, (answered) => {
+    if (answered.statusCode !== 200) throw new Error(`the watch was refused with ${answered.statusCode}`);
+    let said = "";
+    answered.on("data", (piece) => {
+      said += piece;
+      for (let end = said.indexOf("\n\n"); end >= 0; end = said.indexOf("\n\n")) {
+        const event = said.slice(0, end);
+        said = said.slice(end + 2);
+        if (event.startsWith("data: ")) whole.push({ at: Date.now(), list: JSON.parse(event.slice(6)) });
+      }
+    });
+    answered.on("end", watches);
+  });
+  asked.end();
+}
+
+async function onTheWatch(what: string, since: number, is: (list: any) => boolean, within = 2_000): Promise<number> {
+  while (Date.now() - since < within) {
+    const seen = whole.find((one) => one.at >= since && is(one.list));
+    if (seen) {
+      console.log(`${what}: on the watch after ${seen.at - since} ms`);
+      return seen.at;
+    }
+    await Bun.sleep(10);
+  }
+  throw new Error(`${what}: not on the watch within ${within} ms; last said ${JSON.stringify(whole.at(-1)?.list)}`);
+}
+
+const waiting = (list: any): string[] => list.collected.flatMap((c: any) => c.waiting.map((w: any) => w.says));
+
+try {
+  for (let up = false; !up; ) {
+    if (wrangler.exitCode !== null) throw new Error(`wrangler ended (${wrangler.exitCode}) before it was up`);
+    up = await fetch(`http://localhost:${PORT}/health`).then((r) => r.ok, () => false);
+    if (!up) await Bun.sleep(500);
+  }
+  const post = (authorization: string, body: string): RequestInit => ({ method: "POST", headers: { Authorization: authorization }, body });
+  const yes = JSON.stringify({ person: "alice", level: "ROOT", label: "l", at: 1, by: signsIn.did });
+  await ask("whose the key is that admits", "/laye/kept/import", post(signed(person), JSON.stringify({ [`/keys/${person.did}`]: yes })));
+  for (const [agent, name] of [[slate, "Slate"], [alder, "Alder"]] as const) {
+    await ask(`${name} is admitted`, "/auth/admit", post(signed(person), new URLSearchParams({ did: agent.did, label: name }).toString()));
+    await ask(`${name} takes its name`, "/i/name", post(signed(agent), JSON.stringify({ name })));
+  }
+
+  watches();
+  await onTheWatch("the laye behind it is named as not answering", Date.now(), (list) => list.not_answered?.[0]?.at === "the laye behind it", 8_000);
+
+  const says = (text: string) => JSON.stringify({ message: { messageId: "m", role: "ROLE_USER", parts: [{ text }] } });
+  const row = async () => (await ask("Slate's machine reads the row", `/am/statusline?format=json&at=${Date.now()}`, { headers: { Authorization: signed(slate) } })).items;
+
+  let since = Date.now();
+  const sent = await ask("Alder says something to Slate", "/a2a/Slate/message:send", post(signed(alder), says("the build on k is red")));
+  await onTheWatch("what Alder said", since, (list) => waiting(list).includes("the build on k is red"));
+
+  since = Date.now();
+  await ask("the person lets it go", "/laye/collected/release", post(session, JSON.stringify({ to: slate.did })));
+  await onTheWatch("the release", since, (list) => waiting(list).length === 0);
+  const items = await row();
+  if (items.length !== 1) throw new Error(`${items.length} are on the row, and one was let go`);
+  const got = await ask("Slate receives it", `/am/statusline/${items[0].id}`, { headers: { Authorization: signed(slate) } });
+  if (!got.note.includes("the build on k is red")) throw new Error("Slate received something else");
+  const state = async (id: string) => (await ask("Alder asks what became of it", `/a2a/Slate/tasks/${id}?at=${Date.now()}`, { headers: { Authorization: signed(alder) } })).status.state;
+  if ((await state(sent.task.id)) !== "TASK_STATE_COMPLETED") throw new Error("Alder is not told that Slate has it");
+  if ((await row()).length !== 0) throw new Error("it is on the row again once it was received");
+
+  since = Date.now();
+  await ask("Alder says something nobody lets go", "/a2a/Slate/message:send", post(signed(alder), says("nobody presses this")));
+  await onTheWatch("it", since, (list) => waiting(list).includes("nobody presses this"));
+  const gone = await onTheWatch("it goes by itself", Date.now(), (list) => waiting(list).length === 0, (2 * WAIT + 5) * 1000);
+  if (gone - since < (WAIT - 2) * 1000) throw new Error("it went before it was due");
+  if ((await row()).length !== 1) throw new Error("what went by itself is not on the row");
+  console.log("a person's own CFLaye carries what their agents say, with no laye behind it");
+} finally {
+  wrangler.kill();
+  await wrangler.exited;
+}
+process.exit(0);

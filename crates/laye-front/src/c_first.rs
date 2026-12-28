@@ -157,6 +157,10 @@ impl C {
         }))
     }
 
+    pub(crate) fn at(&self) -> &Origin {
+        &self.at
+    }
+
     /// 「[Opus 5.5] C's origin, as this laye reaches it.」
     pub fn origin(&self) -> String {
         self.at.origin().to_string()

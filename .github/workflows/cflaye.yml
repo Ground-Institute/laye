@@ -90,6 +90,11 @@
           "name": "one in front of another, each keeps its own",
           "run": "timeout 300 bun ci/between.ts",
           "working-directory": "cflaye"
+        },
+        {
+          "name": "a person's own carries what their agents say with no laye behind it",
+          "run": "timeout 300 bun ci/own.ts",
+          "working-directory": "cflaye"
         }
       ]
     }

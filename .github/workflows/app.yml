@@ -302,21 +302,12 @@
   },
   "name": "app",
   "on": {
-    "pull_request": {
-      "paths": [
-        "app/**",
-        "Cargo.toml",
-        "Cargo.lock",
-        "ci/app.nix",
-        "ci/shared/**",
-        ".github/workflows/app.yml"
-      ]
-    },
     "push": {
+      "branches": [
+        "main"
+      ],
       "paths": [
         "app/**",
-        "Cargo.toml",
-        "Cargo.lock",
         "ci/app.nix",
         "ci/shared/**",
         ".github/workflows/app.yml"
