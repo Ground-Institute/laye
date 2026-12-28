@@ -125,7 +125,7 @@ mod tests {
 
     use super::*;
     use crate::held_in_tests::{Held, did, done};
-    use crate::passkeys::{EDDSA, only_these};
+    use crate::passkeys::{EDDSA, only_these, session_for};
     use crate::sessions::Who;
 
     const NAME: &str = "c.example";
@@ -135,15 +135,30 @@ mod tests {
         PasskeysAt { rp_id: NAME.into(), origins: vec![format!("https://{NAME}")] }
     }
 
-    fn who(route: &str) -> Who {
-        Who { person: route.into(), route: route.into(), level: "ROOT".into(), until: 0 }
+    /// 「[Opus 5.6] Who signed in at this laye by a passkey, as its session says it.」
+    fn who(c: &Keypair, route: &str) -> Who {
+        let passkey = Passkey {
+            person: route.into(),
+            level: "ROOT".into(),
+            binding: None,
+            alg: EDDSA,
+            public_key: String::new(),
+            sign_count: 0,
+            owners: vec![],
+            rp_id: "laye.example".into(),
+            by: did(c),
+            at: NOW,
+            shown: None,
+        };
+        let session = session_for(&passkey, &did(c), c, NOW, "asserted").session.unwrap();
+        sessions::who(&session, &did(c), NOW).unwrap()
     }
 
     /// 「[Opus 5.6] The ticket another laye sends `person` back with.」
     fn shown(held: &Held, c: &Keypair, person: &str) -> String {
         let (to, by) = ([door_of(NAME)], [did(c)]);
         let ticket = door::open(c, &to, &to[0], NOW).unwrap();
-        done(door::send(held, &ticket, &Doors { to: &to, begun_by: &by }, &who(person), &did(c), c, NOW)).unwrap();
+        done(door::send(held, &ticket, &Doors { to: &to, begun_by: &by }, &who(c, person), &did(c), c, NOW)).unwrap();
         ticket
     }
 
