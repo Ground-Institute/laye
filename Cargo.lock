@@ -1943,6 +1943,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "ciborium",
  "getrandom 0.2.17",
  "laye-me",
  "libp2p-identity",
