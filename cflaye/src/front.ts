@@ -95,28 +95,32 @@ export async function inTime(ask: (signal: AbortSignal) => Promise<Response>, wa
 export class Watched {
   private each: Half[];
   private behind: Half | null;
-  private heard: boolean;
+  // 「[Opus 5.6] Who has not said its first word yet.」
+  private unheard: Set<Half>;
   private write: (said: string) => void;
 
   constructor(names: string[], hasBehind: boolean, write: (said: string) => void) {
     this.each = names.map((at) => ({ at, said: { collected: [] } }));
     this.behind = hasBehind ? { at: BEHIND, said: { collected: [] } } : null;
-    this.heard = !hasBehind;
+    this.unheard = new Set(this.behind ? [...this.each, this.behind] : this.each);
     this.write = write;
   }
 
   atC(one: number, said: Half["said"]): void {
     const half = this.each[one];
     if (!half) return;
-    half.said = said;
-    if (this.heard) this.say();
+    this.hears(half, said);
   }
 
   fromBehind(said: Half["said"]): void {
     if (!this.behind) return;
-    this.behind.said = said;
-    this.heard = true;
-    this.say();
+    this.hears(this.behind, said);
+  }
+
+  private hears(half: Half, said: Half["said"]): void {
+    half.said = said;
+    this.unheard.delete(half);
+    if (this.unheard.size === 0) this.say();
   }
 
   private say(): void {

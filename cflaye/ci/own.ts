@@ -11,7 +11,6 @@
 
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { mkdtempSync } from "node:fs";
-import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -66,23 +65,31 @@ async function ask(said: string, path: string, init: RequestInit, want = 200): P
   return JSON.parse(body);
 }
 
-// 「[Opus 5.6] The person's watch, as mycelia holds it: each whole it said, and when.」
+// 「[Opus 5.6] The person's watch, as mycelia holds it: each whole it said, and when. curl reads it: Bun 1.3.9's node:http」
+// 「[Opus 5.6] lost an event the Worker had written in 8 of 96 runs, and curl beside it had each of them.」
 const whole: { at: number; list: any }[] = [];
-function watches(): void {
-  const asked = request({ port: PORT, path: "/laye/collected/watch", headers: { Host: LAYE, Authorization: session } }, (answered) => {
-    if (answered.statusCode !== 200) throw new Error(`the watch was refused with ${answered.statusCode}`);
+const reads = { over: false, stop: () => {} };
+async function watches(): Promise<void> {
+  for (;;) {
+    const watching = Bun.spawn(
+      ["curl", "-sSN", "--fail-with-body", "-H", `Host: ${LAYE}`, "-H", `Authorization: ${session}`, `http://localhost:${PORT}/laye/collected/watch`],
+      { stdin: "ignore", stdout: "pipe", stderr: "inherit" },
+    );
+    reads.stop = () => watching.kill();
+    const decoder = new TextDecoder();
     let said = "";
-    answered.on("data", (piece) => {
-      said += piece;
+    for await (const piece of watching.stdout) {
+      said += decoder.decode(piece, { stream: true });
       for (let end = said.indexOf("\n\n"); end >= 0; end = said.indexOf("\n\n")) {
         const event = said.slice(0, end);
         said = said.slice(end + 2);
         if (event.startsWith("data: ")) whole.push({ at: Date.now(), list: JSON.parse(event.slice(6)) });
       }
-    });
-    answered.on("end", watches);
-  });
-  asked.end();
+    }
+    const ended = await watching.exited;
+    if (reads.over) return;
+    if (ended !== 0) throw new Error(`the watch ended with curl's ${ended}: ${said}`);
+  }
 }
 
 async function onTheWatch(what: string, since: number, is: (list: any) => boolean, within = 2_000): Promise<number> {
@@ -113,7 +120,10 @@ try {
     await ask(`${name} takes its name`, "/i/name", post(signed(agent), JSON.stringify({ name })));
   }
 
-  watches();
+  watches().catch((why) => {
+    console.error(why);
+    process.exit(1);
+  });
   await onTheWatch("the laye behind it is named as not answering", Date.now(), (list) => list.not_answered?.[0]?.at === "the laye behind it", 8_000);
 
   const says = (text: string) => JSON.stringify({ message: { messageId: "m", role: "ROLE_USER", parts: [{ text }] } });
@@ -142,6 +152,8 @@ try {
   if ((await row()).length !== 1) throw new Error("what went by itself is not on the row");
   console.log("a person's own CFLaye carries what their agents say, with no laye behind it");
 } finally {
+  reads.over = true;
+  reads.stop();
   wrangler.kill();
   await wrangler.exited;
 }

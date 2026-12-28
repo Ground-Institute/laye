@@ -775,8 +775,8 @@ impl Collected {
         }
     }
 
-    /// What goes once it is due, by id. An approval waits on the person's
-    /// answer, and is never released for being due: what goes is the rest.
+    /// 「[Opus 5.6] What goes once it is due, by id. An approval waits on the person's」
+    /// 「[Opus 5.6] answer, and is never released for being due: what goes is the rest.」
     fn go_by_themselves(&self) -> Vec<String> {
         self.waiting
             .iter()
@@ -2102,14 +2102,14 @@ impl<K: Store> Collections<'_, K> {
             says: None,
             into: None,
         };
-        // One kept before a collection was its own has no id: it is
-        // taken apart, and what was due of it goes by what it is.
+        // 「[Opus 5.6] One kept before a collection was its own has no id: it is」
+        // 「[Opus 5.6] taken apart, and what was due of it goes by what it is.」
         let collection = (!held.id.is_empty()).then_some(held.id.as_str());
         if let Err(failure) = self
             .act(&held.did, collection, &release, By::due(), now)
             .await
         {
-            // Kept with what waits, as QNTX keeps a failure (failedToDeliver).
+            // 「[Opus 5.6] Kept with what waits, as QNTX keeps a failure (failedToDeliver).」
             let why = format!("{}: {}", failure.title(), failure.why());
             self.failed(&held.did, &held.id, &why, now).await;
             return Err(format!("{}: {why}", held.to));
