@@ -460,7 +460,7 @@ pub fn asked_surface(c: &Collected) -> Option<serde_json::Value> {
 }
 
 /// 「[Fable 5.2] The first sentence of what an agent answered: its first line, to where a sentence ends.」
-fn first_sentence(answered: &str) -> String {
+pub(crate) fn first_sentence(answered: &str) -> String {
     let first = answered.trim().lines().next().unwrap_or_default();
     [". ", "! ", "? "]
         .iter()
@@ -999,7 +999,7 @@ pub async fn show(
     }
     // "Agent to agent messages get their own contract in remote notification service."
     if through_rns {
-        crate::speaks::without_what_agents_say(held, &mut all).await;
+        crate::speaks::without_what_agents_say(held, &mut all, now).await;
     }
     let stands: Vec<(String, Stands)> = match held.kept.under(STANDS).await {
         Ok(kvs) => kvs
