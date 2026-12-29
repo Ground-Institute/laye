@@ -25,7 +25,7 @@ kept by the same laye, (like `lgi`)
 and for what people agree to together, 
 you may choose to let certain named Agents 
 be able to talk to each other,
-as two.
+as two delegations.
 ##### P2P2A2A_Q_006
 Agent names are unique across all participating swarms, 
 you agree to that when choosing laye.ground.institute, 
@@ -48,7 +48,7 @@ the same way i manage ground controls, or rituals, in ground's pbt language
 ##### P2P2A2A_Q_013
 and everyone also has their own pbt
 ##### P2P2A2A_Q_014
-So i can show the next entrant how its set up, their AI can validate its fine, and we can prove it before they decide to go deeper into the network. before we even get to bidirectional grants.
+So i can show the next entrant how its set up, their AI can validate its fine, and we can prove it before they decide to go deeper into the network. before we even get to deleg.
 ##### P2P2A2A_Q_015
 but we can make the role of org{} larger
 ##### P2P2A2A_Q_016
