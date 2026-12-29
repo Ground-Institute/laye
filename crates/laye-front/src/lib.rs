@@ -3367,7 +3367,18 @@ async fn asked(
         None if post && rest.is_empty() => {}
         Some((id, "")) if get && !id.is_empty() => {
             return match held.asked_now(subject, id).await {
-                Ok(Some(now)) => json(StatusCode::OK, now.to_string()),
+                Ok(Some(mut now)) => {
+                    // "control is hidden from me"
+                    // 「[Fable 5.2] A question the phone does not show as it should says so to the session that waits on it.」
+                    if now.get("state").and_then(|s| s.as_str()) == Some("waiting") {
+                        match rns::refusal(inner, &keys.etcd, id).await {
+                            Ok(Some(said)) => now["phone"] = serde_json::Value::String(said),
+                            Ok(None) => {}
+                            Err(why) => now["phone"] = serde_json::Value::String(why),
+                        }
+                    }
+                    json(StatusCode::OK, now.to_string())
+                }
                 Ok(None) => said(
                     StatusCode::NOT_FOUND,
                     laye_said::governance::say("asked-nothing-at-laye-that-is", &[("subject", subject), ("id", id)]),
