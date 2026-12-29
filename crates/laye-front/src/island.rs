@@ -165,8 +165,6 @@ fn goes_to(c: &Collected) -> String {
 }
 
 /// 「[Opus 5.5] The options laye says, and the act each is on the collection (lib.rs, act_on).」
-/// 「[Opus 5.6] The island's slot 4 is 4a, 4b, 4c and 4d.」
-pub const OPTIONS_AT_MOST: usize = 4;
 pub const CHOOSE: &str = "this one";
 /// 「[Opus 5.5] The App's send on a question: what was picked, or the person's own words.」
 pub const ANSWER: &str = "answer";
@@ -216,14 +214,7 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
         return answered_in_app(&said, surface);
     }
     let option = text("/action/context/stands/option").unwrap_or_default();
-    // 「[Fable 5.2] A press on a question the island drew with its own answers: what was pressed is the answer,」
-    // 「[Fable 5.2] and laye takes only one the question offers (collected, chosen).」
-    let answers = text("/action/context/asked").is_some();
-    let act = if answers {
-        "choose"
-    } else if let Some(act) = act_of(option) {
-        act
-    } else {
+    let Some(act) = act_of(option) else {
         return Err((surface, format!("{option:?} is no option laye said")));
     };
     let (Some(to), Some(collection)) = (
@@ -238,11 +229,7 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     // 「[Opus 5.5] A press on a question carries the option it was drawn with: only that is chosen.」
     let mut asked = serde_json::json!({ "to": to, "collection": collection });
     if act == "choose"
-        && let Some(choice) = if answers {
-            Some(option).filter(|pressed| !pressed.is_empty())
-        } else {
-            text("/action/context/choice")
-        }
+        && let Some(choice) = text("/action/context/choice")
         && let Some(fields) = asked.as_object_mut()
     {
         fields.insert("says".into(), choice.into());
