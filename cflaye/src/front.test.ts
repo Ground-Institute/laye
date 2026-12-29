@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asksItsOwn, askedBehind, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
+import { administers, asksItsOwn, askedBehind, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -324,17 +324,16 @@ test("who somebody is, and mycelia's session, are remembered for nobody", () => 
 
 // "I should be running on my laye, me being myself as my own operator with my own agents."
 test("a session that has C as its laye is answered whole there, and nobody else is", async () => {
-  const asks = (path: string, method = "GET", signed = true, atC = true, host = "c.example") => asksItsOwn(new URL(`https://${host}${path}`), method, "c.example", () => signed, atC);
+  const asks = (path: string, signed = true, atC = true, host = "c.example") => asksItsOwn(new URL(`https://${host}${path}`), "c.example", () => signed, atC);
   assert.equal(asks("/am/statusline"), true);
-  assert.equal(asks("/a2a/Slate/message:send", "POST"), true);
-  assert.equal(asks("/laye/asked", "POST", true, false), true, "a question for the person's phone");
-  assert.equal(asks("/laye/asked/a1", "GET", true, false), true);
-  assert.equal(asks("/laye/administrator/one", "GET", true, false), true);
-  assert.equal(asks("/am/statusline", "GET", false), false, "signed for another name: the laye behind, or the CFLaye in front, passes it on");
-  assert.equal(asks("/am/statusline", "GET", true, true, "laye.example"), false);
-  assert.equal(asks("/laye/kept/import", "POST"), false);
+  assert.equal(asks("/a2a/Slate/message:send"), true);
+  assert.equal(asks("/laye/asked", true, false), true, "a question for the person's phone");
+  assert.equal(asks("/laye/asked/a1", true, false), true);
+  assert.equal(asks("/am/statusline", false), false, "signed for another name: the laye behind, or the CFLaye in front, passes it on");
+  assert.equal(asks("/am/statusline", true, true, "laye.example"), false);
+  assert.equal(asks("/laye/kept/import"), false);
   assert.equal(asks("/laye/collected/watch"), false);
-  assert.equal(asks("/mcp/laye", "POST", true, false), false, "C stands for nothing else of the laye behind it");
+  assert.equal(asks("/mcp/laye", true, false), false, "C stands for nothing else of the laye behind it");
 
   let at = "";
   const behind = askedBehind("laye.example", async (asked) => ((at = asked.url), new Response("yes")));
@@ -353,4 +352,13 @@ test("what the CFLaye in front asks of C alone is not given to the session for i
   assert.equal(await kept.get(Kept.key(ask, "signed did:key:a", true)), null);
   await kept.keep(Kept.key(ask, "signed did:key:a", true), new Response("whole"));
   assert.equal(await (await kept.get(Kept.key(ask, "signed did:key:a", false)))?.text(), "C alone");
+});
+
+// "me being myself as my own operator"
+test("a person's own laye says itself who administers it, to whoever asks", () => {
+  const asks = (at: string, administrator: string | undefined = "one") => administers(new URL(at), "GET", "c.example", administrator);
+  assert.deepEqual(asks("https://c.example/laye/administrator/one"), { administers: true, administrator: "one" });
+  assert.deepEqual(asks("https://c.example/laye/administrator/two"), { administers: false, administrator: "two" });
+  assert.equal(asks("https://laye.example/laye/administrator/one"), null, "the laye behind says it of itself");
+  assert.equal(asks("https://c.example/laye/administrator/one", ""), null);
 });
