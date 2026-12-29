@@ -23,6 +23,7 @@ use crate::collected::{
     Act, By, Collected, Collections, News, STANDS_ANSWERED, Said, Turning, secs, stamp,
 };
 use crate::etcd::{Etcd, Op, Stays};
+use crate::kept_at_c::{self, THE_ISLAND};
 use crate::rns::{gone, reason, reported, structed, v1, word};
 use crate::{Inner, island, made, now};
 
@@ -39,6 +40,9 @@ const LISTENS_EVERY: Duration = Duration::from_secs(2);
 const LISTENS_LATER_EVERY: Duration = Duration::from_secs(10);
 const JUST_ALERTED: u64 = 10 * 60;
 const LOOKS_AT_LEAST_EVERY: Duration = Duration::from_secs(60);
+
+/// 「[Opus 5.6] Before the id of a collection C keeps: this laye may keep one of the same two agents.」
+const AT_C: &str = "c/";
 
 const SEND_NOW: &str = "send now";
 const DELAY: &str = "delay";
@@ -558,6 +562,9 @@ pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
     };
     let mut changed = inner.collected_changed.subscribe();
     let mut persons = Persons::new();
+    if inner.c.is_some() {
+        inner.kept_at_c.is_heard().await;
+    }
     loop {
         changed.mark_unchanged();
         let rests = match looks(&inner, rns, etcd, &held, &mut persons).await {
@@ -592,7 +599,12 @@ async fn looks(
         rows.insert(row.agent.clone(), row);
     }
     let mut speaking: BTreeMap<String, Vec<Waits>> = BTreeMap::new();
-    for c in held.all().await? {
+    let mut all = held.all().await?;
+    all.extend(inner.kept_at_c.all().into_iter().map(|c| Collected {
+        id: format!("{AT_C}{}", c.id),
+        ..c
+    }));
+    for c in all {
         let stands: Vec<Waits> = Waits::of(&c)
             .into_iter()
             .chain(Waits::turning(&c))
@@ -852,12 +864,16 @@ async fn pressed(
             );
         }
         for act in does {
-            let by = By::pressed(&route, true, "the island");
-            match held
-                .act(&press.to, Some(&press.collection), &act, by, now())
-                .await
-            {
-                Ok(_) => eprintln!(
+            let done = if let Some(collection) = press.collection.strip_prefix(AT_C) {
+                kept_at_c::act(inner, &press.to, collection, &act).await
+            } else {
+                let by = By::pressed(&route, true, THE_ISLAND);
+                held.act(&press.to, Some(&press.collection), &act, by, now())
+                    .await
+                    .map(|_| ())
+            };
+            match done {
+                Ok(()) => eprintln!(
                     "laye-front: {} was pressed on what {} wants to say, and is done",
                     press.option, row.agent
                 ),

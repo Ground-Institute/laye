@@ -14,6 +14,13 @@ pub const AT_C: &[(&str, &str)] = &[
     ("POST", "/i/name"),
     ("POST", "/laye/kept/import"),
     ("POST", "/laye/kept/export"),
+    ("POST", "/laye/kept/let-in"),
+    ("POST", "/laye/passkey/signin/begin"),
+    ("POST", "/laye/passkey/signin/finish"),
+    ("GET", "/laye/passkey/me"),
+    ("GET", "/laye/door/home"),
+    ("GET", "/laye/door/home/result"),
+    ("POST", "/laye/door/send"),
     ("GET", "/laye/collected"),
     ("GET", "/laye/collected/watch"),
     ("POST", "/laye/collected/:act"),
@@ -121,8 +128,14 @@ mod tests {
                 "laye.ground.institute/auth/admit*",
                 "laye.ground.institute/i/name*",
                 "laye.ground.institute/laye/collected*",
+                "laye.ground.institute/laye/door/home*",
+                "laye.ground.institute/laye/door/send*",
                 "laye.ground.institute/laye/kept/export*",
                 "laye.ground.institute/laye/kept/import*",
+                "laye.ground.institute/laye/kept/let-in*",
+                "laye.ground.institute/laye/passkey/me*",
+                "laye.ground.institute/laye/passkey/signin/begin*",
+                "laye.ground.institute/laye/passkey/signin/finish*",
             ]
         );
         let routed = |path: &str| {
@@ -145,7 +158,7 @@ mod tests {
         for path in [
             "/",
             "/laye/me",
-            "/laye/passkey/signin/begin",
+            "/laye/passkey/enrol/begin",
             "/auth/token",
             "/health",
         ] {

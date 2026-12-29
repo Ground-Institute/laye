@@ -52,6 +52,10 @@ in
         (inCflaye "with nothing behind it, it holds what is said" "timeout 600 bun ci/alone.ts")
         # "LGI would be getting its own CFLaye"
         (inCflaye "one in front of another, each keeps its own" "timeout 300 bun ci/between.ts")
+        # "AWS could technically go down and i am fine for laye's A2a"
+        (inCflaye "a person's own carries what their agents say with no laye behind it" "timeout 300 bun ci/own.ts")
+        # "but my messages should be C not lgi"
+        (inCflaye "and the same when it is asked through another" "timeout 300 bun ci/own.ts through another")
       ];
     };
   };
