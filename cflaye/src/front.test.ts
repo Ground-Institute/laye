@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
+import { asksItsOwn, askedBehind, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -320,4 +320,27 @@ test("who somebody is, and mycelia's session, are remembered for nobody", () => 
   const kept = (path: string) => keeps(new URL(`https://laye.ground.institute${path}`), "GET");
   for (const path of ["/laye/passkey/me", "/laye/door/home?door=x", "/laye/door/home/result?home=x"]) assert.equal(kept(path), false, path);
   assert.equal(kept("/am/statusline/01a1"), true);
+});
+
+// "I should be running on my laye, me being myself as my own operator with my own agents."
+test("a session that has C as its laye is answered whole there, and nobody else is", async () => {
+  const asks = (path: string, method = "GET", signed = true, atC = true, host = "c.example") => asksItsOwn(new URL(`https://${host}${path}`), method, "c.example", () => signed, atC);
+  assert.equal(asks("/am/statusline"), true);
+  assert.equal(asks("/a2a/Slate/message:send", "POST"), true);
+  assert.equal(asks("/laye/asked", "POST", true, false), true, "a question for the person's phone");
+  assert.equal(asks("/laye/asked/a1", "GET", true, false), true);
+  assert.equal(asks("/laye/administrator/one", "GET", true, false), true);
+  assert.equal(asks("/am/statusline", "GET", false), false, "signed for another name: the laye behind, or the CFLaye in front, passes it on");
+  assert.equal(asks("/am/statusline", "GET", true, true, "laye.example"), false);
+  assert.equal(asks("/laye/kept/import", "POST"), false);
+  assert.equal(asks("/laye/collected/watch"), false);
+  assert.equal(asks("/mcp/laye", "POST", true, false), false, "C stands for nothing else of the laye behind it");
+
+  let at = "";
+  const behind = askedBehind("laye.example", async (asked) => ((at = asked.url), new Response("yes")));
+  assert.equal(await (await behind(new Request("https://c.example/laye/asked/a1"))).text(), "yes");
+  assert.equal(at, "https://laye.example/laye/asked/a1");
+  const down = await askedBehind("laye.example", () => Promise.reject(new Error("refused")))(new Request("https://c.example/laye/asked/a1"));
+  assert.equal(down.status, 502);
+  assert.equal((await down.json<{ error: string }>()).error, "laye.example was asked, and did not answer: Error: refused");
 });

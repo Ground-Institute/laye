@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { asksItsOwn, askedBehind, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 import type { Asks, Collected, Row } from "./front";
 
 // "C will still be my C,"
@@ -281,7 +281,10 @@ async function answer(request: Request, env: Env): Promise<Response> {
   // 「[Opus 5.6] At C's own name too: there it is asked by the CFLaye in front of it (src/front.ts inTurn).」
   const signsIn = AtC.at_c(request.method, url.pathname) || url.pathname === "/laye/door/own" ? await signingIn(request, env, url) : null;
   if (signsIn) return signsIn;
-  if (handedOn(url, env.LAYE)) {
+  const signedForIt = () => AtC.signer(request.headers.get("Authorization") ?? "", env.OWN_NAME ?? "", "") !== undefined;
+  const itsOwn = !!env.LAYE && asksItsOwn(url, request.method, env.OWN_NAME, signedForIt, AtC.at_c(request.method, url.pathname));
+  if (itsOwn || handedOn(url, env.LAYE)) {
+    const behindIt: Asks = itsOwn ? askedBehind(env.LAYE ?? "", (asked) => fetch(asked)) : (asked) => fetch(asked);
     const here: Asks = (asked) => peer.fetch(asked);
     const { NEXT, NEXT_AT } = env;
     const next: Asks | null = NEXT && NEXT_AT ? (asked) => NEXT.fetch(atItsName(asked, NEXT_AT)) : null;
@@ -297,7 +300,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
       const given = await kept.get(key);
       if (given) return given;
       const asIt = request.clone();
-      const [behind, ...rows] = await Promise.all([inTime((signal) => fetch(asIt, { signal })), ...each.map((one) => one(request.clone()))]);
+      const [behind, ...rows] = await Promise.all([inTime((signal) => behindIt(new Request(asIt, { signal }))), ...each.map((one) => one(request.clone()))]);
       const left = rows.filter((row) => row.ok && !row.headers.has(HANDS_ON));
       if (left.length === 0) return behind;
       let row = behind.ok ? await behind.json<Row>().catch(() => null) : null;
@@ -310,13 +313,13 @@ async function answer(request: Request, env: Env): Promise<Response> {
     if (AtC.at_c(request.method, url.pathname)) {
       const asIt = request.clone();
       const once = remembersNotHeld(url, request.method);
-      if (once && notHeld.has(url.href)) return fetch(handedOnByC(asIt));
+      if (once && notHeld.has(url.href)) return behindIt(handedOnByC(asIt));
       const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));
       const given = keeps(url, request.method) ? await kept.get(key) : null;
       if (given) return given;
       // 「[Opus 5.5] What waits on a person is shown whole: C's and the laye behind C's.」
       if (request.method === "GET" && url.pathname === "/laye/collected") {
-        const [behind, ...atC] = await Promise.all([inTime((signal) => fetch(asIt, { signal })), ...each.map((one) => one(request.clone()))]);
+        const [behind, ...atC] = await Promise.all([inTime((signal) => behindIt(new Request(asIt, { signal }))), ...each.map((one) => one(request.clone()))]);
         // 「[Opus 5.5] C not answering is no reason to show the person less than they saw before.」
         const shown = [...atC, behind].filter((one) => one.ok && !one.headers.has(HANDS_ON));
         if (shown.length === 0) return behind;
@@ -327,12 +330,12 @@ async function answer(request: Request, env: Env): Promise<Response> {
       }
       const answered = await ask(request);
       if (cAnswered(answered)) return keeps(url, request.method) ? kept.keep(key, answered) : answered;
-      if (answered.headers.get(HANDS_ON) === "own") return own(asIt, (on) => fetch(on), ask, keptAt);
+      if (answered.headers.get(HANDS_ON) === "own") return own(asIt, behindIt, ask, keptAt);
       if (answered.headers.has(KEPT_WHY)) keptAt("C", answered.headers.get(KEPT_WHY));
       if (once && answered.headers.has(HANDS_ON)) notHeld.add(url.href);
-      return fetch(handedOnByC(asIt));
+      return behindIt(handedOnByC(asIt));
     }
-    return fetch(request);
+    return behindIt(request);
   }
   if (url.pathname === "/health") {
     const said = await (await peer.fetch("https://c/peer")).json();

@@ -13,6 +13,36 @@ export function handedOn(url: URL, laye: string | undefined): boolean {
   return !!laye && url.hostname === laye;
 }
 
+// "I should be running on my laye, me being myself as my own operator with my own agents."
+// "C being the laye i depend on"
+// 「[Opus 5.6] Whether this is one of a person's own agents asking their own laye: what it signed, it signed for」
+// 「[Opus 5.6] that laye's own name. The laye behind and the CFLaye in front pass on what was signed for another.」
+// 「[Opus 5.6] It is answered whole there: what C keeps, and what only the laye behind it has, asked of that one by C.」
+export function asksItsOwn(url: URL, method: string, ownName: string | undefined, signedForIt: () => boolean, atC: boolean): boolean {
+  // 「[Opus 5.6] What layes bring each other is said to C alone, and the watch is the person's, not an agent's.」
+  if (!ownName || url.hostname !== ownName || url.pathname.startsWith("/laye/kept/") || url.pathname === WATCH) return false;
+  return (atC || behindAlone(url, method)) && signedForIt();
+}
+
+// 「[Opus 5.6] What a session asks of its laye that C has not: a question for the person's phone and what they」
+// 「[Opus 5.6] answered, and who administers.」
+export function behindAlone(url: URL, method: string): boolean {
+  const { pathname: path } = url;
+  if (path === "/laye/asked" || path.startsWith("/laye/asked/")) return true;
+  return method === "GET" && path.startsWith("/laye/administrator/");
+}
+
+// 「[Opus 5.6] The laye behind, asked by its own name: not reached, that is said, and is not C failing.」
+export function askedBehind(name: string, ask: Asks): Asks {
+  return async (request) => {
+    try {
+      return await ask(atItsName(request, name));
+    } catch (unreached: unknown) {
+      return Response.json({ error: `${name} was asked, and did not answer: ${String(unreached)}` }, { status: 502 });
+    }
+  };
+}
+
 // "ok, but i wanted laye to own A2A, in a proper way."
 // "so comms stay online, even when working on a QNTX heavily"
 // 「[Opus 5.5] What a session says to a name at laye's name is asked of C first: A2A's」

@@ -134,6 +134,29 @@ const map = (...of: Buffer[]) => Buffer.concat([head(5, of.length / 2), ...of]);
 const url64 = (b: Uint8Array | string) => Buffer.from(b).toString("base64url");
 const sha = (b: Uint8Array | string) => createHash("sha256").update(b).digest();
 
+// "agent harness sessions"
+// "them receiving and being able to send"
+// 「[Opus 5.6] Two sessions that have C as their laye, by its own name, with the laye behind it not there.」
+async function sessionsAtItsOwnName(): Promise<void> {
+  const by = (k: Key, aud = OWN) => `Signed ${token(k, { sub: k.did, aud: `https://${aud}`, exp: Math.floor(Date.now() / 1000) + 60 })}`;
+  const at = async (what: string, path: string, authorization: string, want: number, body?: string) => {
+    const answered = await fetch(`http://localhost:${PORT}${path}`, { method: body ? "POST" : "GET", headers: { Host: OWN, Authorization: authorization }, body });
+    const said = await answered.text();
+    console.log(`at ${OWN}, ${what}: ${answered.status} ${said.slice(0, 200)}`);
+    if (answered.status !== want) throw new Error(`${what}: wanted ${want}, was answered ${answered.status}`);
+    return said;
+  };
+  await at("Slate keeps its name", "/i/name", by(slate), 200, JSON.stringify({ name: "Slate" }));
+  await at("Alder says something", "/a2a/Slate/message:send", by(alder), 200, JSON.stringify({ message: { messageId: "o", role: "ROLE_USER", parts: [{ text: "said at C itself" }] } }));
+  await ask("the person lets it go", "/laye/collected/release", { method: "POST", headers: { Authorization: session }, body: JSON.stringify({ to: slate.did }) });
+  const row = JSON.parse(await at("Slate reads its row", `/am/statusline?format=json&at=${Date.now()}`, by(slate), 200)).items;
+  const notes = await Promise.all(row.map((item: { id: string }) => at("Slate receives it", `/am/statusline/${item.id}`, by(slate), 200)));
+  if (!notes.some((note) => note.includes("said at C itself"))) throw new Error("Slate did not receive what was said at C itself");
+  const asked = await at("a question for the phone, the laye behind not there", "/laye/asked/a1", by(slate), 502);
+  if (!asked.includes(`${LAYE} was asked, and did not answer`)) throw new Error("who did not answer is not named");
+  await at("signed for laye's name, it is not C's own to answer for", "/laye/asked/a1", by(slate, LAYE), 426);
+}
+
 async function atItsOwnName(_: unknown, atLaye: string, letIn: (ids: string[]) => Promise<unknown>, theirs: string): Promise<void> {
   const to = async (what: string, path: string, want: number, host = OWN, cookies = "", body?: object) => {
     const headers = { Host: host, Origin: `https://${host}`, ...(cookies ? { Cookie: cookies } : {}) };
@@ -246,6 +269,7 @@ try {
   const gone = await onTheWatch("it goes by itself", Date.now(), (list) => waiting(list).length === 0, (2 * WAIT + 5) * 1000);
   if (gone - since < (WAIT - 2) * 1000) throw new Error("it went before it was due");
   if ((await row()).length !== 1) throw new Error("what went by itself is not on the row");
+  if (!through) await sessionsAtItsOwnName();
   // "and users and login"
   // 「[Opus 5.6] With no laye behind it, a person signs in at C with their passkey, and their session is C's own.」
   const id = Buffer.from("this device").toString("base64url");
