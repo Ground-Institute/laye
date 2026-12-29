@@ -737,13 +737,45 @@ fn question(
     if more > 0 {
         side.push(format!("{more} more waiting"));
     }
+    // "i have it, but it's missing the approve or deny buttons in the 4 slots"
+    // "the cller decides what does go into those 4 buttons"
+    //
+    // 「[Fable 5.2] The question's own answers, where one is chosen and they fit the 4: as the notification service's」
+    // 「[Fable 5.2] island has them (rns.rs). A press is that answer. Where they do not fit it stays its words alone.」
+    let own = asked
+        .question()
+        .filter(|q| !q.multi_select && q.options.len() <= OPTIONS_AT_MOST);
+    // 「[Fable 5.2] A press settles as "stands", as a release does: the activity is laye's to feed what is next or to end.」
+    let options: Vec<serde_json::Value> = own
+        .map(|q| {
+            q.options
+                .iter()
+                .map(|o| {
+                    let says = format!("answered {}", o.label);
+                    serde_json::json!({ "label": o.label, "steps": [{ "says": says, "settles": "stands" }] })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut c0 = serde_json::json!({ "id": "c0", "component": "Approval", "title": words, "options": options });
+    if own.is_some()
+        && let Some(fields) = c0.as_object_mut()
+    {
+        fields.insert("value".into(), serde_json::json!({ "@path": "/c0" }));
+        fields.insert(
+            "action".into(),
+            serde_json::json!({ "event": { "name": "decided", "context": {
+                "to": c.did, "collection": c.id, "asked": said.id, "stands": { "@path": "/c0" },
+            } } }),
+        );
+    }
     let mut state = surface(
         words,
         0,
         vec![
             serde_json::json!({ "id": "root", "component": "Pill", "title": { "@path": "/title" }, "child": "roll" }),
             serde_json::json!({ "id": "roll", "component": "Roll", "children": ["c0"] }),
-            serde_json::json!({ "id": "c0", "component": "Approval", "title": words, "options": [] }),
+            c0,
         ],
     );
     if let Some(fields) = state.as_object_mut() {
@@ -758,6 +790,8 @@ fn question(
 }
 
 /// 「[Opus 5.5] The options laye says, and the act each is on the collection (lib.rs, act_on).」
+/// 「[Opus 5.6] The island's slot 4 is 4a, 4b, 4c and 4d.」
+pub const OPTIONS_AT_MOST: usize = 4;
 pub const CHOOSE: &str = "this one";
 /// 「[Opus 5.5] The App's send on a question: what was picked, or the person's own words.」
 pub const ANSWER: &str = "answer";
@@ -807,7 +841,14 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
         return answered_in_app(&said, surface);
     }
     let option = text("/action/context/stands/option").unwrap_or_default();
-    let Some(act) = act_of(option) else {
+    // 「[Fable 5.2] A press on a question the island drew with its own answers: what was pressed is the answer,」
+    // 「[Fable 5.2] and laye takes only one the question offers (collected, chosen).」
+    let answers = text("/action/context/asked").is_some();
+    let act = if answers {
+        "choose"
+    } else if let Some(act) = act_of(option) {
+        act
+    } else {
         return Err((surface, format!("{option:?} is no option laye said")));
     };
     let (Some(to), Some(collection)) = (
@@ -822,7 +863,11 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     // 「[Opus 5.5] A press on a question carries the option it was drawn with: only that is chosen.」
     let mut asked = serde_json::json!({ "to": to, "collection": collection });
     if act == "choose"
-        && let Some(choice) = text("/action/context/choice")
+        && let Some(choice) = if answers {
+            Some(option).filter(|pressed| !pressed.is_empty())
+        } else {
+            text("/action/context/choice")
+        }
         && let Some(fields) = asked.as_object_mut()
     {
         fields.insert("says".into(), choice.into());
@@ -1918,8 +1963,49 @@ mod cases {
 
     // "it's useless, there is no need for a button to open if tapping the activity itself would open the laye App page"
     // "ok, this one is _locked in_ as another possible configuration of the island."
-    // 「[Opus 5.5] On the island a question is its words alone, laye in 1b, when it was asked and how many more」
-    // 「[Opus 5.5] wait in 1c: nothing to press, and a tap opens the App at it.」
+    // "i have it, but it's missing the approve or deny buttons in the 4 slots"
+    // 「[Fable 5.2] A question of which one answer is chosen has its own answers on the island, and a press is that」
+    // 「[Fable 5.2] answer.」
+    #[test]
+    fn a_question_on_the_island_has_its_own_answers_where_they_fit() {
+        let c = asking(&[]);
+        let state = shown(&[&c]).unwrap();
+        let q = component(&state, "c0");
+        assert_eq!(
+            q["options"],
+            serde_json::json!([
+                { "label": "red", "steps": [{ "says": "answered red", "settles": "stands" }] },
+                { "label": "blue", "steps": [{ "says": "answered blue", "settles": "stands" }] },
+            ])
+        );
+        assert_eq!(
+            q["action"]["event"]["context"],
+            serde_json::json!({ "to": "did:key:zFia", "collection": "c", "asked": "q", "stands": { "@path": "/c0" } })
+        );
+        let press = serde_json::json!({ "version": "1.0", "action": { "name": "decided", "surfaceId": "island",
+            "context": { "to": "did:key:zFia", "collection": "c", "asked": "q", "stands": { "option": "blue" } } } });
+        let (_, act, asked) = action(press.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            (act, asked),
+            ("choose", serde_json::json!({ "to": "did:key:zFia", "collection": "c", "says": "blue" }))
+        );
+    }
+
+    // "ok, this one is _locked in_ as another possible configuration of the island."
+    // 「[Fable 5.2] Where more than one may be chosen the question is its words alone, and a tap opens the App at it.」
+    #[test]
+    fn a_question_of_more_than_one_answer_is_just_its_words_on_the_island() {
+        let c = asking(&["blue"]);
+        let state = shown(&[&c]).unwrap();
+        let q = component(&state, "c0");
+        assert_eq!(q["title"], "TEST QUIZ: which test shapes?");
+        assert!(q["options"].as_array().unwrap().is_empty());
+        assert!(q.get("action").is_none());
+        assert_eq!(state["link"], "asked/did:key:zFia/q");
+    }
+
+    // 「[Opus 5.5] On the island a question is its words, laye in 1b, when it was asked and how many more」
+    // 「[Opus 5.5] wait in 1c, and a tap opens the App at it.」
     #[test]
     fn a_question_on_the_island_is_just_its_words_and_a_tap_opens_the_app_at_it() {
         let mut c = asking(&[]);
@@ -1941,7 +2027,6 @@ mod cases {
         );
         assert_eq!(q["title"], "TEST QUIZ: which test colour?");
         assert!(q.get("says").is_none());
-        assert!(q["options"].as_array().unwrap().is_empty());
         assert_eq!(
             component(&state, "roll")["children"],
             serde_json::json!(["c0"])
