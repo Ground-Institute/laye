@@ -74,6 +74,9 @@ struct OnThePhone {
     /// 「[Opus 5.6] The number of the last press done.」
     pressed: i64,
     refused: String,
+    /// 「[Fable 5.2] The refusal to read its presses reported last: each pass reads them before it feeds or ends,」
+    /// 「[Fable 5.2] and one kept place for both would say both at every pass.」
+    refused_presses: String,
     /// 「[Fable 5.2] The agent what stands was said to, by its did:key.」
     to_did: String,
 }
@@ -805,9 +808,17 @@ async fn brought(inner: &Inner, rns: &Rns, row: &mut OnThePhone, does: Does) {
             if let (Does::Alert(w), "REASON_PHONE_SILENT") = (&does, reason(&refused)) {
                 row.alerted_of(w, "not said by the phone".into(), now());
             }
-            if reason(&refused) != row.refused {
+            // "we make sure its not hidden"
+            // 「[Fable 5.2] With what was refused: a feed and then an end refused for one reason are two things to say.」
+            let act = match &does {
+                Does::Alert(_) => "Alert",
+                Does::Feed(_) => "Feed",
+                _ => "End",
+            };
+            let why = format!("{act} {}", reason(&refused));
+            if why != row.refused {
                 reported(&refused);
-                row.refused = reason(&refused).into();
+                row.refused = why;
             }
         }
     }
@@ -823,13 +834,16 @@ async fn pressed(
     waits: &[Waits],
 ) -> bool {
     let presses = match rns.presses(inner, &row.agent, row.pressed).await {
-        Ok(presses) => presses,
+        Ok(presses) => {
+            row.refused_presses.clear();
+            presses
+        }
         Err(refused) => {
             if gone(&refused) {
                 row.start.clear();
-            } else if reason(&refused) != row.refused {
+            } else if reason(&refused) != row.refused_presses {
                 reported(&refused);
-                row.refused = reason(&refused).into();
+                row.refused_presses = reason(&refused).into();
             }
             return false;
         }
