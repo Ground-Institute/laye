@@ -48,7 +48,7 @@ the same way i manage ground controls, or rituals, in ground's pbt language
 ##### P2P2A2A_Q_013
 and everyone also has their own pbt
 ##### P2P2A2A_Q_014
-So i can show the next entrant how its set up, their AI can validate its fine, and we can prove it before they decide to go deeper into the network. before we even get to deleg.
+So i can show the next entrant how its set up, their AI can validate its fine, and we can prove it before they decide to go deeper into the network. before we even get to delegations.
 ##### P2P2A2A_Q_015
 but we can make the role of org{} larger
 ##### P2P2A2A_Q_016
