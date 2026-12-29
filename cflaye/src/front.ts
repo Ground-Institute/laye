@@ -18,18 +18,26 @@ export function handedOn(url: URL, laye: string | undefined): boolean {
 // 「[Opus 5.6] Whether this is one of a person's own agents asking their own laye: what it signed, it signed for」
 // 「[Opus 5.6] that laye's own name. The laye behind and the CFLaye in front pass on what was signed for another.」
 // 「[Opus 5.6] It is answered whole there: what C keeps, and what only the laye behind it has, asked of that one by C.」
-export function asksItsOwn(url: URL, method: string, ownName: string | undefined, signedForIt: () => boolean, atC: boolean): boolean {
+export function asksItsOwn(url: URL, ownName: string | undefined, signedForIt: () => boolean, atC: boolean): boolean {
   // 「[Opus 5.6] What layes bring each other is said to C alone, and the watch is the person's, not an agent's.」
   if (!ownName || url.hostname !== ownName || url.pathname.startsWith("/laye/kept/") || url.pathname === WATCH) return false;
-  return (atC || behindAlone(url, method)) && signedForIt();
+  return (atC || behindAlone(url)) && signedForIt();
 }
 
 // 「[Opus 5.6] What a session asks of its laye that C has not: a question for the person's phone and what they」
-// 「[Opus 5.6] answered, and who administers.」
-export function behindAlone(url: URL, method: string): boolean {
-  const { pathname: path } = url;
-  if (path === "/laye/asked" || path.startsWith("/laye/asked/")) return true;
-  return method === "GET" && path.startsWith("/laye/administrator/");
+// 「[Opus 5.6] answered.」
+export function behindAlone(url: URL): boolean {
+  return url.pathname === "/laye/asked" || url.pathname.startsWith("/laye/asked/");
+}
+
+// "me being myself as my own operator"
+// 「[Opus 5.6] Whether somebody administers a person's own laye, which that laye says of itself to whoever asks, as」
+// 「[Opus 5.6] ground does (administers.d). null: this is not asked, or no administrator is named to it.」
+export function administers(url: URL, method: string, ownName: string | undefined, administrator: string | undefined): { administers: boolean; administrator: string } | null {
+  const at = "/laye/administrator/";
+  if (!ownName || !administrator || method !== "GET" || url.hostname !== ownName || !url.pathname.startsWith(at)) return null;
+  const name = url.pathname.slice(at.length);
+  return { administers: name === administrator, administrator: name };
 }
 
 // 「[Opus 5.6] The laye behind, asked by its own name: not reached, that is said, and is not C failing.」
