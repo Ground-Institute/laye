@@ -79,5 +79,22 @@
         };
         default = laye-peer;
       });
+
+      # "but the tablet would be per deployer, not something we decide for everyone here"
+      # "It should be private, owned by the node's deployment repository"
+      #
+      # 「[Fable 5.2] A deployment's build: laye.lib.${system}.withTablet ./tablet-of-reach, as QNTX's.」
+      # 「[Fable 5.2] laye is built with that tablet where its own stands. What is checked is what」
+      # 「[Fable 5.2] holds of any tablet: it reads, and every path laye writes out and every sigil」
+      # 「[Fable 5.2] has a line of its own. A tablet that fails either stops the build and not laye.」
+      lib = each (pkgs: {
+        withTablet = tablet: self.packages.${pkgs.stdenv.hostPlatform.system}.laye-front.overrideAttrs (old: {
+          preBuild = (old.preBuild or "") + ''
+            cp ${tablet} crates/laye-front/tablet-of-reach
+          '';
+          cargoTestFlags = [ "-p" "laye-front" "--lib" ];
+          checkFlags = [ "any_tablet" ];
+        });
+      });
     };
 }
