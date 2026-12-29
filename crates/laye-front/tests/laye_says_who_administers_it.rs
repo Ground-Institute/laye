@@ -58,13 +58,12 @@ fn config(qntx: SocketAddr, dir: &std::path::Path, governed: Option<Governed>) -
         names: None,
         passkeys: None,
         web: None,
-        apns: None,
         pack_nodes: Vec::new(),
         pack_at: std::collections::BTreeMap::new(),
         governed,
-        provenance: None,
         c: None,
         nats: None,
+        rns: None,
     }
 }
 

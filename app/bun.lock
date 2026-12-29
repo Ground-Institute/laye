@@ -5,6 +5,8 @@
     "": {
       "dependencies": {
         "@sentry/browser": "10.73.0",
+        "@teranos/elements": "npm:@jsr/teranos__elements@1.51.0",
+        "qrcode-generator": "2.0.4",
         "sacred-error": "github:teranos/sacred-error#48ee52675b92a404386d4deec7dfe933e336ea2c",
       },
       "devDependencies": {
@@ -26,6 +28,10 @@
     "@sentry/replay": ["@sentry/replay@10.73.0", "", { "dependencies": { "@sentry/browser-utils": "10.73.0", "@sentry/core": "10.73.0" } }, "sha512-nN2wjN/Y0J5BOJV5hqRHUEBfxwUsipp1PKjcDHh6Fpxnrtfldu3Y99E8cQInseo5heFdzEvrOHBBrqWZXOHVKQ=="],
 
     "@sentry/replay-canvas": ["@sentry/replay-canvas@10.73.0", "", { "dependencies": { "@sentry/core": "10.73.0", "@sentry/replay": "10.73.0" } }, "sha512-sxa2lKkHPfF/j5xFpW7gocthWXRqyoHz8KCPy6yGc8plT477nl57iGSKhQDYsx1Ny10TLjs7YkIuPP1GY/Ax2Q=="],
+
+    "@teranos/elements": ["@jsr/teranos__elements@1.51.0", "https://npm.jsr.io/~/11/@jsr/teranos__elements/1.51.0.tgz", {}, "sha512-vIVEy/6wKjcpI059ce+IuktS7BHWH0JX6BIfeIA2kaBVmdW73na0G5YovDiEf8J2wrNUj/X47dOgtAbiYYFSWQ=="],
+
+    "qrcode-generator": ["qrcode-generator@2.0.4", "", {}, "sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g=="],
 
     "sacred-error": ["sacred-error@github:teranos/sacred-error#48ee526", { "peerDependencies": { "@sentry/browser": "10.73.0", "@sentry/cloudflare": "11.16.0" }, "optionalPeers": ["@sentry/browser", "@sentry/cloudflare"] }, "teranos-sacred-error-48ee526"],
 

@@ -277,7 +277,6 @@ mod any_tablet {
             include_str!("issuer.rs"),
             include_str!("connectors.rs"),
             include_str!("passkeys.rs"),
-            include_str!("mycelia_door.rs"),
             include_str!("invitations.rs"),
             include_str!("island.rs"),
             include_str!("mail.rs"),

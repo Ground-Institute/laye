@@ -32,8 +32,6 @@ struct File {
     #[serde(default)]
     web: Option<std::path::PathBuf>,
     #[serde(default)]
-    apns: Option<laye_front::apns::ApnsAt>,
-    #[serde(default)]
     pack_nodes: Vec<String>,
     /// 「[Fable 5.2] Where each of pack_nodes takes what is released for its own agent: its」
     /// 「[Fable 5.2] did:key, and its origin as laye reaches it.」
@@ -47,9 +45,10 @@ struct File {
     /// 「[Opus 5.5] would fall in their night, 00:00 to 08:00, wakes at their 08:00.」
     #[serde(default)]
     night_zone: Option<String>,
-    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what is done to each Live Activity.」
+    // "a user setting in my mind"
+    /// 「[Opus 5.6] How many hours what one agent says to another waits for the person. Without it, 8.」
     #[serde(default)]
-    provenance: Option<laye_front::ProvenanceAt>,
+    wait_hours: Option<u64>,
     // "so comms stay online, even when working on a QNTX heavily"
     /// 「[Opus 5.5] C at its own name, https://c.sbvh.nl, asked first of names and what is」
     /// 「[Opus 5.5] said to them. None answers all of it here.」
@@ -59,6 +58,8 @@ struct File {
     /// 「[Fable 5.2] The person's NATS, which carries what is released to their agents.」
     #[serde(default)]
     nats: Option<laye_front::carried::NatsAt>,
+    #[serde(default)]
+    rns: Option<laye_front::asks_the_phone::RnsAt>,
     // "no, im saying, it sits next to it, as a 2nd dsn, and we still send to sentry if we cant send to the node"
     /// 「[Opus 5.5] Sentry's DSN, where laye's errors go when its node does not take them. None: the node alone.」
     #[serde(default)]
@@ -167,6 +168,15 @@ async fn main() {
     });
     let key = laye_peer::key_at(&file.key).unwrap_or_else(|e| fail(&e));
     let governed = governed(file.governed_by.as_ref()).unwrap_or_else(|e| fail(&e));
+    if let Some(hours) = file.wait_hours
+        && (hours == 0 || !laye_front::collected::keep_wait(hours * 3600))
+    {
+        fail(&laye_peer::error(
+            "wait_hours",
+            "wait_hours is not held",
+            format!("{hours}: at least 1, and said once"),
+        ));
+    }
     if let Some(zone) = &file.night_zone {
         let night = zone.parse::<chrono_tz::Tz>().unwrap_or_else(|e| {
             fail(&laye_peer::error(
@@ -203,7 +213,6 @@ async fn main() {
             names: file.names,
             passkeys: file.passkeys,
             web: file.web,
-            apns: file.apns,
             pack_nodes: file.pack_nodes,
             pack_at: file
                 .pack_at
@@ -211,12 +220,9 @@ async fn main() {
                 .map(|(did, origin)| (did, origin.trim_end_matches('/').to_string()))
                 .collect(),
             governed,
-            provenance: file.provenance.map(|at| laye_front::ProvenanceAt {
-                origin: at.origin.trim_end_matches('/').to_string(),
-                audience: at.audience,
-            }),
             c: file.c,
             nats: file.nats,
+            rns: file.rns,
         },
         key,
     )

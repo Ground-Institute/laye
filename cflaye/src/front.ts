@@ -13,6 +13,44 @@ export function handedOn(url: URL, laye: string | undefined): boolean {
   return !!laye && url.hostname === laye;
 }
 
+// "I should be running on my laye, me being myself as my own operator with my own agents."
+// "C being the laye i depend on"
+// 「[Opus 5.6] Whether this is one of a person's own agents asking their own laye: what it signed, it signed for」
+// 「[Opus 5.6] that laye's own name. The laye behind and the CFLaye in front pass on what was signed for another.」
+// 「[Opus 5.6] It is answered whole there: what C keeps, and what only the laye behind it has, asked of that one by C.」
+export function asksItsOwn(url: URL, ownName: string | undefined, signedForIt: () => boolean, atC: boolean): boolean {
+  // 「[Opus 5.6] What layes bring each other is said to C alone, and the watch is the person's, not an agent's.」
+  if (!ownName || url.hostname !== ownName || url.pathname.startsWith("/laye/kept/") || url.pathname === WATCH) return false;
+  return (atC || behindAlone(url)) && signedForIt();
+}
+
+// 「[Opus 5.6] What a session asks of its laye that C has not: a question for the person's phone and what they」
+// 「[Opus 5.6] answered.」
+export function behindAlone(url: URL): boolean {
+  return url.pathname === "/laye/asked" || url.pathname.startsWith("/laye/asked/");
+}
+
+// "me being myself as my own operator"
+// 「[Opus 5.6] Whether somebody administers a person's own laye, which that laye says of itself to whoever asks, as」
+// 「[Opus 5.6] ground does (administers.d). null: this is not asked, or no administrator is named to it.」
+export function administers(url: URL, method: string, ownName: string | undefined, administrator: string | undefined): { administers: boolean; administrator: string } | null {
+  const at = "/laye/administrator/";
+  if (!ownName || !administrator || method !== "GET" || url.hostname !== ownName || !url.pathname.startsWith(at)) return null;
+  const name = url.pathname.slice(at.length);
+  return { administers: name === administrator, administrator: name };
+}
+
+// 「[Opus 5.6] The laye behind, asked by its own name: not reached, that is said, and is not C failing.」
+export function askedBehind(name: string, ask: Asks): Asks {
+  return async (request) => {
+    try {
+      return await ask(atItsName(request, name));
+    } catch (unreached: unknown) {
+      return Response.json({ error: `${name} was asked, and did not answer: ${String(unreached)}` }, { status: 502 });
+    }
+  };
+}
+
 // "ok, but i wanted laye to own A2A, in a proper way."
 // "so comms stay online, even when working on a QNTX heavily"
 // 「[Opus 5.5] What a session says to a name at laye's name is asked of C first: A2A's」
@@ -27,6 +65,105 @@ export type Collected = { collected?: unknown };
 export function merged(atC: Collected | null, behind: Collected | null): { collected: unknown[] } {
   const of = (answer: Collected | null): unknown[] => (answer && Array.isArray(answer.collected) ? answer.collected : []);
   return { collected: [...of(atC), ...of(behind)] };
+}
+
+// "The ERROR is never collapsed, dropped, swallowed, truncated or suppressed"
+// 「[Opus 5.6] What did not answer of what waits, by name and status, beside what did: a list without it」
+// 「[Opus 5.6] reads as if nothing else waits. A refusal, under 500, is an answer.」
+export const BEHIND = "the laye behind it";
+export type NotAnswered = { at: string; status: number; why: string };
+
+export async function notAnswered(asked: { at: string; answered: Response }[]): Promise<{ not_answered?: NotAnswered[] }> {
+  const none = await Promise.all(asked.filter((one) => one.answered.status >= 500).map((one) => whyNot(one.at, one.answered)));
+  return none.length > 0 ? { not_answered: none } : {};
+}
+
+export async function whyNot(at: string, answered: Response): Promise<NotAnswered> {
+  return { at, status: answered.status, why: await answered.text().catch((unread: unknown) => String(unread)) };
+}
+
+// "i also dont see them in ag though weirdly enough. but i saw them before"
+// 「[Opus 5.6] What a watch says, whole: each half as it was last pushed, and by name each that pushed why it」
+// 「[Opus 5.6] could not read what waits in its place.」
+export type Half = { at: string; said: Collected & { error?: unknown; status?: number } };
+
+export function onTheWatch(halves: Half[]): { collected: unknown[]; not_answered?: NotAnswered[] } {
+  const { collected } = halves.reduce<{ collected: unknown[] }>((all, half) => merged(all, half.said), { collected: [] });
+  const none = halves
+    .filter((half) => half.said.error !== undefined)
+    .map((half) => ({ at: half.at, status: half.said.status ?? 503, why: String(half.said.error) }));
+  return none.length > 0 ? { collected, not_answered: none } : { collected };
+}
+
+// 「[Opus 5.6] A watch refused, on one line: mycelia takes an empty line for laye saying it is still there」
+// 「[Opus 5.6] (pushed.d nextEvent), and would keep an old list as current by whatever page a proxy answers.」
+export async function refused(at: string, answered: Response): Promise<Response> {
+  return Response.json(await notAnswered([{ at, answered }]), { status: 503 });
+}
+
+// 「[Opus 5.6] A watch says what waits whole, or is not held: where the laye behind C did not answer as it」
+// 「[Opus 5.6] was opened, the asker gets that, C is not woken, and mycelia opens it again (pushed.d). Held」
+// 「[Opus 5.6] on C's half alone it said that half was all of it, with no end, from 2026-12-25 10:33:25 UTC.」
+export async function halves<T>(behind: () => Promise<Response>, atC: () => Promise<T>): Promise<{ behind: Response; atC: T | null }> {
+  const answered = await behind();
+  return { behind: answered, atC: answered.status >= 500 ? null : await atC() };
+}
+
+// "yeah, but the idea is, i have my own laye the C one in Cloudflare and AWS could technically go down and i am fine for laye's A2a"
+// 「[Opus 5.6] How long the laye behind C is waited for beside what C holds itself, in milliseconds. After」
+// 「[Opus 5.6] it, C's own is answered, and that the other did not answer is said by name.」
+export const BEHIND_WAIT = 5_000;
+
+export async function inTime(ask: (signal: AbortSignal) => Promise<Response>, wait: number = BEHIND_WAIT): Promise<Response> {
+  const gives = new AbortController();
+  const timer = setTimeout(() => gives.abort(new Error(`nothing was answered within ${wait} ms`)), wait);
+  try {
+    return await ask(gives.signal);
+  } catch (unreached: unknown) {
+    return new Response(String(gives.signal.aborted ? gives.signal.reason : unreached), { status: 504 });
+  } finally {
+    // 「[Opus 5.6] Answered in time, it may go on saying: a watch lasts an hour.」
+    clearTimeout(timer);
+  }
+}
+
+// 「[Opus 5.6] A watch of C's own and what the laye behind C adds. C's is said at once where that laye was」
+// 「[Opus 5.6] heard, and nothing is said before it is heard or did not answer: half a list, unsaid to be」
+// 「[Opus 5.6] half, reads as if nothing else waits.」
+export class Watched {
+  private each: Half[];
+  private behind: Half | null;
+  // 「[Opus 5.6] Who has not said its first word yet.」
+  private unheard: Set<Half>;
+  private write: (said: string) => void;
+
+  constructor(names: string[], hasBehind: boolean, write: (said: string) => void) {
+    this.each = names.map((at) => ({ at, said: { collected: [] } }));
+    this.behind = hasBehind ? { at: BEHIND, said: { collected: [] } } : null;
+    this.unheard = new Set(this.behind ? [...this.each, this.behind] : this.each);
+    this.write = write;
+  }
+
+  atC(one: number, said: Half["said"]): void {
+    const half = this.each[one];
+    if (!half) return;
+    this.hears(half, said);
+  }
+
+  fromBehind(said: Half["said"]): void {
+    if (!this.behind) return;
+    this.hears(this.behind, said);
+  }
+
+  private hears(half: Half, said: Half["said"]): void {
+    half.said = said;
+    this.unheard.delete(half);
+    if (this.unheard.size === 0) this.say();
+  }
+
+  private say(): void {
+    this.write(`data: ${JSON.stringify(onTheWatch(this.behind ? [...this.each, this.behind] : this.each))}\n\n`);
+  }
 }
 
 // 「[Opus 5.5] The row as the laye behind C draws it, with what C left on it: its items」
@@ -200,7 +337,13 @@ export const KEPT = "x-c-kept";
 const KEPT_AT = "x-c-kept-at";
 
 export function keeps(url: URL, method: string): boolean {
-  return method === "GET" && url.pathname !== "/laye/collected" && url.pathname !== WATCH;
+  return method === "GET" && url.pathname !== "/laye/collected" && url.pathname !== WATCH && !signsIn(url);
+}
+
+// 「[Opus 5.6] Who somebody is, and the session mycelia collects once: each is that asker's alone, by what no」
+// 「[Opus 5.6] signature says, so it is given to nobody twice.」
+function signsIn(url: URL): boolean {
+  return url.pathname.startsWith("/laye/passkey/") || url.pathname.startsWith("/laye/door/");
 }
 
 export type Shared = { match(at: Request): Promise<Response | undefined>; put(at: Request, answered: Response): Promise<void> };
@@ -221,8 +364,11 @@ export class Kept {
     this.failed = failed;
   }
 
-  static key(request: Request, who: string | null): string | null {
-    return who === null ? null : `${request.url}\n${who}`;
+  // "laye should be your own, C."
+  // 「[Opus 5.6] whole: C's answer with that of the laye behind it. The CFLaye in front asks C at the same name, for」
+  // 「[Opus 5.6] the same session, what C holds alone: kept as one, on 2026-12-29 a session was given that for its row.」
+  static key(request: Request, who: string | null, whole: boolean): string | null {
+    return who === null ? null : `${request.url}\n${who}${whole ? "\nwhole" : ""}`;
   }
 
   // 「[Opus 5.5] Where a kept answer is in the shared cache: at the asked name, by the key's digest.」

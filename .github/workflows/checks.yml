@@ -63,7 +63,7 @@
         },
         {
           "name": "Photograph the screen",
-          "run": "python3 -m http.server 8932 --directory app >/dev/null 2>&1 &\ngoogle-chrome --headless=new --no-sandbox --enable-unsafe-swiftshader --use-angle=swiftshader \\\n  --remote-debugging-port=9333 --user-data-dir=\"$RUNNER_TEMP/chrome\" about:blank >/dev/null 2>&1 &\nuntil curl -s 127.0.0.1:9333/json/version >/dev/null; do sleep 0.5; done\nmkdir -p screens\nnode app/ci/screens.mjs 9333 http://127.0.0.1:8932/web/index.html 8000:screens/laye.png\nnode app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/asked.html 3000:screens/asked.png\n"
+          "run": "python3 -m http.server 8932 --directory app >/dev/null 2>&1 &\ngoogle-chrome --headless=new --no-sandbox --enable-unsafe-swiftshader --use-angle=swiftshader \\\n  --remote-debugging-port=9333 --user-data-dir=\"$RUNNER_TEMP/chrome\" about:blank >/dev/null 2>&1 &\nuntil curl -s 127.0.0.1:9333/json/version >/dev/null; do sleep 0.5; done\nmkdir -p screens\nnode app/ci/screens.mjs 9333 http://127.0.0.1:8932/web/index.html 8000:screens/laye.png\nnode app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/asked.html 3000:screens/asked.png\nnode app/ci/screens.mjs 9333 http://127.0.0.1:8932/ci/root.html 4000:screens/root.png\nnode app/ci/screens.mjs 9333 'http://127.0.0.1:8932/ci/root.html?open' 4000:screens/invitations.png\n"
         },
         {
           "uses": "actions/upload-artifact@v4",

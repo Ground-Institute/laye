@@ -574,11 +574,6 @@ control {
 }
 
 control {
-  name: "the-link-expired"
-  msg: "the invitation link this browser carries expired: nobody claimed it within a week of its making"
-}
-
-control {
   name: "a-link-is-claimed-by-an-account"
   msg: "an invitation link is claimed by signing in with an account, and none was proven"
 }
@@ -586,6 +581,16 @@ control {
 control {
   name: "was-kicked-from-this-link"
   msg: "${account} was kicked from this invitation link"
+}
+
+control {
+  name: "the-invitation-was-claimed-already"
+  msg: "this invitation has already been claimed"
+}
+
+control {
+  name: "the-invitation-expired"
+  msg: "this invitation has expired"
 }
 
 control {
@@ -704,6 +709,16 @@ control {
 }
 
 control {
+  name: "it-waits-no-more-to-take-back"
+  msg: "it waits no more, so it is not taken back: ${says}"
+}
+
+control {
+  name: "only-who-said-it-takes-it-back"
+  msg: "${from} said it, and only ${from} takes it back"
+}
+
+control {
   name: "nothing-that-waits-for-is-that"
   msg: "nothing that waits for ${did} is that"
 }
@@ -715,7 +730,7 @@ control {
 
 control {
   name: "no-turn-of-has-ended-to-dismiss"
-  msg: "no turn of ${to} has ended to dismiss"
+  msg: "no turn of ${to} stands to dismiss"
 }
 
 control {
@@ -849,6 +864,16 @@ control {
 }
 
 control {
+  name: "this-sign-in-was-denied"
+  msg: "this sign-in was denied"
+}
+
+control {
+  name: "the-no-was-not-written-down"
+  msg: "the no was not written down"
+}
+
+control {
   name: "the-yes-was-not-written-down"
   msg: "the yes was not written down"
 }
@@ -902,6 +927,36 @@ control {
 control {
   name: "the-signatures-jti-is-not-16-bytes"
   msg: "the signature's jti ${jti} is not 16 bytes in hex"
+}
+
+control {
+  name: "is-not-a-key-that-asks-the-phone"
+  msg: "${signer} is no key of the person whose phone this is, and asks nothing on it"
+}
+
+control {
+  name: "a-question-on-the-phone-is-signed"
+  msg: "a question reaches a phone only signed, and this is not"
+}
+
+control {
+  name: "this-laye-reaches-no-phone"
+  msg: "this laye's settings name no phone to ask on"
+}
+
+control {
+  name: "nobody-administers-this-laye"
+  msg: "nobody administers this laye, so there is nobody to ask"
+}
+
+control {
+  name: "nobody-answered-on-the-phone"
+  msg: "nobody answered on the phone in time"
+}
+
+control {
+  name: "the-phone-was-not-asked"
+  msg: "the phone was not asked: ${error}"
 }
 
 control {

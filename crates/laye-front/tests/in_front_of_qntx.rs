@@ -117,13 +117,12 @@ fn config(qntx: SocketAddr, held_at: PathBuf) -> Config {
         names: None,
         passkeys: None,
         web: None,
-        apns: None,
         pack_nodes: Vec::new(),
         pack_at: std::collections::BTreeMap::new(),
         governed: None,
-        provenance: None,
         c: None,
         nats: None,
+        rns: None,
         held_at,
     }
 }

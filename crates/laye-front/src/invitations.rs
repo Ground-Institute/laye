@@ -52,7 +52,17 @@ pub struct Invitation {
     /// 「[Fable 5.2] Who claimed the link, each by the account they signed in with.」
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claimed: Vec<Claimed>,
+    // "if it's not directly tied to like a Luma event, then what we could do is just number them sequentially"
+    /// 「[Opus 5.6] What an invitation that is a link is called: 1, 2, 3.」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u64>,
+    /// 「[Opus 5.6] From when the link is not claimed anymore. Who claimed it stays in.」
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
+
+/// 「[Opus 5.6] How long a link is there to be claimed: a week, always.」
+pub const CLAIMED_WITHIN: u64 = 7 * 24 * 60 * 60;
 
 /// 「[Fable 5.2] One seat of a link, taken.」
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,9 +86,6 @@ pub(crate) enum Admitted {
     Refused(String),
 }
 
-/// 「[Fable 5.2] How long a link that nobody claimed can be claimed: a week, in seconds.」
-pub const A_LINK_LASTS: u64 = 7 * 24 * 60 * 60;
-
 /// 「[Fable 5.2] How many days joined counts, the last of them today.」
 pub const DAYS: usize = 20;
 
@@ -94,13 +101,6 @@ pub struct Joined {
 }
 
 impl Invitation {
-    /// 「[Fable 5.2] A link nobody claimed within the week it lasts.」
-    pub fn expired(&self, now: u64) -> bool {
-        self.code.is_some()
-            && self.claimed.is_empty()
-            && now >= self.created_at.saturating_add(A_LINK_LASTS)
-    }
-
     // "invitations_ / joined / list / make"
     /// 「[Fable 5.2] What the invitations signum says an invitation is. One its administrator took」
     /// 「[Fable 5.2] back is said as that, and as nothing it is not.」
@@ -109,25 +109,34 @@ impl Invitation {
             "withdrawn"
         } else if self.accepted_by.is_some() || !self.claimed.is_empty() {
             "claimed"
-        } else if self.expired(now) {
+        } else if self.expires_at.is_some_and(|at| now >= at) {
             "expired"
         } else {
             "not claimed"
         }
     }
 
-    pub fn state(&self) -> &'static str {
+    pub fn state(&self, now: u64) -> &'static str {
         if self.kicked_at.is_some() {
             "kicked"
         } else if self.cancelled_at.is_some() {
             "cancelled"
         } else if self.accepted_by.is_some() {
             "accepted"
+        } else if self.for_one() && self.seats_left() == 0 {
+            "claimed"
         } else if self.code.is_some() && self.seats_left() == 0 {
             "full"
+        } else if self.expires_at.is_some_and(|at| now >= at) {
+            "expired"
         } else {
             "open"
         }
+    }
+
+    /// 「[Opus 5.6] Whether this is the link one person claims, once.」
+    pub fn for_one(&self) -> bool {
+        self.code.is_some() && self.seats == Some(1)
     }
 
     /// 「[Fable 5.2] How many more may claim the link. A kicked one's seat stays taken.」
@@ -166,9 +175,9 @@ impl Invitation {
 
     /// Whether this invitation lets this binding in: open and naming it, or
     /// accepted by that very account and not kicked.
-    fn lets_in(&self, binding: &SignedBinding) -> Option<String> {
+    fn lets_in(&self, binding: &SignedBinding, now: u64) -> Option<String> {
         let account = self.names(binding)?;
-        match self.state() {
+        match self.state(now) {
             "open" => Some(account),
             "accepted" if self.accepted_by.as_deref() == Some(account.as_str()) => Some(account),
             _ => None,
@@ -315,7 +324,8 @@ impl Invitations {
         {
             return Err("email is the invited person's e-mail address".into());
         }
-        let inv = Invitation {
+        let linked = seats.is_some();
+        let mut inv = Invitation {
             id: (0..16)
                 .map(|_| format!("{:02x}", rand::random::<u8>()))
                 .collect(),
@@ -334,13 +344,17 @@ impl Invitations {
             }),
             seats,
             claimed: Vec::new(),
+            number: None,
+            expires_at: linked.then(|| now.saturating_add(CLAIMED_WITHIN)),
         };
-        let kept = inv.clone();
         self.change(|all| {
-            all.push(kept);
-            Ok(())
-        })?;
-        Ok(inv)
+            if linked {
+                let last = all.iter().filter_map(|i| i.number).max().unwrap_or(0);
+                inv.number = Some(last.saturating_add(1));
+            }
+            all.push(inv.clone());
+            Ok(inv)
+        })
     }
 
     /// Cancels an invitation nobody signed in on yet, or kicks the one who did.
@@ -371,9 +385,9 @@ impl Invitations {
                 seat.kicked_at = Some(now);
                 return Ok(inv.clone());
             }
-            match inv.state() {
-                "open" | "full" if inv.claimed.is_empty() => inv.cancelled_at = Some(now),
-                "open" | "full" | "accepted" => inv.kicked_at = Some(now),
+            match inv.state(now) {
+                "open" | "full" | "expired" if inv.claimed.is_empty() => inv.cancelled_at = Some(now),
+                "open" | "full" | "claimed" | "accepted" => inv.kicked_at = Some(now),
                 state => return Err(format!("invitation {id} is {state} already")),
             }
             Ok(inv.clone())
@@ -395,7 +409,7 @@ impl Invitations {
         self.change(|all| {
             for inv in all.iter_mut() {
                 for binding in vouched {
-                    if let Some(account) = inv.lets_in(binding) {
+                    if let Some(account) = inv.lets_in(binding, now) {
                         if inv.accepted_by.is_none() {
                             inv.accepted_at = Some(now);
                         }
@@ -416,9 +430,6 @@ impl Invitations {
             if inv.cancelled_at.is_some() || inv.kicked_at.is_some() {
                 return Ok(Admitted::Refused(say("the-link-was-withdrawn", &[])));
             }
-            if inv.expired(now) {
-                return Ok(Admitted::Refused(say("the-link-expired", &[])));
-            }
             let Some(binding) = vouched.first() else {
                 return Ok(Admitted::Refused(say(
                     "a-link-is-claimed-by-an-account",
@@ -431,6 +442,18 @@ impl Invitations {
                     "was-kicked-from-this-link",
                     &[("account", &account)],
                 )));
+            }
+            match inv.state(now) {
+                "claimed" => {
+                    return Ok(Admitted::Refused(say(
+                        "the-invitation-was-claimed-already",
+                        &[],
+                    )));
+                }
+                "expired" => {
+                    return Ok(Admitted::Refused(say("the-invitation-expired", &[])));
+                }
+                _ => {}
             }
             if inv.seats_left() == 0 {
                 let seats = inv.seats.unwrap_or(0).to_string();
@@ -446,5 +469,72 @@ impl Invitations {
             });
             Ok(Admitted::In(account))
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn held(name: &str) -> Invitations {
+        let at = std::env::temp_dir().join(format!("laye-week-{name}-{}", std::process::id()));
+        if let Err(e) = std::fs::remove_file(&at) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
+        }
+        Invitations::load(&at).unwrap()
+    }
+
+    fn proven(account: &str) -> SignedBinding {
+        SignedBinding {
+            claim: laye_me::BindingClaim {
+                peer_pubkey: [0; 32],
+                provider: "github".into(),
+                canonical_id: account.into(),
+                handle: None,
+                issued_at: 0,
+            },
+            signature: Vec::new(),
+            signer_pubkey: [0; 32],
+        }
+    }
+
+    // "It expires after a week. Always a week."
+    #[test]
+    fn an_invitation_is_claimed_within_a_week() {
+        let all = held("expires");
+        let made = 1_000;
+        let inv = all.invite("root", Vec::new(), Some(1), None, made).unwrap();
+        let end = made + 7 * 24 * 60 * 60;
+        assert_eq!(inv.state(end - 1), "open");
+        assert_eq!(inv.state(end), "expired");
+        let refused = all
+            .admit(&[&proven("github:1")], inv.code.as_deref(), end)
+            .unwrap();
+        assert_eq!(refused, Admitted::Refused("this invitation has expired".into()));
+        let last = all
+            .admit(&[&proven("github:1")], inv.code.as_deref(), end - 1)
+            .unwrap();
+        assert_eq!(last, Admitted::In("github:1".into()));
+    }
+
+    #[test]
+    fn who_claimed_within_the_week_stays_in_after_it() {
+        let all = held("stays");
+        let inv = all.invite("root", Vec::new(), Some(1), None, 0).unwrap();
+        all.admit(&[&proven("github:1")], inv.code.as_deref(), 5).unwrap();
+        let later = 10 * CLAIMED_WITHIN;
+        assert!(all.holds("github:1"));
+        assert_eq!(all.list().first().unwrap().state(later), "claimed");
+        let again = all.admit(&[&proven("github:1")], None, later).unwrap();
+        assert_eq!(again, Admitted::In("github:1".into()));
+    }
+
+    #[test]
+    fn a_link_for_many_expires_as_the_one_for_one_does() {
+        let all = held("many");
+        let inv = all.invite("root", Vec::new(), Some(3), None, 0).unwrap();
+        assert_eq!(inv.state(CLAIMED_WITHIN - 1), "open");
+        assert_eq!(inv.state(CLAIMED_WITHIN), "expired");
     }
 }

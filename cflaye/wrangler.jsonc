@@ -35,6 +35,9 @@
     "ADMITTERS": "",
     // 「[Opus 5.5] The laye that signs a person in, whose sessions are taken: its did:key.」
     "SESSIONS_FROM": ""
+    // 「[Opus 5.6] KEEPS_OWN, "yes" at a person's own laye: what their agents say to each other is kept」
+    // 「[Opus 5.6] here, and not by a laye behind it. NIGHT_ZONE is the IANA name of where it is night for」
+    // 「[Opus 5.6] them, and WAIT_SECONDS how long what is said waits before it goes by itself.」
     // 「[Opus 5.6] NODE, the node its errors go to first, is said only by who has one. C_KEY, its own key in」
     // 「[Opus 5.6] base64, and SENTRY_DSN are secrets: `npx wrangler secret put C_KEY`.」
   },

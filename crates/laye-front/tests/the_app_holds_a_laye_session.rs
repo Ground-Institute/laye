@@ -221,13 +221,12 @@ async fn laye(name: &str, etcd: &str, roots: Vec<String>, signers: Vec<String>) 
                 origins: vec![AT_RP.into(), AT_L.into()],
             }),
             web: None,
-            apns: None,
             pack_nodes: Vec::new(),
             pack_at: std::collections::BTreeMap::new(),
             governed: None,
-            provenance: None,
             c: None,
             nats: None,
+            rns: None,
         },
         laye_me::fresh(),
     )
@@ -255,7 +254,7 @@ async fn proof(at: SocketAddr, key: &Keypair) -> String {
 }
 
 #[tokio::test]
-async fn the_app_is_given_a_session_and_its_island_keeps_the_phone() {
+async fn the_app_is_given_a_session() {
     let store = etcd("app-session").await;
     let key = laye_me::fresh();
     let at = laye("app-session", &store.at, vec![did(&key)], Vec::new()).await;
@@ -269,59 +268,53 @@ async fn the_app_is_given_a_session_and_its_island_keeps_the_phone() {
     let session = given.body["session"].as_str().unwrap().to_string();
     // The same session, as laye's own page would hold it.
     assert_eq!(given.cookie, Some(format!("laye_person={session}")));
-
-    let phone = serde_json::json!({ "token": "ab".repeat(32) }).to_string();
-    let none = ask(at, RP, "POST", "/api/phones", "", &phone)
-        .await
-        .unwrap();
-    assert_eq!(
-        none.status, 401,
-        "a phone was kept with no session: {}",
-        none.text
-    );
-    let kept = asked(
-        at,
-        RP,
-        "POST",
-        "/api/phones",
-        "",
-        &format!("Bearer {session}"),
-        &phone,
-    )
-    .await
-    .unwrap();
-    assert_eq!(kept.status, 200, "{}", kept.text);
 }
 
-// "laye decides who a person is, by one id"
-// 「[Opus 5.5] A phone is kept under its person's one id, not the route they signed in by.」
+// "for the Laye root console, I did check it out. And I think it gets a go."
+// 「[Opus 5.6] The app's root screens ask laye for its invitations with the cookie laye gave with the session: the app's http」
+// 「[Opus 5.6] (tauri-plugin-http) keeps it and says it back.」
 #[tokio::test]
-async fn a_phone_is_kept_under_its_persons_one_id() {
-    let store = etcd("app-phone-one-id").await;
+async fn a_roots_app_makes_and_lists_invitations_with_the_cookie_of_its_session() {
+    let store = etcd("app-root-invites").await;
+    let key = laye_me::fresh();
+    let at = laye("app-root-invites", &store.at, vec![did(&key)], Vec::new()).await;
+    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
+        .await
+        .unwrap();
+    assert_eq!(given.status, 200, "{}", given.text);
+    assert_eq!(given.body["level"], "ROOT");
+    let cookie = given.cookie.unwrap();
+
+    let made = ask(at, RP, "POST", "/laye/invitations", &cookie, r#"{"seats":1}"#)
+        .await
+        .unwrap();
+    assert_eq!(made.status, 200, "{}", made.text);
+    assert_eq!(made.body["number"], 1);
+
+    let listed = ask(at, RP, "GET", "/laye/invitations", &cookie, "")
+        .await
+        .unwrap();
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let one = &listed.body["invitations"][0];
+    assert_eq!(one["link"], made.body["link"]);
+    assert_eq!(one["state"], "open");
+    assert!(one["created_at"].is_u64(), "{}", listed.text);
+
+    let nobody = ask(at, RP, "GET", "/laye/invitations", "", "").await.unwrap();
+    assert_eq!(nobody.status, 401, "{}", nobody.text);
+}
+
+// "only RNS is allowed to own this capability, not laye itself"
+#[tokio::test]
+async fn laye_keeps_no_phone() {
+    let store = etcd("app-no-phone").await;
     let key = laye_me::fresh();
     let kv = laye_front::etcd::Etcd::new(
         &store.at,
         hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
             .build_http(),
     );
-    let user = serde_json::json!({
-        "id": "one",
-        "keys": [{ "did": did(&key), "origin": RP }],
-        "accounts": [],
-        "by": "did:key:z6MkLayeHere",
-        "at": 1,
-    });
-    kv.txn(
-        &[],
-        vec![
-            laye_front::etcd::Op::Put(format!("/routes/{}", did(&key)), b"one".to_vec()),
-            laye_front::etcd::Op::Put("/users/one".into(), user.to_string().into_bytes()),
-        ],
-    )
-    .await
-    .unwrap();
-    let at = laye("app-phone-one-id", &store.at, vec![did(&key)], Vec::new()).await;
-
+    let at = laye("app-no-phone", &store.at, vec![did(&key)], Vec::new()).await;
     let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
         .await
         .unwrap();
@@ -330,7 +323,7 @@ async fn a_phone_is_kept_under_its_persons_one_id() {
 
     let token = "cd".repeat(32);
     let phone = serde_json::json!({ "token": token }).to_string();
-    let kept = asked(
+    let said = asked(
         at,
         RP,
         "POST",
@@ -341,154 +334,11 @@ async fn a_phone_is_kept_under_its_persons_one_id() {
     )
     .await
     .unwrap();
-    assert_eq!(kept.status, 200, "{}", kept.text);
-
+    assert_eq!(said.status, 410, "{}", said.text);
+    assert_eq!(said.body["error"], laye_front::NO_PHONE);
     assert!(
-        kv.get(&format!("/island/phones/one/{token}"))
-            .await
-            .unwrap()
-            .is_some(),
-        "the phone is not kept under the one id"
-    );
-    assert!(
-        kv.get(&format!("/island/phones/{}/{token}", did(&key)))
-            .await
-            .unwrap()
-            .is_none(),
-        "the phone is kept under the route it signed in by"
-    );
-}
-
-// "and it used to be the case" / "and now its not"
-//
-// 「[Fable 5.2] The app hands the token of an activity that stands each time it is started」
-// 「[Fable 5.2] again. The activity stands since it was first handed: its seven hours are not」
-// 「[Fable 5.2] counted again from the hand-over, so the next one is started before Apple's」
-// 「[Fable 5.2] eight end this one.」
-#[tokio::test]
-async fn an_activity_handed_again_stands_since_it_was_first_handed() {
-    let store = etcd("app-stands-since").await;
-    let key = laye_me::fresh();
-    let kv = laye_front::etcd::Etcd::new(
-        &store.at,
-        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
-            .build_http(),
-    );
-    let at = laye("app-stands-since", &store.at, vec![did(&key)], Vec::new()).await;
-    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
-        .await
-        .unwrap();
-    assert_eq!(given.status, 200, "{}", given.text);
-    let session = given.body["session"].as_str().unwrap().to_string();
-
-    let token = "ef".repeat(32);
-    let at_key = format!("/island/stands/{token}");
-    let waits = format!("laye/waits-on/{}", did(&key));
-    let activity =
-        serde_json::json!({ "token": token, "waits": waits, "phone": "ab".repeat(32) }).to_string();
-    let bearer = format!("Bearer {session}");
-
-    let first = asked(at, RP, "POST", "/api/phones", "", &bearer, &activity)
-        .await
-        .unwrap();
-    assert_eq!(first.status, 200, "{}", first.text);
-    let kept = kv
-        .get(&at_key)
-        .await
-        .unwrap()
-        .expect("the activity is not kept");
-    let mut stood: laye_front::island::Stands = serde_json::from_slice(&kept.value).unwrap();
-    assert!(stood.since > 0, "it stands since no time");
-
-    // 「[Fable 5.2] It was started hours ago, and laye said what it shows since.」
-    stood.since -= 5 * 3600;
-    stood.shows = "shown".into();
-    kv.txn(
-        &[],
-        vec![laye_front::etcd::Op::Put(
-            at_key.clone(),
-            serde_json::to_vec(&stood).unwrap(),
-        )],
-    )
-    .await
-    .unwrap();
-
-    let again = asked(at, RP, "POST", "/api/phones", "", &bearer, &activity)
-        .await
-        .unwrap();
-    assert_eq!(again.status, 200, "{}", again.text);
-    let kept = kv
-        .get(&at_key)
-        .await
-        .unwrap()
-        .expect("the activity is not kept");
-    let now: laye_front::island::Stands = serde_json::from_slice(&kept.value).unwrap();
-    assert_eq!(
-        now.since, stood.since,
-        "handed again, its seven hours are counted from the hand-over"
-    );
-    assert_eq!(
-        now.shows, "shown",
-        "handed again, what it shows is forgotten"
-    );
-}
-
-// "anything affecting any session of mine, needs to be observable, denyable, delyablae, releasable"
-//
-// 「[Fable 5.2] What laye keeps of a person's phones is said to them beside what waits on」
-// 「[Fable 5.2] them: the phone, the activity laye takes to stand on it, and since when.」
-#[tokio::test]
-async fn what_laye_keeps_of_a_persons_phones_is_said_to_them() {
-    let store = etcd("app-island-said").await;
-    let key = laye_me::fresh();
-    let at = laye("app-island-said", &store.at, vec![did(&key)], Vec::new()).await;
-    let given = ask(at, RP, "POST", "/laye/session", "", &proof(at, &key).await)
-        .await
-        .unwrap();
-    assert_eq!(given.status, 200, "{}", given.text);
-    let bearer = format!("Bearer {}", given.body["session"].as_str().unwrap());
-
-    let phone = "ab".repeat(32);
-    let token = "ef".repeat(32);
-    let waits = format!("laye/waits-on/{}", did(&key));
-    for handed in [
-        serde_json::json!({ "token": phone }),
-        serde_json::json!({ "token": token, "waits": waits, "phone": phone }),
-    ] {
-        let took = asked(
-            at,
-            RP,
-            "POST",
-            "/api/phones",
-            "",
-            &bearer,
-            &handed.to_string(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(took.status, 200, "{}", took.text);
-    }
-
-    let said = asked(at, RP, "GET", "/laye/collected", "", &bearer, "")
-        .await
-        .unwrap();
-    assert_eq!(said.status, 200, "{}", said.text);
-    let island = &said.body["island"];
-    assert_eq!(
-        island["phones"],
-        serde_json::json!(["abababab"]),
-        "{island}"
-    );
-    let stands = &island["stands"][0];
-    assert_eq!(stands["activity"], "efefefef", "{island}");
-    assert_eq!(stands["phone"], "abababab", "{island}");
-    let since = stands["since"].as_u64().unwrap();
-    assert!(since > 0, "{island}");
-    assert_eq!(stands["renewed"].as_u64().unwrap(), since + 7 * 3600);
-    assert!(
-        !said.text.contains(&phone) && !said.text.contains(&token),
-        "a whole token is said: {}",
-        said.text
+        kv.under("/island/").await.unwrap().is_empty(),
+        "laye kept something of a phone"
     );
 }
 

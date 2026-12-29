@@ -97,13 +97,12 @@ async fn world_holding(name: &str, held: &[serde_json::Value]) -> World {
             names: None,
             passkeys: None,
             web: None,
-            apns: None,
             pack_nodes: Vec::new(),
             pack_at: std::collections::BTreeMap::new(),
             governed: None,
-            provenance: None,
             c: None,
             nats: None,
+            rns: None,
         },
         laye.clone(),
     )
@@ -278,8 +277,8 @@ async fn signs_in(w: &World, device: &laye_me::Keypair, binding: &SignedBinding)
 }
 
 // "invitation link with max x who can claim"
-/// 「[Fable 5.2, Opus 5.6] The friend signs in, their browser holding the code of an invitation link」
-/// 「[Fable 5.2, Opus 5.6] when it was opened by one. Err is what laye refused them with.」
+/// 「[Fable 5.2] The friend signs in, their browser holding the code of an invitation link」
+/// 「[Fable 5.2] when it was opened by one. Err is what laye refused them with.」
 async fn signs_in_holding(
     w: &World,
     device: &laye_me::Keypair,
@@ -342,8 +341,8 @@ async fn signs_in_holding(
     Ok(token["access_token"].as_str().unwrap().to_string())
 }
 
-/// 「[Fable 5.2, Opus 5.6] The root makes a link that this many may claim. What laye answers, and the」
-/// 「[Fable 5.2, Opus 5.6] code the link carries.」
+/// 「[Fable 5.2] The root makes a link that this many may claim. What laye answers, and the」
+/// 「[Fable 5.2] code the link carries.」
 async fn links(w: &World, seats: u32) -> (serde_json::Value, String) {
     let (status, said) = ask(
         w.at,
@@ -359,7 +358,7 @@ async fn links(w: &World, seats: u32) -> (serde_json::Value, String) {
     (inv, code)
 }
 
-/// 「[Fable 5.2, Opus 5.6] The root kicks one who claimed a link.」
+/// 「[Fable 5.2] The root kicks one who claimed a link.」
 async fn kicks(w: &World, id: &str, account: &str) -> u16 {
     let asked = serde_json::json!({ "id": id, "account": account });
     ask(
@@ -562,7 +561,7 @@ async fn a_link_lets_in_as_many_as_may_claim_it_and_nobody_after() {
         Err("the invitation link let 2 in, and every one of them is taken".into())
     );
 
-    // 「[Fable 5.2, Opus 5.6] Who claimed a seat comes in again by the account alone, on another browser.」
+    // 「[Fable 5.2] Who claimed a seat comes in again by the account alone, on another browser.」
     let (again, hers) = friend_holding(&w, "github", "github:1");
     signs_in_holding(&w, &again, &hers, None)
         .await
@@ -620,7 +619,7 @@ async fn root_kicks_one_who_claimed_a_link_and_the_others_stay() {
     assert_eq!(kicks(&w, id, "github:1").await, 400, "kicked twice");
     assert_eq!(kicks(&w, id, "github:9").await, 400, "never claimed it");
 
-    // 「[Fable 5.2, Opus 5.6] The seat a kicked one took stays taken: one is left of three.」
+    // 「[Fable 5.2] The seat a kicked one took stays taken: one is left of three.」
     let (third, theirs) = friend_holding(&w, "github", "github:3");
     signs_in_holding(&w, &third, &theirs, Some(&code)).await.unwrap();
     let (fourth, last) = friend_holding(&w, "github", "github:4");
@@ -888,4 +887,55 @@ async fn laye_serves_its_openapi_document_to_who_the_tablet_holds_it_for() {
     let friend = session_of(&w, "github:42", "USER");
     let (status, _) = in_session(&w, &friend, "/laye/openapi.json", None).await;
     assert_eq!(status, 403);
+}
+
+/// 「[Opus 5.6] What laye tells whoever opened a link, before they sign in.」
+async fn opened(w: &World, code: &str) -> (u16, serde_json::Value) {
+    let at = format!("/laye/invitations/opened?invite={}", encode(code));
+    let (status, said) = ask(w.at, "GET", &at, None, String::new()).await;
+    (status, serde_json::from_str(&said).unwrap())
+}
+
+// "one button, one invite, one person, used once"
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_for_one_person_is_claimed_once() {
+    let w = world("one").await;
+    let (inv, code) = links(&w, 1).await;
+    assert_eq!(inv["state"], "open");
+    assert_eq!(opened(&w, &code).await, (200, serde_json::json!({ "state": "open" })));
+    assert_eq!(
+        opened(&w, &code).await.1["state"],
+        "open",
+        "opening the link spent it"
+    );
+
+    let (first, hers) = friend_holding(&w, "github", "github:1");
+    signs_in_holding(&w, &first, &hers, Some(&code)).await.unwrap();
+    assert_eq!(opened(&w, &code).await, (200, serde_json::json!({ "state": "claimed" })));
+
+    let (second, his) = friend_holding(&w, "github", "github:2");
+    assert_eq!(
+        signs_in_holding(&w, &second, &his, Some(&code)).await,
+        Err("this invitation has already been claimed".into())
+    );
+    signs_in_holding(&w, &first, &hers, Some(&code))
+        .await
+        .expect("the one who claimed it is not let in again");
+    assert_eq!(opened(&w, "not-the-code").await.0, 404);
+    assert_eq!(opened(&w, "").await.0, 404);
+}
+
+// "just number them sequentially"
+#[tokio::test(flavor = "multi_thread")]
+async fn links_are_numbered() {
+    let w = world("numbered").await;
+    let (one, _) = links(&w, 1).await;
+    let (_, named) = invite(&w, &w.root, "github", "github:42").await;
+    let (two, _) = links(&w, 5).await;
+    assert_eq!(withdraw(&w, two["id"].as_str().unwrap()).await, 200);
+    let (three, _) = links(&w, 1).await;
+    assert_eq!(one["number"], 1);
+    assert_eq!(two["number"], 2);
+    assert_eq!(three["number"], 3, "the number of a withdrawn one was given again");
+    assert!(named["number"].is_null(), "{named}");
 }
