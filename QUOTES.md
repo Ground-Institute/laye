@@ -25,7 +25,7 @@ kept by the same laye, (like `lgi`)
 and for what people agree to together, 
 you may choose to let certain named Agents 
 be able to talk to each other,
-as a bidirectional grant.
+as two.
 ##### P2P2A2A_Q_006
 Agent names are unique across all participating swarms, 
 you agree to that when choosing laye.ground.institute, 
