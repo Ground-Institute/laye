@@ -133,6 +133,11 @@ fn signed(by: &laye_me::Keypair) -> String {
 }
 
 async fn world(name: &str) -> World {
+    world_under(name, laye_front::reach::TABLET).await
+}
+
+/// 「[Opus 5.6] The same laye, under the tablet of another deployer.」
+async fn world_under(name: &str, tablet: &str) -> World {
     let laye = laye_me::fresh();
     let root_key = laye_me::fresh();
     let carried = Arc::new(Mutex::new(Vec::new()));
@@ -142,7 +147,7 @@ async fn world(name: &str) -> World {
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
     }
     std::fs::create_dir_all(&dir).unwrap();
-    let (front, run) = laye_front::start(
+    let (front, run) = laye_front::start_under(
         Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             qntx: format!("http://{node_at}"),
@@ -166,6 +171,7 @@ async fn world(name: &str) -> World {
             rns: None,
         },
         laye.clone(),
+        tablet,
     )
     .await
     .unwrap();
@@ -269,6 +275,35 @@ async fn a_root_reaches_everything_in_their_session_and_by_their_key() {
 
     let unsigned = ask(&w, AT_LAYE, "GET", "/laye/invitations", "", "Signed not.a.signature").await;
     assert_eq!(unsigned.status, 401, "{}", unsigned.text);
+}
+
+// "and i own the invites"
+/// 「[Opus 5.6] Whoever claims an invitation is a USER. Reaching the path that makes one is not enough」
+/// 「[Opus 5.6] to make it: who may grant USER is what a line names after `by`.」
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_is_made_by_whom_the_tablet_names_after_by() {
+    const MAKE: &str = "/laye/invitations/make";
+    let own = laye_front::reach::TABLET;
+    let line = own.lines().find(|line| line.contains(MAKE)).unwrap();
+    let reached = own.replace(line, &format!("REACH is '{MAKE}' of ROOT USER"));
+    let granted = own.replace(line, &format!("REACH is '{MAKE}' of ROOT USER by ROOT USER"));
+    let says = laye_said::governance::say(
+        "the-tablet-of-reach-does-not-let-you-grant",
+        &[("level", "USER")],
+    );
+
+    let w = world_under("reached", &reached).await;
+    let by_a_user = ask(&w, AT_LAYE, "POST", MAKE, &w.session(INVITED, "USER"), "").await;
+    assert_eq!(by_a_user.status, 403, "{}", by_a_user.text);
+    assert_eq!(by_a_user.text, serde_json::json!({ "error": says }).to_string());
+    let by_root = ask(&w, AT_LAYE, "POST", MAKE, &w.session(ROOT, "ROOT"), "").await;
+    assert_eq!(by_root.status, 200, "{}", by_root.text);
+    let by_roots_key = ask(&w, AT_LAYE, "POST", MAKE, "", &signed(&w.root_key)).await;
+    assert_eq!(by_roots_key.status, 200, "{}", by_roots_key.text);
+
+    let w = world_under("granted", &granted).await;
+    let by_a_user = ask(&w, AT_LAYE, "POST", MAKE, &w.session(INVITED, "USER"), "").await;
+    assert_eq!(by_a_user.status, 200, "{}", by_a_user.text);
 }
 
 #[tokio::test(flavor = "multi_thread")]

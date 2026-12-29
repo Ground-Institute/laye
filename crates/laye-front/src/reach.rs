@@ -16,7 +16,7 @@
 // 「[Fable 5.2] The tablet compiled in is the deployment's: its repository builds laye with its own」
 // 「[Fable 5.2] where laye's stands (flake.nix, withTablet). laye's own is for its tests and development.」
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laye_said::governance::say;
 
@@ -30,12 +30,18 @@ pub const ROOT: &str = "ROOT";
 /// 「[Fable 5.2] Somebody a root invited (QNTX's USER).」
 pub const USER: &str = "USER";
 
+// "FOR ANY OF ALICE'S AGENT TO READ ROBERT,"
+/// 「[Opus 5.6] A session's own key, once a person's key let it in (/auth/admit).」
+pub const AGENT: &str = "AGENT";
+
 /// 「[Fable 5.2] Every level a line may name. Anything else is a typo, and a typo that read would」
 /// 「[Fable 5.2] widen or narrow a path without anybody deciding it.」
-pub const LEVELS: [&str; 3] = [ANYONE, ROOT, USER];
+pub const LEVELS: [&str; 4] = [ANYONE, ROOT, USER, AGENT];
+/// 「[Opus 5.6] What somebody can be granted. ANYONE is held by nobody, and who is ROOT is not a line's to say.」
+const GRANTED: [&str; 2] = [USER, AGENT];
 
 /// 「[Fable 5.2] The tablet this laye was built with.」
-static TABLET: &str = include_str!("../tablet-of-reach");
+pub static TABLET: &str = include_str!("../tablet-of-reach");
 
 /// 「[Fable 5.2] What one line says of one path.」
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,6 +65,8 @@ impl Row {
 #[derive(Debug, Default)]
 pub struct Tablet {
     rows: BTreeMap<String, Row>,
+    /// 「[Opus 5.6] Who may grant a level, by the level: what its lines name after `by`.」
+    by: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// 「[Fable 5.2] The tablet this laye was built with, read. A tablet that does not read serves」
@@ -67,9 +75,10 @@ pub fn tablet() -> Result<Tablet, String> {
     read(TABLET)
 }
 
-/// 「[Fable 5.2] A tablet read from its text: `REACH is '<path>' '<path>' of LEVEL LEVEL`, a line each.」
+/// 「[Fable 5.2] A tablet read from its text: `REACH is '<path>' '<path>' of LEVEL LEVEL by LEVEL`, a line each.」
 pub fn read(text: &str) -> Result<Tablet, String> {
     let mut rows = BTreeMap::new();
+    let mut by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for line in text.lines() {
         let mut fields = line.split_whitespace();
         let Some(first) = fields.next() else { continue };
@@ -80,26 +89,37 @@ pub fn read(text: &str) -> Result<Tablet, String> {
             return Err(say("a-line-of-the-tablet-is-about-reach", &[("line", line)]));
         }
         let said: Vec<&str> = fields.collect();
-        // 「[Fable 5.2] `by` is who may grant, and nothing here reads one yet: a line using it would」
-        // 「[Fable 5.2] read and mean nothing.」
-        if said.contains(&"by") {
-            return Err(say("a-line-of-the-tablet-names-an-actor", &[("line", line)]));
-        }
         let mut sides = said.splitn(2, |field| *field == "of");
         let paths = sides.next().unwrap_or_default();
+        let mut sides = sides.next().unwrap_or_default().splitn(2, |field| *field == "by");
         let levels = sides.next().unwrap_or_default();
+        let granters = sides.next();
         if paths.is_empty() {
             return Err(say("a-line-of-the-tablet-names-no-path", &[("line", line)]));
         }
         if levels.is_empty() {
             return Err(say("a-line-of-the-tablet-names-no-level", &[("line", line)]));
         }
-        for level in levels {
+        for level in levels.iter().chain(granters.unwrap_or_default()) {
             if !LEVELS.contains(level) {
                 return Err(say(
                     "a-line-of-the-tablet-names-what-is-no-level",
                     &[("line", line), ("level", level)],
                 ));
+            }
+        }
+        if let Some(granters) = granters {
+            let granted: Vec<&&str> = levels.iter().filter(|level| GRANTED.contains(level)).collect();
+            if granted.is_empty() {
+                return Err(say("a-line-of-the-tablet-grants-nothing", &[("line", line)]));
+            }
+            if granters.is_empty() || granters.contains(&ANYONE) {
+                return Err(say("a-line-of-the-tablet-names-nobody-after-by", &[("line", line)]));
+            }
+            for level in granted {
+                by.entry(level.to_string())
+                    .or_default()
+                    .extend(granters.iter().map(|granter| granter.to_string()));
             }
         }
         let row = Row {
@@ -119,7 +139,7 @@ pub fn read(text: &str) -> Result<Tablet, String> {
             }
         }
     }
-    Ok(Tablet { rows })
+    Ok(Tablet { rows, by })
 }
 
 impl Tablet {
@@ -130,6 +150,13 @@ impl Tablet {
             .filter(|named| named.starts_with('/'))
             .map(String::as_str)
             .collect()
+    }
+
+    /// 「[Opus 5.6] Whether somebody at `level` may grant `granted`: ROOT may, and who a line names after」
+    /// 「[Opus 5.6] `by`. A level no line names after `by` is ROOT's alone to grant (QNTX ADR-034).」
+    pub fn may_grant(&self, level: Option<&str>, granted: &str) -> bool {
+        level == Some(ROOT)
+            || level.is_some_and(|held| self.by.get(granted).is_some_and(|by| by.contains(held)))
     }
 
     /// 「[Fable 5.2] Every path the tablet names, with what its line says of it.」
@@ -235,11 +262,54 @@ mod tests {
         assert_eq!(line_of(&read, "/"), Some("/"));
     }
 
+    // 「[Opus 5.6] The next four are QNTX's server/auth/by_test.go, at laye's levels.」
+    #[test]
+    fn who_a_line_names_after_by_grants_the_level_it_names() {
+        let read = read("REACH is '/laye/a' of AGENT by ROOT USER\n").unwrap_or_default();
+        assert!(read.may_grant(Some(USER), AGENT));
+        assert!(admits(&read, "/laye/a", Some(AGENT)));
+        assert!(!admits(&read, "/laye/a", Some(USER)), "by says who grants, and not who reaches");
+    }
+
+    #[test]
+    fn who_no_line_names_after_by_does_not_grant() {
+        let read = read("REACH is '/laye/a' of AGENT by USER\n").unwrap_or_default();
+        assert!(!read.may_grant(Some(AGENT), AGENT));
+        assert!(!read.may_grant(None, AGENT));
+        assert!(!read.may_grant(Some(USER), USER), "by on a line of AGENT says nothing of USER");
+    }
+
+    #[test]
+    fn a_level_nobody_is_named_for_is_roots_alone_to_grant() {
+        let read = read("REACH is '/laye/a' of ROOT USER\n").unwrap_or_default();
+        assert!(read.may_grant(Some(ROOT), USER));
+        assert!(!read.may_grant(Some(USER), USER));
+    }
+
+    #[test]
+    fn root_grants_whether_a_line_names_it_or_not() {
+        let read = read("REACH is '/laye/a' of ROOT USER by USER\n").unwrap_or_default();
+        assert!(read.may_grant(Some(ROOT), USER));
+        assert!(read.may_grant(Some(USER), USER));
+        assert!(!read.may_grant(Some(USER), ROOT), "who is ROOT is not a line's to say");
+    }
+
+    #[test]
+    fn a_level_is_granted_by_whoever_any_of_its_lines_names() {
+        let read = read("REACH is '/laye/a' of AGENT by USER\nREACH is '/laye/b' of AGENT\n").unwrap_or_default();
+        assert!(read.may_grant(Some(USER), AGENT));
+    }
+
     #[test]
     fn a_line_that_does_not_read_is_an_error() {
         for (line, control) in [
             ("WRITE is '/laye/a' of ROOT", "a-line-of-the-tablet-is-about-reach"),
-            ("REACH is '/laye/a' of ROOT by ROOT", "a-line-of-the-tablet-names-an-actor"),
+            ("REACH is '/laye/a' of ROOT by USER", "a-line-of-the-tablet-grants-nothing"),
+            ("REACH is '/laye/a' of ANYONE by ROOT", "a-line-of-the-tablet-grants-nothing"),
+            ("REACH is '/laye/a' of USER by", "a-line-of-the-tablet-names-nobody-after-by"),
+            ("REACH is '/laye/a' of USER by ANYONE", "a-line-of-the-tablet-names-nobody-after-by"),
+            ("REACH is '/laye/a' of USER by ROOTS", "a-line-of-the-tablet-names-what-is-no-level"),
+            ("REACH is '/laye/a' by ROOT", "a-line-of-the-tablet-names-no-level"),
             ("REACH is of ROOT", "a-line-of-the-tablet-names-no-path"),
             ("REACH is '/laye/a'", "a-line-of-the-tablet-names-no-level"),
             ("REACH is '/laye/a' of ROOTS", "a-line-of-the-tablet-names-what-is-no-level"),

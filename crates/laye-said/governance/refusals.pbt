@@ -1037,8 +1037,20 @@ control {
 }
 
 control {
-  name: "a-line-of-the-tablet-names-an-actor"
-  msg: "This line of the Tablet of Reach names an actor after by, and nothing reads one yet: ${line}"
+  name: "a-line-of-the-tablet-grants-nothing"
+  msg: "This line of the Tablet of Reach says by whom, and names no level that can be granted: ${line}"
+}
+
+control {
+  name: "a-line-of-the-tablet-names-nobody-after-by"
+  msg: "This line of the Tablet of Reach names nobody after by who can grant: ${line}"
+}
+
+# 「[Opus 5.6] Two ways of granting that do not know about each other:」
+# "which is not something I want."
+control {
+  name: "the-tablet-of-reach-does-not-let-you-grant"
+  msg: "laye's Tablet of Reach does not name you after by for ${level}, so you cannot grant it."
 }
 
 control {
