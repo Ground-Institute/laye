@@ -34,11 +34,6 @@ in
         { uses = "actions/checkout@v5"; }
         (rust "wasm32-unknown-unknown" "clippy")
         (cache "workspace")
-        # 「[Fable 5.2] laye-grant builds its proto with prost, which runs protoc.」
-        {
-          name = "protoc";
-          run = "sudo apt-get install -y --no-install-recommends protobuf-compiler";
-        }
         # 「[Fable 5.2] Names are kept in etcd, and their tests run a real one: the version」
         # 「[Fable 5.2] q, k and l run.」
         {
