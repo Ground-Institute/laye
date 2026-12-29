@@ -169,11 +169,9 @@ async fn laye(name: &str, etcd: &str, roots: Vec<String>, signer: &Keypair) -> S
             }),
             passkeys: Some(PasskeysAt { rp_id: RP.into(), origins: vec![format!("https://{RP}")] }),
             web: None,
-            apns: None,
             pack_nodes: Vec::new(),
             pack_at: std::collections::BTreeMap::new(),
             governed: None,
-            provenance: None,
             c: None,
             nats: None,
             rns: None,
@@ -315,8 +313,6 @@ async fn tim_deletes_his_account_once_the_active_session_is_the_only_one() {
     let proof = bound(&signer, &phone, TIM, now());
     let on_phone = session(&signs_in(at, &phone, std::slice::from_ref(&proof), Some(&code)).await);
     session(&signs_in(at, &desk, &[bound(&signer, &desk, TIM, now())], None).await);
-    let phones = serde_json::json!({ "token": "ab".repeat(32) });
-    assert_eq!(post(at, "/api/phones", &on_phone, &phones).await.status, 200);
 
     let early = post(at, "/laye/you/delete", &on_phone, &serde_json::json!({})).await;
     assert_eq!(early.status, 409, "deleted while another session stands: {}", early.text);

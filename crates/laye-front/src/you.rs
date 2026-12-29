@@ -17,7 +17,7 @@ use laye_said::sessions::Who;
 use serde::{Deserialize, Serialize};
 
 use crate::etcd::{Etcd, Op, Stays};
-use crate::{connectors, devices, door, island, issuer, passkeys, users};
+use crate::{connectors, devices, door, issuer, passkeys, users};
 
 /// 「[Opus 5.6] A key that signed in: `/users/in/<did>`.」
 const IN: &str = "/users/in/";
@@ -302,7 +302,6 @@ async fn gone(laye: &issuer::Laye<'_>, etcd: &Etcd, who: &Who, human: &Human) ->
     }
     for id in &ids {
         kept.push(format!("{}{id}", passkeys::PEOPLE));
-        kept.extend(etcd.under(&format!("{}{id}/", island::PHONES)).await?.into_iter().map(|(at, _)| at));
     }
     kept.extend(human.ins.iter().map(|(key, _)| format!("{IN}{key}")));
     kept.extend(routes.iter().map(|r| format!("{}{r}", users::ROUTES)));

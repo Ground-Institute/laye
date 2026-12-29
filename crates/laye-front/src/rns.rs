@@ -470,7 +470,7 @@ async fn chosen(
     let by = collected::By::pressed(&route, true, "the island");
     match held.act(&row.session, collection, &choice, by, now()).await {
         Ok(_) => {
-            crate::shown_now(inner, held).await;
+            crate::changed_now(inner);
             true
         }
         Err(failure) => {

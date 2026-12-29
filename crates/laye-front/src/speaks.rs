@@ -727,51 +727,6 @@ async fn of_one_person(
     one
 }
 
-/// 「[Opus 5.6] For laye's own island, which would show them a second time.」
-/// 「[Fable 5.2] And the turn of what was let go, where the agent that said it stands on the phone for it.」
-pub(crate) async fn without_what_agents_say(
-    held: &Collections<'_, Etcd>,
-    all: &mut [Collected],
-    now: u64,
-) {
-    let mut persons = Persons::new();
-    let mut on_the_phone: Option<Vec<OnThePhone>> = None;
-    for c in all {
-        let said = c.waiting.iter().any(is_said);
-        if !(said || !c.turning.is_empty())
-            || !of_one_person(held, &Between::of(c), &mut persons).await
-        {
-            continue;
-        }
-        c.waiting.retain(|s| !is_said(s));
-        if c.turning.is_empty() {
-            continue;
-        }
-        if on_the_phone.is_none() {
-            on_the_phone = Some(standing(held).await);
-        }
-        let stands =
-            |row: &OnThePhone| row.agent == c.from && row.to_did == c.did && row.stands(now);
-        if on_the_phone.iter().flatten().any(stands) {
-            c.turning.clear();
-        }
-    }
-}
-
-/// 「[Fable 5.2] What etcd does not answer leaves the turn on laye's own island: shown twice, and not lost.」
-async fn standing(held: &Collections<'_, Etcd>) -> Vec<OnThePhone> {
-    match held.kept.under(&format!("{SPEAKS}{}/", held.laye)).await {
-        Ok(rows) => rows
-            .into_iter()
-            .filter_map(|(_, kv)| serde_json::from_slice(&kv.value).ok())
-            .collect(),
-        Err(why) => {
-            eprintln!("laye-front: what agents have standing on the phone was not read: {why}");
-            Vec::new()
-        }
-    }
-}
-
 async fn brought(inner: &Inner, rns: &Rns, row: &mut OnThePhone, does: Does) {
     let agent = row.agent.clone();
     let did = match &does {
@@ -900,7 +855,7 @@ async fn pressed(
     }
     if any {
         crate::carry(inner, etcd).await;
-        crate::shown_now(inner, held).await;
+        crate::changed_now(inner);
     }
     any
 }
