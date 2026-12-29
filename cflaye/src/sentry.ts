@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { whyNot, asksItsOwn, askedBehind, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { administers, whyNot, asksItsOwn, askedBehind, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 import type { Asks, Collected, Row } from "./front";
 
 // "C will still be my C,"
@@ -43,6 +43,8 @@ type Env = {
   // 「[Opus 5.6] The name it signs its operator in at by itself, and who that is (src/lib.rs OWN_NAME, OPERATOR).」
   OWN_NAME?: string;
   OPERATOR?: string;
+  // 「[Opus 5.6] The person who administers it, by the name ground's pbt gives them.」
+  ADMINISTRATOR?: string;
   NODE?: string;
   SENTRY_DSN?: string;
 };
@@ -281,8 +283,10 @@ async function answer(request: Request, env: Env): Promise<Response> {
   // 「[Opus 5.6] At C's own name too: there it is asked by the CFLaye in front of it (src/front.ts inTurn).」
   const signsIn = AtC.at_c(request.method, url.pathname) || url.pathname === "/laye/door/own" ? await signingIn(request, env, url) : null;
   if (signsIn) return signsIn;
+  const said = administers(url, request.method, env.OWN_NAME, env.ADMINISTRATOR);
+  if (said) return Response.json(said);
   const signedForIt = () => AtC.signer(request.headers.get("Authorization") ?? "", env.OWN_NAME ?? "", "") !== undefined;
-  const itsOwn = !!env.LAYE && asksItsOwn(url, request.method, env.OWN_NAME, signedForIt, AtC.at_c(request.method, url.pathname));
+  const itsOwn = !!env.LAYE && asksItsOwn(url, env.OWN_NAME, signedForIt, AtC.at_c(request.method, url.pathname));
   if (itsOwn || handedOn(url, env.LAYE)) {
     const behindIt: Asks = itsOwn ? askedBehind(env.LAYE ?? "", (asked) => fetch(asked)) : (asked) => fetch(asked);
     const here: Asks = (asked) => peer.fetch(asked);
