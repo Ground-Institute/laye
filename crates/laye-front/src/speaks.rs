@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::asks_the_phone::Rns;
-use crate::collected::{Act, By, Collected, Collections, Said, secs};
+use crate::collected::{
+    Act, By, Collected, Collections, News, STANDS_ANSWERED, Said, Turning, secs, stamp,
+};
 use crate::etcd::{Etcd, Op, Stays};
 use crate::kept_at_c::{self, THE_ISLAND};
 use crate::rns::{gone, reason, reported, structed, v1, word};
@@ -72,6 +74,11 @@ struct OnThePhone {
     /// 「[Opus 5.6] The number of the last press done.」
     pressed: i64,
     refused: String,
+    /// 「[Fable 5.2] The refusal to read its presses reported last: each pass reads them before it feeds or ends,」
+    /// 「[Fable 5.2] and one kept place for both would say both at every pass.」
+    refused_presses: String,
+    /// 「[Fable 5.2] The agent what stands was said to, by its did:key.」
+    to_did: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -91,6 +98,26 @@ struct Waits {
     /// 「[Opus 5.6] 0 where it does not go by itself.」
     goes: u64,
     held_until: u64,
+    /// 「[Fable 5.2] None while it waits for the person.」
+    went: Option<Went>,
+}
+
+// "a press should not take it off my phone"
+//
+/// 「[Fable 5.2] What became of what was let go, for as long as it stands on the phone: as laye's own island」
+/// 「[Fable 5.2] says a release and its turn (island.rs, turn).」
+#[derive(Clone, Debug, PartialEq)]
+enum Went {
+    /// 「[Fable 5.2] On its agent's row and not taken yet, and why not where a laye found why.」
+    Released { not_yet: Option<String> },
+    /// 「[Fable 5.2] A node runs it as its agent's turn.」
+    Runs { since: String },
+    /// 「[Fable 5.2] The turn ended: when, how, and what the agent answered.」
+    Ended {
+        at: String,
+        state: String,
+        answered: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +148,52 @@ impl Waits {
             messages,
             goes: c.goes_at(),
             held_until: secs(&c.held_until),
+            went: None,
+        })
+    }
+
+    /// 「[Fable 5.2] The oldest release of it whose turn runs or ended and was not dismissed.」
+    fn turning(c: &Collected) -> Option<Self> {
+        let t: &Turning = c.turning.iter().min_by_key(|t| secs(&t.since))?;
+        Some(Self {
+            collection: c.id.clone(),
+            to: c.to.clone(),
+            to_did: c.did.clone(),
+            messages: vec![(t.tasks.join(","), t.says.trim().to_string())],
+            goes: 0,
+            held_until: 0,
+            went: Some(if t.ended.is_empty() {
+                Went::Runs {
+                    since: t.since.clone(),
+                }
+            } else {
+                Went::Ended {
+                    at: t.ended.clone(),
+                    state: t.state.clone(),
+                    answered: t.answered.clone(),
+                }
+            }),
+        })
+    }
+
+    /// 「[Fable 5.2] What was let go to an agent no node runs, while it is on that agent's row.」
+    fn on_the_row(news: &News, now: u64) -> Option<Self> {
+        let messages: Vec<(String, String)> = news
+            .said
+            .iter()
+            .filter(|s| !s.quiet && !s.approval())
+            .map(|s| (s.id.clone(), s.says.trim().to_string()))
+            .collect();
+        (!news.node && !messages.is_empty()).then(|| Self {
+            collection: String::new(),
+            to: news.to.clone(),
+            to_did: news.did.clone(),
+            messages,
+            goes: 0,
+            held_until: 0,
+            went: Some(Went::Released {
+                not_yet: news.not_with_its_agent(now),
+            }),
         })
     }
 
@@ -211,6 +284,7 @@ impl OnThePhone {
         self.start = start;
         self.alerted = now;
         self.collection.clone_from(&w.collection);
+        self.to_did.clone_from(&w.to_did);
         self.shows = shown(&self.agent, w, now).to_string();
         self.seen.extend(w.ids());
         if w.goes_soon(now) {
@@ -220,7 +294,11 @@ impl OnThePhone {
 }
 
 fn next(row: &OnThePhone, waits: &[Waits], now: u64) -> Does {
-    let on_show: Vec<&Waits> = waits.iter().filter(|w| !row.is_put_off(w)).collect();
+    // 「[Fable 5.2] What went alerts nobody: it stands on where its message stood, and is fed there.」
+    let on_show: Vec<&Waits> = waits
+        .iter()
+        .filter(|w| w.went.is_none() && !row.is_put_off(w))
+        .collect();
     if let Some(w) = on_show
         .iter()
         .filter(|w| w.goes_soon(now) && row.warned.get(&w.collection) != Some(&w.goes))
@@ -232,17 +310,27 @@ fn next(row: &OnThePhone, waits: &[Waits], now: u64) -> Does {
         return Does::Alert((*w).clone());
     }
     if !row.stands(now) {
-        return if waits.is_empty() {
-            Does::Forget
-        } else {
+        return if waits.iter().any(|w| w.went.is_none()) {
             Does::Rest
+        } else {
+            Does::Forget
         };
     }
-    if let Some(w) = on_show.iter().find(|w| w.collection == row.collection) {
+    // 「[Fable 5.2] What still waits where it stands leads; then what went from there, until its end.」
+    let stands_on = on_show
+        .iter()
+        .copied()
+        .find(|w| w.collection == row.collection)
+        .or_else(|| {
+            waits
+                .iter()
+                .find(|w| w.went.is_some() && w.to_did == row.to_did)
+        });
+    if let Some(w) = stands_on {
         return if shown(&row.agent, w, now).to_string() == row.shows {
             Does::Rest
         } else {
-            Does::Feed((*w).clone())
+            Does::Feed(w.clone())
         };
     }
     on_show
@@ -266,7 +354,91 @@ fn rests(rows: &[OnThePhone], waits: &[Waits], now: u64) -> Duration {
     rests
 }
 
+/// 「[Fable 5.2] The time of day of a stamp, as the island's own lines say it.」
+fn at(stamped: &str) -> &str {
+    stamped.get(11..16).unwrap_or_default()
+}
+
+/// 「[Fable 5.2] What went, in the island's own words for it (island.rs, turn): the title, the line under」
+/// 「[Fable 5.2] it, whether it is dismissed by a press, and when it goes by itself.」
+fn went_says(w: &Waits, went: &Went) -> (String, String, bool, u64) {
+    let to = &w.to;
+    match went {
+        Went::Released { not_yet } => (
+            w.says(),
+            std::iter::once(format!("released to {to}"))
+                .chain(not_yet.clone())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            false,
+            0,
+        ),
+        Went::Runs { since } => (
+            w.says(),
+            format!("released to {to} · its turn runs since {} UTC", at(since)),
+            true,
+            0,
+        ),
+        Went::Ended {
+            at: ended,
+            state,
+            answered,
+        } => {
+            let goes = secs(ended) + STANDS_ANSWERED;
+            let sentence = island::first_sentence(answered);
+            let mut says = format!(
+                "{to} answered {} UTC · goes by itself {} UTC",
+                at(ended),
+                at(&stamp(goes))
+            );
+            let title = if state == "TASK_STATE_COMPLETED" {
+                sentence
+            } else {
+                if !sentence.is_empty() {
+                    says = format!("{says}\n{}", island::line(&sentence, 90));
+                }
+                format!("{to}: its turn failed")
+            };
+            (title, says, true, goes)
+        }
+    }
+}
+
 fn shown(agent: &str, w: &Waits, now: u64) -> Value {
+    if let Some(went) = &w.went {
+        let (title, says, dismissed, due) = went_says(w, went);
+        let options: Vec<Value> = dismissed
+            .then(|| json!({ "label": island::DISMISS, "means": "yes" }))
+            .into_iter()
+            .collect();
+        return json!({
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": format!("a2a2h/{agent}"),
+                "catalogId": crate::rns::CATALOG,
+                "components": [
+                    { "id": "root", "component": "Pill", "child": "waits", "title": { "@path": "/title" } },
+                    {
+                        "id": "waits",
+                        "component": "Approval",
+                        "checks": [],
+                        "value": { "@path": "/stands" },
+                        "title": { "@path": "/title" },
+                        "says": says,
+                        "options": options,
+                        "action": { "event": { "name": "decided", "context": {
+                            "stands": { "@path": "/stands" },
+                            "to": w.to_did,
+                            "collection": w.collection,
+                            "last": "",
+                        } } },
+                    },
+                ],
+                "dataModel": { "title": title },
+                "metadata": { "due": due },
+            },
+        });
+    }
     let mut options = vec![json!({ "label": SEND_NOW, "means": "yes" })];
     if w.may_be_delayed(now) {
         let times: Vec<Value> = DELAYS
@@ -328,7 +500,22 @@ fn press_of(action: &Value, option: &str) -> Option<Press> {
 
 /// 「[Opus 5.6] A message that came after what was pressed on is not part of the press.」
 fn acts(press: &Press, waits: &[Waits], now: u64) -> Vec<Act> {
-    let Some(w) = waits.iter().find(|w| w.collection == press.collection) else {
+    if press.option == island::DISMISS {
+        let turned = |w: &&Waits| {
+            w.collection == press.collection
+                && matches!(w.went, Some(Went::Runs { .. } | Went::Ended { .. }))
+        };
+        return waits
+            .iter()
+            .find(turned)
+            .map(|_| Act::Dismiss)
+            .into_iter()
+            .collect();
+    }
+    let Some(w) = waits
+        .iter()
+        .find(|w| w.went.is_none() && w.collection == press.collection)
+    else {
         return Vec::new();
     };
     let Some(at) = w.messages.iter().position(|(id, _)| *id == press.last) else {
@@ -421,10 +608,31 @@ async fn looks(
         ..c
     }));
     for c in all {
-        if let Some(w) = Waits::of(&c)
-            && of_one_person(held, &c, persons).await
-        {
-            speaking.entry(c.from.clone()).or_default().push(w);
+        let stands: Vec<Waits> = Waits::of(&c)
+            .into_iter()
+            .chain(Waits::turning(&c))
+            .collect();
+        if !stands.is_empty() && of_one_person(held, &Between::of(&c), persons).await {
+            speaking.entry(c.from.clone()).or_default().extend(stands);
+        }
+    }
+    // 「[Fable 5.2] Asked of etcd only while something stands on the phone: nothing else is fed.」
+    if rows.values().any(|row| row.stands(now())) {
+        for news in held.on_the_row(now()).await? {
+            let Some(first) = news.said.first() else {
+                continue;
+            };
+            let between = Between {
+                from: &first.from,
+                from_did: &first.from_did,
+                to: &news.to,
+                did: &news.did,
+            };
+            if let Some(w) = Waits::on_the_row(&news, now())
+                && of_one_person(held, &between, persons).await
+            {
+                speaking.entry(first.from.clone()).or_default().push(w);
+            }
         }
     }
     let agents: BTreeSet<String> = rows.keys().chain(speaking.keys()).cloned().collect();
@@ -468,29 +676,52 @@ async fn keep(etcd: &Etcd, key: &str, row: &OnThePhone) -> Result<(), String> {
     Ok(())
 }
 
-async fn of_one_person(held: &Collections<'_, Etcd>, c: &Collected, persons: &mut Persons) -> bool {
+/// 「[Fable 5.2] Who said it and who it is for, as a collection or what was let go from it names them.」
+struct Between<'a> {
+    from: &'a str,
+    from_did: &'a str,
+    to: &'a str,
+    did: &'a str,
+}
+
+impl<'a> Between<'a> {
+    fn of(c: &'a Collected) -> Self {
+        Self {
+            from: &c.from,
+            from_did: &c.from_did,
+            to: &c.to,
+            did: &c.did,
+        }
+    }
+}
+
+async fn of_one_person(
+    held: &Collections<'_, Etcd>,
+    c: &Between<'_>,
+    persons: &mut Persons,
+) -> bool {
     let mut first = false;
-    for did in [&c.from_did, &c.did] {
+    for did in [c.from_did, c.did] {
         if !persons.contains_key(did) {
             first = true;
             let person = held.person_of_agent(did).await;
             if let Err(why) = &person {
                 eprintln!("laye-front: whose {did} is, for what it says to be on a phone: {why}");
             }
-            persons.insert(did.clone(), person.ok());
+            persons.insert(did.to_string(), person.ok());
         }
     }
-    let whose = |did: &String| persons.get(did).and_then(Option::as_ref);
+    let whose = |did: &str| persons.get(did).and_then(Option::as_ref);
     let named = !c.from.is_empty() && !c.from.starts_with("did:");
-    let one = named && whose(&c.from_did).is_some() && whose(&c.from_did) == whose(&c.did);
+    let one = named && whose(c.from_did).is_some() && whose(c.from_did) == whose(c.did);
     if first && !one {
         eprintln!(
             "laye-front: what {:?} ({}) says to {} is not put on a phone by itself: {:?} and {:?}",
             c.from,
             c.from_did,
             c.to,
-            whose(&c.from_did),
-            whose(&c.did)
+            whose(c.from_did),
+            whose(c.did)
         );
     }
     one
@@ -506,7 +737,12 @@ async fn brought(inner: &Inner, rns: &Rns, row: &mut OnThePhone, does: Does) {
         }),
         Does::Feed(w) => rns.fed(inner, &agent, w).await.map(|()| {
             row.shows = shown(&agent, w, now()).to_string();
-            format!("was fed what it wants to say to {}", w.to)
+            row.to_did.clone_from(&w.to_did);
+            if w.went.is_some() {
+                format!("was fed what became of what it said to {}", w.to)
+            } else {
+                format!("was fed what it wants to say to {}", w.to)
+            }
         }),
         Does::End => rns.off(inner, &agent).await.map(|()| {
             row.start.clear();
@@ -527,9 +763,17 @@ async fn brought(inner: &Inner, rns: &Rns, row: &mut OnThePhone, does: Does) {
             if let (Does::Alert(w), "REASON_PHONE_SILENT") = (&does, reason(&refused)) {
                 row.alerted_of(w, "not said by the phone".into(), now());
             }
-            if reason(&refused) != row.refused {
+            // "we make sure its not hidden"
+            // 「[Fable 5.2] With what was refused: a feed and then an end refused for one reason are two things to say.」
+            let act = match &does {
+                Does::Alert(_) => "Alert",
+                Does::Feed(_) => "Feed",
+                _ => "End",
+            };
+            let why = format!("{act} {}", reason(&refused));
+            if why != row.refused {
                 reported(&refused);
-                row.refused = reason(&refused).into();
+                row.refused = why;
             }
         }
     }
@@ -545,13 +789,16 @@ async fn pressed(
     waits: &[Waits],
 ) -> bool {
     let presses = match rns.presses(inner, &row.agent, row.pressed).await {
-        Ok(presses) => presses,
+        Ok(presses) => {
+            row.refused_presses.clear();
+            presses
+        }
         Err(refused) => {
             if gone(&refused) {
                 row.start.clear();
-            } else if reason(&refused) != row.refused {
+            } else if reason(&refused) != row.refused_presses {
                 reported(&refused);
-                row.refused = reason(&refused).into();
+                row.refused_presses = reason(&refused).into();
             }
             return false;
         }
@@ -733,6 +980,7 @@ mod tests {
                 .collect(),
             goes,
             held_until: 0,
+            went: None,
         }
     }
 
@@ -852,6 +1100,173 @@ mod tests {
         };
         assert_eq!(ids, &["1", "2"]);
         assert!(acts(&press, &[], NOW).is_empty(), "it went already");
+    }
+
+    fn went(ids: &[&str], went: Went) -> Waits {
+        Waits {
+            collection: if matches!(went, Went::Released { .. }) {
+                String::new()
+            } else {
+                "c1".into()
+            },
+            goes: 0,
+            went: Some(went),
+            ..waits(ids, 0)
+        }
+    }
+
+    fn says(shown: &Value) -> &str {
+        shown["createSurface"]["components"][1]["says"]
+            .as_str()
+            .unwrap()
+    }
+
+    // "a press should not take it off my phone"
+    #[test]
+    fn let_go_it_stands_until_its_agent_has_it() {
+        let (mut row, w) = (row(), waits(&["1"], NOW + EIGHT_HOURS));
+        alerted(&mut row, &w, NOW);
+        let released = went(&["1"], Went::Released { not_yet: None });
+        row.remembers(std::slice::from_ref(&released), NOW + 60);
+        assert_eq!(
+            next(&row, std::slice::from_ref(&released), NOW + 60),
+            Does::Feed(released.clone())
+        );
+        let surface = shown("Weft", &released, NOW + 60);
+        assert_eq!(surface["createSurface"]["dataModel"]["title"], "message 1");
+        assert_eq!(says(&surface), "released to Keeper");
+        assert!(labels(&surface).is_empty(), "nothing is left to decide");
+        row.shows = surface.to_string();
+        assert_eq!(
+            next(&row, std::slice::from_ref(&released), NOW + 70),
+            Does::Rest
+        );
+        let not_yet = went(
+            &["1"],
+            Went::Released {
+                not_yet: Some("not handed on since 10:01: no session of Keeper runs".into()),
+            },
+        );
+        assert_eq!(
+            says(&shown("Weft", &not_yet, NOW + 120)),
+            "released to Keeper\nnot handed on since 10:01: no session of Keeper runs"
+        );
+        row.remembers(&[], NOW + 180);
+        assert_eq!(next(&row, &[], NOW + 180), Does::End, "its agent has it");
+    }
+
+    #[test]
+    fn what_went_alerts_nobody() {
+        let released = went(&["1"], Went::Released { not_yet: None });
+        let mut row = row();
+        row.remembers(std::slice::from_ref(&released), NOW);
+        assert_eq!(
+            next(&row, std::slice::from_ref(&released), NOW),
+            Does::Forget
+        );
+        let (mut other, w) = (
+            OnThePhone {
+                agent: "Weft".into(),
+                ..OnThePhone::default()
+            },
+            waits(&["2"], NOW + EIGHT_HOURS),
+        );
+        alerted(&mut other, &w, NOW);
+        let elsewhere = Waits {
+            to_did: "did:key:z6MkAnother".into(),
+            ..released
+        };
+        let both = [w, elsewhere];
+        other.remembers(&both, NOW + 60);
+        assert_eq!(
+            next(&other, &both, NOW + 60),
+            Does::Rest,
+            "what went to another agent is not fed here"
+        );
+    }
+
+    #[test]
+    fn a_turn_stands_until_it_is_dismissed() {
+        let (mut row, w) = (row(), waits(&["1"], NOW + EIGHT_HOURS));
+        alerted(&mut row, &w, NOW);
+        let runs = went(&["t1"], Went::Runs { since: stamp(NOW) });
+        row.remembers(std::slice::from_ref(&runs), NOW + 5);
+        assert_eq!(
+            next(&row, std::slice::from_ref(&runs), NOW + 5),
+            Does::Feed(runs.clone())
+        );
+        let surface = shown("Weft", &runs, NOW + 5);
+        assert_eq!(
+            says(&surface),
+            format!(
+                "released to Keeper · its turn runs since {} UTC",
+                at(&stamp(NOW))
+            )
+        );
+        assert_eq!(labels(&surface), [island::DISMISS]);
+
+        let ended = went(
+            &["t1"],
+            Went::Ended {
+                at: stamp(NOW + 600),
+                state: "TASK_STATE_COMPLETED".into(),
+                answered: "The box is up for 19 days. Nothing else to report.".into(),
+            },
+        );
+        let surface = shown("Weft", &ended, NOW + 600);
+        assert_eq!(
+            surface["createSurface"]["dataModel"]["title"],
+            "The box is up for 19 days."
+        );
+        assert_eq!(
+            says(&surface),
+            format!(
+                "Keeper answered {} UTC · goes by itself {} UTC",
+                at(&stamp(NOW + 600)),
+                at(&stamp(NOW + 600 + STANDS_ANSWERED))
+            )
+        );
+        assert_eq!(
+            surface["createSurface"]["metadata"]["due"],
+            NOW + 600 + STANDS_ANSWERED
+        );
+        assert_eq!(labels(&surface), [island::DISMISS]);
+
+        let context = &surface["createSurface"]["components"][1]["action"]["event"]["context"];
+        let press = press_of(
+            &json!({ "action": { "context": context } }),
+            island::DISMISS,
+        )
+        .unwrap();
+        let acted = acts(&press, std::slice::from_ref(&ended), NOW + 660);
+        assert!(matches!(acted.as_slice(), [Act::Dismiss]));
+        assert!(
+            acts(&press, &[], NOW + 660).is_empty(),
+            "it went by itself already"
+        );
+        let released = went(&["1"], Went::Released { not_yet: None });
+        assert!(
+            acts(&press, std::slice::from_ref(&released), NOW + 660).is_empty(),
+            "what is on a row has no turn to dismiss"
+        );
+    }
+
+    #[test]
+    fn a_turn_that_failed_says_so() {
+        let failed = went(
+            &["t1"],
+            Went::Ended {
+                at: stamp(NOW),
+                state: "TASK_STATE_FAILED".into(),
+                answered: "The node stopped. It was not asked again.".into(),
+            },
+        );
+        let surface = shown("Weft", &failed, NOW);
+        assert_eq!(
+            surface["createSurface"]["dataModel"]["title"],
+            "Keeper: its turn failed"
+        );
+        assert!(says(&surface).ends_with("\nThe node stopped."));
     }
 
     #[test]

@@ -17,6 +17,19 @@ pub(crate) fn line(said: &str, at_most: usize) -> String {
     }
 }
 
+/// 「[Fable 5.2] The first sentence of what an agent answered: its first line, to where a sentence ends.」
+pub(crate) fn first_sentence(answered: &str) -> String {
+    let first = answered.trim().lines().next().unwrap_or_default();
+    [". ", "! ", "? "]
+        .iter()
+        .filter_map(|end| first.split_once(end).map(|(sentence, _)| (sentence, end)))
+        .min_by_key(|(sentence, _)| sentence.len())
+        .map_or_else(
+            || first.to_string(),
+            |(sentence, end)| format!("{sentence}{}", end.trim()),
+        )
+}
+
 /// 「[Opus 5.5] Where in the App the question `id` of `did` opens: laye://asked/<did>/<id>.」
 pub fn asked_link(did: &str, id: &str) -> String {
     format!("asked/{did}/{id}")

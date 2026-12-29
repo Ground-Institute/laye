@@ -51,6 +51,7 @@ const LISTENS_EVERY: Duration = Duration::from_secs(2);
 const JUST_ASKED: u64 = 10 * 60;
 const LISTENS_LATER_EVERY: Duration = Duration::from_secs(10);
 
+
 /// 「[Opus 5.6] The island's slot 4 is 4a, 4b, 4c and 4d.」
 const OPTIONS_AT_MOST: usize = 4;
 
@@ -86,7 +87,12 @@ struct OnThePhone {
     /// 「[Opus 5.6] Asked and answered on this activity before this question came to it.」
     before: String,
     /// 「[Opus 5.6] The refusal reported last, so the same one is reported once. Empty is none was.」
+    // "we make sure its not hidden"
+    /// 「[Fable 5.2] With what was refused, not its reason alone: on 2026-12-29 a feed and then an end were refused」
+    /// 「[Fable 5.2] for one reason, and the end, tried every 15 seconds for hours, was never said.」
     refused: String,
+    /// 「[Fable 5.2] That refusal in its own words, for the session that asks what became of its question.」
+    refusal: String,
 }
 
 /// 「[Opus 5.6] The question a session waits on now, as it goes on the phone.」
@@ -168,6 +174,24 @@ pub(crate) async fn asks(inner: &Inner, etcd: &Etcd, session: &str, id: &str, ag
 
 fn under(inner: &Inner) -> String {
     format!("{ON_THE_PHONE}{}/", inner.did)
+}
+
+/// 「[Fable 5.2] Why the question `id` is not on its person's phone as it should be, in the service's words. None」
+/// 「[Fable 5.2] where nothing is refused, or this laye puts nothing on a phone.」
+pub(crate) async fn refusal(
+    inner: &Inner,
+    etcd: &Etcd,
+    id: &str,
+) -> Result<Option<String>, String> {
+    if inner.rns.is_none() {
+        return Ok(None);
+    }
+    let key = format!("{}{id}", under(inner));
+    let Some(kv) = etcd.get(&key).await? else {
+        return Ok(None);
+    };
+    let row: OnThePhone = serde_json::from_slice(&kv.value).map_err(|e| format!("{key}: {e}"))?;
+    Ok(Some(row.refusal).filter(|said| !said.is_empty()))
 }
 
 /// 「[Opus 5.6] Nobody who asks or answers waits for the service: each question is kept on the phone beside them.」
@@ -334,6 +358,7 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
                 row.agent, row.start
             );
             row.refused.clear();
+            row.refusal.clear();
             Then::AtOnce
         }
         // 「[Opus 5.6] An activity stays 5 minutes after an answer. What is asked after that starts anew.」
@@ -368,11 +393,12 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
             }
         }
         Err(refused) => {
-            let why = reason(&refused);
+            let why = format!("{does:?} {}", reason(&refused));
             if why != row.refused {
                 reported(&refused);
             }
-            why.clone_into(&mut row.refused);
+            row.refused = why;
+            row.refusal = format!("{}: {}", refused.title(), refused.why());
             match (&waits, does) {
                 _ if again(&refused) => {
                     stays = true;

@@ -559,7 +559,7 @@ impl News {
     }
 
     /// 「[Opus 5.6] Why it is not with its agent, each reason once, with the first it was found.」
-    fn not_with_its_agent(&self, now: u64) -> Option<String> {
+    pub fn not_with_its_agent(&self, now: u64) -> Option<String> {
         let mut since: BTreeMap<&str, &str> = BTreeMap::new();
         for one in self.not_yet.values().filter(|one| one.stands(now)) {
             let first = since.entry(&one.why).or_insert(&one.since);
@@ -2291,6 +2291,19 @@ impl<K: Store> Collections<'_, K> {
             return Ok(None);
         };
         devices::whose(self.kept, &by).await
+    }
+
+    /// 「[Fable 5.2] What this laye let go and its agent has not taken yet: on a row still.」
+    pub async fn on_the_row(&self, now: u64) -> Result<Vec<News>, String> {
+        let mut still = Vec::new();
+        for (key, kv) in self.kept.under(NEWS).await? {
+            let news: News = serde_json::from_slice(&kv.value)
+                .map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
+            if news.until > now && (news.laye.is_empty() || news.laye == self.laye) {
+                still.push(news);
+            }
+        }
+        Ok(still)
     }
 
     /// What stands on a person's row now, as the row draws it.

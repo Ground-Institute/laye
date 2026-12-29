@@ -1154,6 +1154,12 @@ type Heard = std::sync::Arc<std::sync::Mutex<Vec<(String, Bytes)>>>;
 
 /// 「[Opus 5.6] RNS as laye calls it: each call kept, and taken.」
 async fn activities() -> (String, Heard) {
+    activities_of(false).await
+}
+
+/// 「[Fable 5.2] As on 2026-12-29: the phone hands the service no token for what was started, so the service starts」
+/// 「[Fable 5.2] and then refuses every feed, ask and end.」
+async fn activities_of(no_token: bool) -> (String, Heard) {
     use laye_front::rns::v1;
     use prost::Message;
 
@@ -1176,6 +1182,13 @@ async fn activities() -> (String, Heard) {
                             if speaks {
                                 let said = spoken(&method, body, &mut kept.lock().unwrap());
                                 return Ok(hyper::Response::new(Full::new(Bytes::from(said))));
+                            }
+                            if no_token && matches!(method.as_str(), "Feed" | "Ask" | "End") {
+                                kept.lock().unwrap().push((method, body));
+                                let refused = hyper::Response::builder()
+                                    .status(503)
+                                    .body(Full::new(Bytes::from(NO_TOKEN)));
+                                return Ok(refused.unwrap());
                             }
                             let going = |(called, _): &(String, Bytes)| called == "Start";
                             if method == "Start" && kept.lock().unwrap().iter().any(going) {
@@ -1210,6 +1223,8 @@ async fn activities() -> (String, Heard) {
     });
     (at, heard)
 }
+
+const NO_TOKEN: &str = r#"{"code":"unavailable","message":"Cumulus's phone has not said the activity's own token yet","details":[{"type":"google.rpc.ErrorInfo","value":"CgxSRUFTT05fQUdBSU4SG3JlbW90ZS1ub3RpZmljYXRpb24tc2VydmljZQ=="}]}"#;
 
 const NAME_TAKEN: &str = r#"{"code":"already_exists","message":"Cumulus was not started","details":[{"type":"google.rpc.ErrorInfo","value":"ChFSRUFTT05fTkFNRV9UQUtFThIbcmVtb3RlLW5vdGlmaWNhdGlvbi1zZXJ2aWNl"}]}"#;
 
@@ -1310,9 +1325,12 @@ struct OnTheIsland {
 
 /// 「[Opus 5.6] A session called Cumulus, whose person's laye puts its questions on their phone.」
 async fn on_the_island(named: &'static str) -> OnTheIsland {
+    on_the_island_of(named, activities().await).await
+}
+
+async fn on_the_island_of(named: &'static str, (rns, heard): (String, Heard)) -> OnTheIsland {
     let etcd = etcd(named).await;
     let theirs = laye_me::fresh();
-    let (rns, heard) = activities().await;
     let at = laye_asking(
         named,
         &etcd.at,
@@ -1422,6 +1440,69 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     off_the_phone(&kept).await;
 }
 
+/// 「[Fable 5.2] What laye keeps as refused last of the one question on the phone.」
+async fn refused_on_the_phone(kept: &laye_front::etcd::Etcd) -> String {
+    let rows = kept.under(laye_front::rns::ON_THE_PHONE).await.unwrap();
+    let Some((_, kv)) = rows.first() else {
+        return String::new();
+    };
+    let row: serde_json::Value = serde_json::from_slice(&kv.value).unwrap();
+    row["refused"].as_str().unwrap_or_default().to_string()
+}
+
+// "we make sure its not hidden"
+// "i cant do anything with it"
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_the_phone_gives_no_token_for_says_so_to_its_session() {
+    let island = on_the_island_of("notoken", activities_of(true).await).await;
+    let OnTheIsland { _etcd, kept, at, session, heard, .. } = island;
+    let questions = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+    ] });
+    let asked = form(at, "/laye/asked", &signed(&session), &questions.to_string()).await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let id = asked.body["id"].as_str().unwrap().to_string();
+
+    assert_eq!(called(&heard, 0).await.0, "Start");
+    assert_eq!(called(&heard, 1).await.0, "Feed");
+    let mut was = String::new();
+    for _ in 0..100 {
+        was = refused_on_the_phone(&kept).await;
+        if !was.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(was, "Feed REASON_AGAIN");
+    let so_far = signed_get(at, &format!("/laye/asked/{id}"), &session).await;
+    assert_eq!(so_far.body["state"], "waiting", "{}", so_far.text);
+    let phone = so_far.body["phone"].as_str().unwrap_or_default();
+    assert!(phone.contains("has not said the activity's own token yet"), "{}", so_far.text);
+
+    let answered = form(
+        at,
+        &format!("/laye/asked/{id}/answered"),
+        &signed(&session),
+        &json!({ "answers": { "Which colour?": "red" } }).to_string(),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "{}", answered.text);
+    let before = heard.lock().unwrap().len();
+    for at in before..before + 40 {
+        if called(&heard, at).await.0 == "End" {
+            break;
+        }
+    }
+    for _ in 0..100 {
+        was = refused_on_the_phone(&kept).await;
+        if was.starts_with("End") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(was, "End REASON_AGAIN", "an end that is refused is another refusal than the feed's, and is said");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() {
     use laye_front::rns::v1;
@@ -1514,9 +1595,13 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
         assert!(shows.contains("send now") && !shows.contains("delay"), "{shows}");
     }
 
+    // "a press should not take it off my phone"
     let (method, body) = called(&heard, 2).await;
-    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
+    let fed = v1::A2a2hServiceFeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), fed.activity.as_str()), ("Feed", "Alder"));
+    let shows = format!("{:?}", fed.a2ui);
+    assert!(shows.contains("released to Cumulus") && shows.contains("And going out."), "{shows}");
+    assert!(!shows.contains("send now"), "nothing is left to decide: {shows}");
     for task in tasks {
         let one = signed_get(at, &format!("/a2a/Cumulus/tasks/{task}"), &alder).await;
         assert_ne!(
@@ -1525,6 +1610,19 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
             one.text
         );
     }
+
+    // 「[Fable 5.2] Cumulus takes it from its row: that is the end of it on the phone.」
+    let on_the_row = kept.under(laye_front::collected::NEWS).await.unwrap();
+    let [(news, _)] = on_the_row.as_slice() else {
+        panic!("what was let go is one item on the row of Cumulus: {}", on_the_row.len());
+    };
+    let id = news.to_string();
+    let id = id.strip_prefix(laye_front::collected::NEWS).unwrap();
+    let whole = signed_get(at, &format!("/am/statusline/{id}"), &session).await;
+    assert_eq!(whole.status, 200, "{}", whole.text);
+    let (method, body) = called(&heard, 3).await;
+    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
     for _ in 0..100 {
         if kept.under(laye_front::speaks::SPEAKS).await.unwrap().is_empty() {
             return;
