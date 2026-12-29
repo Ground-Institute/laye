@@ -342,6 +342,76 @@ async fn one_alder_amongst_every_laye_on_one_etcd() {
     assert_eq!(name(on_k.addr, &alder, "Alder").await.0, 200);
 }
 
+// "FOR ANY OF ALICE'S AGENT TO READ ROBERT,"
+/// 「[Opus 5.6] Letting a session in is granting AGENT, and who may is what the tablet names after `by`.」
+/// 「[Opus 5.6] The same keys on the same etcd, at a laye whose tablet names every person and at one whose」
+/// 「[Opus 5.6] tablet names ROOT alone.」
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_is_let_in_by_whom_the_tablet_names_after_by() {
+    let etcd = etcd("by").await;
+    let (root, user, listed) = (laye_me::fresh(), laye_me::fresh(), laye_me::fresh());
+    let (roots_key, users_key) = (laye_me::fresh(), laye_me::fresh());
+    let store = laye_front::etcd::Etcd::new(
+        &etcd.at,
+        hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
+            .build_http(),
+    );
+    // 「[Opus 5.6] Both keys were said yes to by who was ROOT then. One of the two still is.」
+    for (key, person) in [(&roots_key, &root), (&users_key, &user)] {
+        let yes = serde_json::json!({
+            "person": did(person), "level": "ROOT", "label": "l", "at": 1, "by": "did:key:zLaye",
+        });
+        let put = laye_said::Op::Put(
+            format!("/keys/{}", did(key)),
+            serde_json::to_vec(&yes).unwrap(),
+            laye_said::Stays::UntilTakenOut,
+        );
+        assert!(store.txn(&[], vec![put]).await.unwrap());
+    }
+    let own = laye_front::reach::TABLET;
+    let roots_alone = own.replace("of AGENT   by ROOT USER", "of AGENT   by ROOT");
+    assert_ne!(own, roots_alone, "laye's own tablet names who lets an agent in");
+
+    let qntx = free_addr().await;
+    let at = |name: &str| {
+        let mut at = config(qntx, &scratch(name), &etcd.at, vec![did(&listed)]);
+        at.root_identities = vec![did(&root)];
+        at
+    };
+    let (everyone, _e) = laye_front::start_under(at("by-everyone"), laye_me::fresh(), own)
+        .await
+        .unwrap();
+    let (alone, _a) = laye_front::start_under(at("by-alone"), laye_me::fresh(), &roots_alone)
+        .await
+        .unwrap();
+
+    let says = laye_said::governance::say(
+        "the-tablet-of-reach-does-not-let-you-grant",
+        &[("level", "AGENT")],
+    );
+    let refused = serde_json::json!({ "error": says }).to_string();
+    let stranger = laye_me::fresh();
+    for (who, key, called, at_everyone, at_alone) in [
+        ("root's key", &roots_key, "Alder", 200, 200),
+        ("a user's key", &users_key, "Birch", 200, 403),
+        ("a key the settings name", &listed, "Cedar", 200, 200),
+        ("a key nobody said yes to", &stranger, "Maple", 403, 403),
+    ] {
+        let (status, body) = admit(everyone.addr, key, &laye_me::fresh(), "a").await;
+        assert_eq!(status, at_everyone, "{who}: {body}");
+        let session = laye_me::fresh();
+        let (status, body) = admit(alone.addr, key, &session, "a").await;
+        assert_eq!(status, at_alone, "{who}: {body}");
+        let named = name(alone.addr, &session, called).await;
+        if at_alone == 403 {
+            assert_eq!(body, refused, "{who}");
+            assert_eq!(named.0, 401, "{who}: what was refused is not let in: {}", named.1);
+        } else {
+            assert_eq!(named.0, 200, "{who}: {}", named.1);
+        }
+    }
+}
+
 /// A session that takes another name lets go of the one it held.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_left_is_free_for_another() {

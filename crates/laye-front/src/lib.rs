@@ -260,6 +260,18 @@ struct Inner {
 
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
 pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()>), Box<Error>> {
+    start_under(config, key, reach::TABLET).await
+}
+
+// "but the tablet would be per deployer, not something we decide for everyone here"
+/// 「[Opus 5.6] The same laye under the tablet of another deployer. No setting reaches this: laye runs」
+/// 「[Opus 5.6] under the one it was built with, and the tests start it under others.」
+#[doc(hidden)]
+pub async fn start_under(
+    config: Config,
+    key: Keypair,
+    tablet: &str,
+) -> Result<(Front, JoinHandle<()>), Box<Error>> {
     let did = laye_peer::did_of(&key)
         .ok_or_else(|| laye_peer::error("key", "laye's key is not an ed25519 key", ""))?;
     let held = load(&config.held_at)?;
@@ -321,7 +333,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     };
     // "just give laye it's own tablet"
     // 「[Fable 5.2] A tablet that does not read serves nothing: whoever starts laye is told the line.」
-    let tablet = reach::tablet()
+    let tablet = reach::read(tablet)
         .map_err(|why| laye_peer::error("reach", "laye's Tablet of Reach does not read", why))?;
     let rns = match config.rns.clone() {
         Some(at) => Some(
@@ -2074,6 +2086,11 @@ fn as_laye(
             Ok(None) => session_asking(inner, parts).ok().map(|who| who.route),
             Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
         };
+        // "and i own the invites"
+        // 「[Opus 5.6] Whoever claims an invitation is a USER, so making one is granting USER.」
+        if (signum, sigil) == (signa::INVITATIONS, signa::MAKE) && !may_grant(inner, parts, reach::USER) {
+            return Some(not_yours_to_grant(reach::USER));
+        }
         return Some(answered(laye.sigil(signum, sigil, by.as_deref())));
     }
     // "with like openapi json"
@@ -2277,6 +2294,11 @@ async fn as_connectors(
 #[derive(Clone)]
 struct Signer(String);
 
+/// 「[Opus 5.6] The level the floor found whoever asks at, kept with the request. A request it asked」
+/// 「[Opus 5.6] nobody's level of has none, and grants nothing.」
+#[derive(Clone)]
+struct Standing(Option<String>);
+
 // "just give laye it's own tablet"
 // "like what QNTX does"
 /// 「[Fable 5.2] The floor laye's Tablet of Reach puts under every path, at laye's own names, before」
@@ -2305,6 +2327,16 @@ fn refused_by_reach(
     if row.anyone {
         return None;
     }
+    // 「[Opus 5.6] Which keys were let in is kept in etcd and at C, so a path of AGENT is handed, signed,」
+    // 「[Opus 5.6] to what answers it, which asks there. The signature is left for C to take.」
+    if row.named.iter().any(|level| level == reach::AGENT)
+        && parts
+            .headers
+            .get(hyper::header::AUTHORIZATION)
+            .is_some_and(|v| v.as_bytes().starts_with(SIGNED.as_bytes()))
+    {
+        return None;
+    }
     let level = match signer_of(inner, parts) {
         Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
         Ok(Some(signer)) => {
@@ -2328,6 +2360,7 @@ fn refused_by_reach(
         }
     };
     if row.admits(level.as_deref()) {
+        parts.extensions.insert(Standing(level));
         return None;
     }
     Some(json(
@@ -2338,6 +2371,59 @@ fn refused_by_reach(
         ) })
         .to_string(),
     ))
+}
+
+/// 「[Opus 5.6] The answer to somebody who may not grant a level.」
+fn not_yours_to_grant(level: &str) -> Response<Body> {
+    json(
+        StatusCode::FORBIDDEN,
+        serde_json::json!({ "error": laye_said::governance::say(
+            "the-tablet-of-reach-does-not-let-you-grant",
+            &[("level", level)],
+        ) })
+        .to_string(),
+    )
+}
+
+/// 「[Opus 5.6] Whether whoever asks may grant `level`: their level as the floor found it, and what the」
+/// 「[Opus 5.6] tablet names after `by`.」
+fn may_grant(inner: &Inner, parts: &hyper::http::request::Parts, level: &str) -> bool {
+    let standing = parts.extensions.get::<Standing>().and_then(|Standing(at)| at.as_deref());
+    inner.tablet.may_grant(standing, level)
+}
+
+/// 「[Opus 5.6] A key lets a session in at /auth/admit, which is granting AGENT. None is a request that」
+/// 「[Opus 5.6] goes on. Asked before C is, which reads no tablet. A tablet that names USER after `by`」
+/// 「[Opus 5.6] names every person, so there is nothing to ask, and C answers with this laye's etcd down.」
+async fn not_theirs_to_let_in(
+    inner: &Inner,
+    parts: &mut hyper::http::request::Parts,
+) -> Option<Response<Body>> {
+    let names = inner.names.as_ref()?;
+    if parts.method != hyper::Method::POST
+        || parts.uri.path() != ADMIT_PATH
+        || inner.tablet.may_grant(Some(reach::USER), reach::AGENT)
+    {
+        return None;
+    }
+    let signer = match signer_of(inner, parts) {
+        Ok(signer) => signer?,
+        Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
+    };
+    // 「[Opus 5.6] A signature is spent once, so what lets the session in is handed who signed.」
+    parts.extensions.insert(Signer(signer.clone()));
+    // 「[Opus 5.6] A key laye's settings name is the deployer's own word, as the tablet is.」
+    if names.admitters.contains(&signer) || inner.roots.holds(&signer) {
+        return None;
+    }
+    let level = match devices::whose(&names.kept, &signer).await {
+        // 「[Opus 5.6] Asked now and not as it was when they said yes: a root struck out grants as one no more.」
+        Ok(Some(yes)) if inner.roots.holds(yes.shown_by()) => Some(reach::ROOT),
+        Ok(Some(_)) => Some(reach::USER),
+        Ok(None) => None,
+        Err(why) => return Some(said(StatusCode::SERVICE_UNAVAILABLE, why)),
+    };
+    (!inner.tablet.may_grant(level, reach::AGENT)).then(|| not_yours_to_grant(reach::AGENT))
 }
 
 /// The key a request is signed by, when it carries a signature: checked as a
@@ -2483,6 +2569,10 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
             );
         }
     };
+
+    if let Some(refused) = not_theirs_to_let_in(inner, &mut parts).await {
+        return refused;
+    }
 
     if let Some(answered) = asked_of_c(inner, &parts, &body).await {
         return answered;

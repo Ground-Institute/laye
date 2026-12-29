@@ -17,6 +17,9 @@
 # answered without asking who is calling. ROOT reaches everything. A path no
 # line names is ROOT's and nobody else's.
 #
+# 「[Opus 5.6] After `by` stands who, besides ROOT, may grant the levels a line names, as in QNTX's」
+# 「[Opus 5.6] ADR-034. A level no line names after `by` is ROOT's alone to grant.」
+#
 # 「[Fable 5.2] The lines hold at laye's own names: its issuer, and the origins its passkeys answer at.」
 # 「[Fable 5.2] A level is held by a session laye issued: a person's, the app's, or mycelia's door's.」
 # 「[Fable 5.2] A request that carries a signature is handed to what answers, which reads it: a」
@@ -99,9 +102,12 @@ REACH is '/laye/collected/said' '/laye/collected/turned'                  of ANY
 REACH is '/laye/collected/task' '/laye/collected/for' '/laye/collected/for/' of ANYONE
 REACH is '/laye/pack/reach' '/laye/pack/admit'                            of ANYONE
 
-# 「[Fable 5.2] A session asks its person and asks after the answer, admits a key, names itself,」
+# 「[Opus 5.6] A key a person let in names itself. Every person lets in their own agents.」
+REACH is '/i/name'                                                        of AGENT   by ROOT USER
+
+# 「[Fable 5.2] A session asks its person and asks after the answer, admits a key,」
 # 「[Fable 5.2] says something to an agent and reads its row, signed by its own key, the same way.」
 REACH is '/laye/asked' '/laye/asked/'                                     of ANYONE
-REACH is '/auth/admit' '/i/name'                                          of ANYONE
+REACH is '/auth/admit'                                                    of ANYONE
 REACH is '/a2a/'                                                          of ANYONE
 REACH is '/am/statusline' '/am/statusline/{id}'                           of ANYONE
