@@ -1205,7 +1205,15 @@ pub async fn show(
         match apns.say(&said).await {
             Ok(_) if event == "end" => {
                 done.extend(told("end", &person, &[], now));
-                if let Err(why) = held.kept.txn(&[], vec![Op::Delete(key)]).await {
+                // 「[Fable 5.2] With it goes that a start is awaited: this one came to stand and has ended. On q, on」
+                // 「[Fable 5.2] 2026-12-29, a question stood at 13:51:19 and ended at 13:52:31, and the next one, asked at」
+                // 「[Fable 5.2] 14:28:23, was started on no phone while that start was still kept as awaited for its hour.」
+                let started = format!("{STARTED}{}/{person}", stands.phone);
+                if let Err(why) = held
+                    .kept
+                    .txn(&[], vec![Op::Delete(key), Op::Delete(started)])
+                    .await
+                {
                     failed.push(why);
                 }
             }
