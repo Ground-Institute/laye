@@ -149,7 +149,12 @@ async function sessionsAtItsOwnName(): Promise<void> {
   await at("Slate keeps its name", "/i/name", by(slate), 200, JSON.stringify({ name: "Slate" }));
   await at("Alder says something", "/a2a/Slate/message:send", by(alder), 200, JSON.stringify({ message: { messageId: "o", role: "ROLE_USER", parts: [{ text: "said at C itself" }] } }));
   await ask("the person lets it go", "/laye/collected/release", { method: "POST", headers: { Authorization: session }, body: JSON.stringify({ to: slate.did }) });
-  const row = JSON.parse(await at("Slate reads its row", `/am/statusline?format=json&at=${Date.now()}`, by(slate), 200)).items;
+  // 「[Opus 5.6] The CFLaye in front asks C for the same session at the same address, for what C holds alone.」
+  const rowAt = `/am/statusline?format=json&at=${Date.now()}`;
+  const alone = JSON.parse(await at("the CFLaye in front asks Slate's row", rowAt, by(slate, LAYE), 200));
+  const whole = JSON.parse(await at("Slate reads its row", rowAt, by(slate), 200));
+  if (alone.not_answered || !whole.not_answered?.[0]?.why.includes(`${LAYE} was asked, and did not answer`)) throw new Error("Slate's row does not say that the laye behind C did not answer");
+  const row = whole.items;
   const notes = await Promise.all(row.map((item: { id: string }) => at("Slate receives it", `/am/statusline/${item.id}`, by(slate), 200)));
   if (!notes.some((note) => note.includes("said at C itself"))) throw new Error("Slate did not receive what was said at C itself");
   const asked = await at("a question for the phone, the laye behind not there", "/laye/asked/a1", by(slate), 502);

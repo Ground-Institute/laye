@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { asksItsOwn, askedBehind, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { whyNot, asksItsOwn, askedBehind, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
 import type { Asks, Collected, Row } from "./front";
 
 // "C will still be my C,"
@@ -296,7 +296,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
     if (request.method === "GET" && url.pathname === WATCH) return watched(request, each, env.NAME, keepsOwn || next ? "before another" : "with another");
     // 「[Opus 5.5] The row a session reads its news off: the laye behind C's, with C's.」
     if (rowAsJson(url, request.method)) {
-      const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));
+      const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)), true);
       const given = await kept.get(key);
       if (given) return given;
       const asIt = request.clone();
@@ -305,7 +305,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
       if (left.length === 0) return behind;
       let row = behind.ok ? await behind.json<Row>().catch(() => null) : null;
       for (const one of left) row = onTheRow(row, await one.json<Row>());
-      return kept.keep(key, Response.json(row));
+      return kept.keep(key, Response.json(behind.ok ? row : { ...row, not_answered: [await whyNot(BEHIND, behind)] }));
     }
     // "so comms stay online, even when working on a QNTX heavily"
     // 「[Opus 5.5] What is said to a name is C's to answer first; what C does not」
@@ -314,7 +314,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
       const asIt = request.clone();
       const once = remembersNotHeld(url, request.method);
       if (once && notHeld.has(url.href)) return behindIt(handedOnByC(asIt));
-      const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));
+      const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)), true);
       const given = keeps(url, request.method) ? await kept.get(key) : null;
       if (given) return given;
       // 「[Opus 5.5] What waits on a person is shown whole: C's and the laye behind C's.」
@@ -347,7 +347,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
   // "c should not care about a bad sender"
   // 「[Opus 5.5] At C's own name too, the same ask is one ask of C's Durable Object.」
   if (!keeps(url, request.method) || !AtC.at_c(request.method, url.pathname)) return peer.fetch(request);
-  const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)));
+  const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)), false);
   const given = await kept.get(key);
   if (given) return given;
   const answered = await peer.fetch(request);

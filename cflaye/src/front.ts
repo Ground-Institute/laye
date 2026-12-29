@@ -66,12 +66,12 @@ export const BEHIND = "the laye behind it";
 export type NotAnswered = { at: string; status: number; why: string };
 
 export async function notAnswered(asked: { at: string; answered: Response }[]): Promise<{ not_answered?: NotAnswered[] }> {
-  const none = await Promise.all(
-    asked
-      .filter((one) => one.answered.status >= 500)
-      .map(async (one) => ({ at: one.at, status: one.answered.status, why: await one.answered.text().catch((unread: unknown) => String(unread)) })),
-  );
+  const none = await Promise.all(asked.filter((one) => one.answered.status >= 500).map((one) => whyNot(one.at, one.answered)));
   return none.length > 0 ? { not_answered: none } : {};
+}
+
+export async function whyNot(at: string, answered: Response): Promise<NotAnswered> {
+  return { at, status: answered.status, why: await answered.text().catch((unread: unknown) => String(unread)) };
 }
 
 // "i also dont see them in ag though weirdly enough. but i saw them before"
@@ -356,8 +356,11 @@ export class Kept {
     this.failed = failed;
   }
 
-  static key(request: Request, who: string | null): string | null {
-    return who === null ? null : `${request.url}\n${who}`;
+  // "laye should be your own, C."
+  // 「[Opus 5.6] whole: C's answer with that of the laye behind it. The CFLaye in front asks C at the same name, for」
+  // 「[Opus 5.6] the same session, what C holds alone: kept as one, on 2026-12-29 a session was given that for its row.」
+  static key(request: Request, who: string | null, whole: boolean): string | null {
+    return who === null ? null : `${request.url}\n${who}${whole ? "\nwhole" : ""}`;
   }
 
   // 「[Opus 5.5] Where a kept answer is in the shared cache: at the asked name, by the key's digest.」

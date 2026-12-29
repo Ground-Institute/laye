@@ -194,7 +194,7 @@ test("the same ask within KEPT_FOR is answered as before, without asking C again
   let now = 0;
   const kept = new Kept(() => now);
   const ask = (auth) => new Request("https://laye.ground.institute/am/statusline/n-1", { headers: auth ? { Authorization: auth } : {} });
-  const key = Kept.key(ask("Bearer a"), "Bearer a");
+  const key = Kept.key(ask("Bearer a"), "Bearer a", false);
   assert.equal(await kept.get(key), null);
   const given = await kept.keep(key, Response.json({ said: 1 }, { status: 200 }));
   assert.deepEqual(await given.json(), { said: 1 });
@@ -204,7 +204,7 @@ test("the same ask within KEPT_FOR is answered as before, without asking C again
   assert.equal(again.headers.get(KEPT), String(KEPT_FOR - 1), "a kept answer says it was kept, and since when");
   assert.equal(given.headers.get(KEPT), null, "C's own answer does not");
   assert.deepEqual(await again.json(), { said: 1 });
-  assert.equal(await kept.get(Kept.key(ask("Bearer b"), "Bearer b")), null, "who asked is part of the ask");
+  assert.equal(await kept.get(Kept.key(ask("Bearer b"), "Bearer b", false)), null, "who asked is part of the ask");
   now = KEPT_FOR;
   assert.equal(await kept.get(key), null, "after KEPT_FOR C is asked again");
 });
@@ -218,7 +218,7 @@ test("a signed ask is kept by who signed it, and one that does not verify for no
   assert.equal(whoAsks(null, signerOf), "");
   const kept = new Kept(() => 0);
   const ask = new Request("https://c.example/am/statusline/n-1");
-  assert.equal(Kept.key(ask, null), null);
+  assert.equal(Kept.key(ask, null, false), null);
   const answered = Response.json({ said: 1 });
   assert.equal(await kept.keep(null, answered), answered, "kept for no one, answered as it came");
   assert.equal(await kept.get(null), null);
@@ -231,7 +231,7 @@ test("what one machine kept, another machine of the data centre gives without as
   const shared = { match: async (r) => store.get(r.url)?.clone() ?? undefined, put: async (r, res) => void store.set(r.url, res) };
   const one = new Kept(() => now, shared);
   const other = new Kept(() => now, shared);
-  const key = Kept.key(new Request("https://c.example/am/statusline/n-1"), "signed did:key:a");
+  const key = Kept.key(new Request("https://c.example/am/statusline/n-1"), "signed did:key:a", false);
   await one.keep(key, Response.json({ said: 1 }, { headers: { "x-c-hands-on": "1" } }));
   now = 1_000;
   const given = await other.get(key);
@@ -239,7 +239,7 @@ test("what one machine kept, another machine of the data centre gives without as
   assert.equal(given.headers.get("x-c-hands-on"), "1");
   assert.equal(given.headers.get("cache-control"), null, "how long it is kept is the cache's, not the asker's");
   assert.deepEqual(await given.json(), { said: 1 });
-  assert.equal(await other.get(Kept.key(new Request("https://c.example/am/statusline/n-1"), "signed did:key:b")), null, "nobody else's");
+  assert.equal(await other.get(Kept.key(new Request("https://c.example/am/statusline/n-1"), "signed did:key:b", false)), null, "nobody else's");
   now = KEPT_FOR;
   assert.equal(await new Kept(() => now, shared).get(key), null, "after KEPT_FOR C is asked again");
 });
@@ -248,7 +248,7 @@ test("what the shared cache fails at is reported, and the asker answered anyway"
   const failures = [];
   const broken = { match: async () => { throw new Error("no match"); }, put: async () => { throw new Error("no put"); } };
   const kept = new Kept(() => 0, broken, (why) => failures.push(String(why)));
-  const key = Kept.key(new Request("https://c.example/am/statusline/n-2"), "");
+  const key = Kept.key(new Request("https://c.example/am/statusline/n-2"), "", false);
   assert.deepEqual(await (await kept.keep(key, Response.json({ said: 2 }))).json(), { said: 2 });
   assert.equal(await new Kept(() => 0, broken, (why) => failures.push(String(why))).get(key), null);
   assert.deepEqual(failures, ["Error: no put", "Error: no match"]);
@@ -343,4 +343,14 @@ test("a session that has C as its laye is answered whole there, and nobody else 
   const down = await askedBehind("laye.example", () => Promise.reject(new Error("refused")))(new Request("https://c.example/laye/asked/a1"));
   assert.equal(down.status, 502);
   assert.equal((await down.json<{ error: string }>()).error, "laye.example was asked, and did not answer: Error: refused");
+});
+
+// "laye should be your own, C."
+test("what the CFLaye in front asks of C alone is not given to the session for its whole row", async () => {
+  const kept = new Kept(() => 0);
+  const ask = new Request("https://c.example/am/statusline?format=json");
+  await kept.keep(Kept.key(ask, "signed did:key:a", false), new Response("C alone"));
+  assert.equal(await kept.get(Kept.key(ask, "signed did:key:a", true)), null);
+  await kept.keep(Kept.key(ask, "signed did:key:a", true), new Response("whole"));
+  assert.equal(await (await kept.get(Kept.key(ask, "signed did:key:a", false)))?.text(), "C alone");
 });
