@@ -327,7 +327,6 @@ async fn laye_asking(
                 origins: vec![AT_RP.into(), AT_L.into()],
             }),
             web: None,
-            apns: None,
             pack_nodes: Vec::new(),
             pack_at: std::collections::BTreeMap::new(),
             governed: administrator.map(|who| laye_front::Governed {
@@ -335,7 +334,6 @@ async fn laye_asking(
                 org: "Ground-Institute".into(),
                 administrator: who.into(),
             }),
-            provenance: None,
             c: None,
             nats: None,
             rns,

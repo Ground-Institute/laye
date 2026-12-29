@@ -51,7 +51,9 @@ const LISTENS_EVERY: Duration = Duration::from_secs(2);
 const JUST_ASKED: u64 = 10 * 60;
 const LISTENS_LATER_EVERY: Duration = Duration::from_secs(10);
 
-use crate::island::OPTIONS_AT_MOST;
+
+/// 「[Opus 5.6] The island's slot 4 is 4a, 4b, 4c and 4d.」
+const OPTIONS_AT_MOST: usize = 4;
 
 /// 「[Opus 5.6] Fewer than 8 characters: the contract's REASON_MAX8CHAR.」
 const WORD_AT_MOST: usize = 7;
@@ -470,7 +472,7 @@ async fn chosen(
     let by = collected::By::pressed(&route, true, "the island");
     match held.act(&row.session, collection, &choice, by, now()).await {
         Ok(_) => {
-            crate::shown_now(inner, held).await;
+            crate::changed_now(inner);
             true
         }
         Err(failure) => {

@@ -14,7 +14,6 @@
 pub mod a2a_card;
 pub mod a2a_spoken;
 pub mod a2ui;
-pub mod apns;
 pub mod asks_the_phone;
 pub mod c_first;
 pub mod carried;
@@ -119,8 +118,6 @@ pub struct Config {
     /// Where laye's wasm is, for laye's own page: laye-web. None is beside
     /// the binary, at ../share/laye/web.
     pub web: Option<PathBuf>,
-    /// Apple, for laye's own island. None starts nothing on a phone.
-    pub apns: Option<apns::ApnsAt>,
     /// The nodes, beside QNTX in front of which laye stands, that hand laye
     /// the reach a refused request lacked, by their did:key.
     pub pack_nodes: Vec<String>,
@@ -130,9 +127,6 @@ pub struct Config {
     pub pack_at: std::collections::BTreeMap<String, String>,
     /// What ground's pbt says of this laye. None says it was given nothing.
     pub governed: Option<Governed>,
-    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what laye does to each Live」
-    /// 「[Opus 5.5] Activity (island::told). None tells nobody.」
-    pub provenance: Option<ProvenanceAt>,
     // "so comms stay online, even when working on a QNTX heavily"
     /// 「[Opus 5.5] C at its own name, https://c.sbvh.nl: what a key says of names and to a」
     /// 「[Opus 5.5] name is asked of C first (c_first.rs). None answers all of it here.」
@@ -146,22 +140,8 @@ pub struct Config {
     pub rns: Option<asks_the_phone::RnsAt>,
 }
 
-/// "yes, i want the live activity, its the point, an agent could know this"
-///
-/// 「[Opus 5.5] The node QNTX-Provenance runs on: where its attestations are taken, and」
-/// 「[Opus 5.5] what laye's signature is for there. laye signs as itself, and a key signing as」
-/// 「[Opus 5.5] itself is held to the node's public origin (QNTX server/auth/signed.go), not its」
-/// 「[Opus 5.5] did:key: k answered 401 "the signature is for [did:key:…TTXX], and this node is」
-/// 「[Opus 5.5] http://k.localhost:8770" (2026-11-28 23:45).」
-#[derive(Clone, Debug, Deserialize)]
-pub struct ProvenanceAt {
-    /// 「[Opus 5.5] Where the node is asked, as an origin laye's plain-http client reaches:」
-    /// 「[Opus 5.5] http://10.88.0.2:8770.」
-    pub origin: String,
-    /// 「[Opus 5.5] The node's public origin, which laye's signature is for:」
-    /// 「[Opus 5.5] http://k.localhost:8770.」
-    pub audience: String,
-}
+/// 「[Fable 5.2] What laye says to an app that hands it a token of a phone.」
+pub const NO_PHONE: &str = "laye keeps no token of a phone and sends nothing to one: only RNS reaches a phone";
 
 /// Where names are kept, and whose key admits a session's.
 #[derive(Clone, Debug, Deserialize)]
@@ -263,8 +243,6 @@ struct Inner {
     asks_changed: tokio::sync::watch::Sender<()>,
     /// 「[Opus 5.6] What waits for an agent changed here: speaks.rs brings the phone up to date.」
     collected_changed: tokio::sync::watch::Sender<()>,
-    /// laye's sender to Apple, for its island.
-    apns: Option<apns::Apns>,
     /// 「[Opus 5.5] C, asked first of names and what is said to them.」
     c: Option<c_first::C>,
     /// 「[Opus 5.6] Who C was told signs in, and who signs what C says of them.」
@@ -322,13 +300,6 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             .ok()
             .and_then(|exe| Some(exe.parent()?.parent()?.join("share/laye/web")))
     });
-    let apns = match config.apns.clone() {
-        Some(at) => Some(
-            apns::Apns::new(at)
-                .map_err(|why| laye_peer::error("apns", "laye does not reach Apple", why))?,
-        ),
-        None => None,
-    };
     let c = match config.c.as_deref() {
         Some(origin) => Some(
             c_first::C::new(origin)
@@ -360,7 +331,6 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             config.root_identities.clone(),
             config.governed.as_ref().map(|g| g.administrator.clone()),
         ),
-        apns,
         passkeys,
         web,
         config,
@@ -420,26 +390,6 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 && let Some(keys) = &inner.passkeys
             {
                 carry(&inner, &keys.etcd).await;
-            }
-            // "laye should get it's own island as well"
-            if ticks.is_multiple_of(15)
-                && let (Some(keys), Some(apns)) = (&inner.passkeys, &inner.apns)
-            {
-                let held = collected::Collections {
-                    kept: &keys.etcd,
-                    laye: &inner.did,
-                };
-                let (failed, done) = island::show(&held, apns, &inner.roots.all(), inner.rns.is_some(), now()).await;
-                for why in failed {
-                    eprintln!(
-                        "laye-front: what waits was not shown on the island as it stands: {why}"
-                    );
-                }
-                for why in tell_provenance(&inner, &done).await {
-                    eprintln!(
-                        "laye-front: what was done to a Live Activity was not told to Provenance: {why}"
-                    );
-                }
             }
             if ticks.is_multiple_of(5) {
                 say_who_signs_in(&inner, ticks).await;
@@ -1157,37 +1107,15 @@ async fn as_person(
             );
             return Some(json(code(status), answer_of(&failure).to_string()));
         }
+        // "only RNS is allowed to own this capability, not laye itself"
+        //
+        // 「[Fable 5.2] An app that still hands laye a token Apple gave it is told so here, and the token」
+        // 「[Fable 5.2] goes no further: not kept, and not passed on to the node behind laye.」
         "/api/phones" if post => {
-            // The tokens Apple gave laye's app, handed in the person's session,
-            // where every island hands them (ios-common island/app/WaitsTokens.swift).
-            // "laye decides who a person is, by one id"
-            // 「[Opus 5.5] A phone is kept under the one id, whichever way its person signed in.」
-            let Who { person, .. } = match collecting_for(inner, parts) {
-                Ok(who) => who,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
-            };
-            let handed = match serde_json::from_slice::<island::Handed>(body) {
-                Ok(handed) => handed,
-                Err(e) => {
-                    return Some(said(
-                        StatusCode::BAD_REQUEST,
-                        laye_said::governance::say("a-phones-token-is-token-waits-phone", &[("error", &e.to_string())]),
-                    ));
-                }
-            };
-            let held = collected::Collections {
-                kept: &keys.etcd,
-                laye: &inner.did,
-            };
-            return Some(match island::keep(&held, &person, &handed, now()).await {
-                Ok(()) => json(StatusCode::OK, String::from("{}")),
-                Err(why) => said(StatusCode::BAD_REQUEST, why),
-            });
+            return Some(json(
+                StatusCode::GONE,
+                serde_json::json!({ "error": NO_PHONE }).to_string(),
+            ));
         }
         "/laye/collected" | "/laye/collected/act" => {
             // "and as a human i can dial it"
@@ -1262,13 +1190,7 @@ async fn collected_for(
         Ok(seen) => seen,
         Err(why) => return (503, serde_json::json!({ "error": why })),
     };
-    match island::kept_for(held, person).await {
-        Ok(island) => (
-            200,
-            serde_json::json!({ "collected": seen, "island": island }),
-        ),
-        Err(why) => (503, serde_json::json!({ "error": why })),
-    }
+    (200, serde_json::json!({ "collected": seen }))
 }
 
 /// Where laye hands QNTX what a person released, or what came due, for
@@ -1293,52 +1215,6 @@ fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
     )
     .map(|signed| format!("Signed {signed}"))
     .map_err(|e| e.to_string())
-}
-
-/// "yes, i want the live activity, its the point, an agent could know this"
-///
-/// 「[Opus 5.5] Each row of what was done to a Live Activity, written as laye at the node」
-/// 「[Opus 5.5] QNTX-Provenance runs on. Why each one was not.」
-async fn tell_provenance(inner: &Inner, rows: &[serde_json::Value]) -> Vec<String> {
-    let Some(at) = &inner.config.provenance else {
-        return Vec::new();
-    };
-    let mut failed = Vec::new();
-    for row in rows {
-        let signed = match signed_for(inner, &at.audience) {
-            Ok(signed) => signed,
-            Err(why) => {
-                failed.push(why);
-                continue;
-            }
-        };
-        let Ok(req) = Request::post(format!("{}/api/attestations", at.origin))
-            .header(hyper::header::AUTHORIZATION, signed)
-            .header(hyper::header::CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from(row.to_string())))
-        else {
-            failed.push(format!("the row for {} was not made", at.origin));
-            continue;
-        };
-        let resp = match inner.client.request(req).await {
-            Ok(resp) => resp,
-            Err(e) => {
-                failed.push(format!("{} did not answer: {e}", at.origin));
-                continue;
-            }
-        };
-        let status = resp.status();
-        if !status.is_success() {
-            let answered = resp
-                .into_body()
-                .collect()
-                .await
-                .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
-                .unwrap_or_default();
-            failed.push(format!("{} answered {status} {answered}", at.origin));
-        }
-    }
-    failed
 }
 
 /// 「[Fable 5.2] What was released is handed to NATS; what NATS did not take is handed again.」
@@ -1714,7 +1590,7 @@ async fn act_on(
             format!(", from {from}")
         };
         eprintln!("laye-front: {by} pressed on a question {did} asks{at}");
-        shown_now(inner, held).await;
+        changed_now(inner);
     }
     match acted {
         // One collection acted on is answered as itself, as it always was.
@@ -3300,7 +3176,7 @@ async fn asked(
                     eprintln!(
                         "laye-front: {subject}'s question {id} {became}: the phone no longer shows it"
                     );
-                    shown_now(inner, &held).await;
+                    changed_now(inner);
                     json(
                         StatusCode::OK,
                         serde_json::json!({ "answered": id }).to_string(),
@@ -3367,26 +3243,17 @@ async fn asked(
     };
     eprintln!("laye-front: {called} asks {person} {of} question(s), as {id}: {first}");
     rns::asks(inner, &keys.etcd, subject, &id, &called).await;
-    shown_now(inner, &held).await;
+    changed_now(inner);
     json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
 }
 
-/// 「[Opus 5.5] What waits is made what stands on the phones now, not at the next tick: a question」
-/// 「[Opus 5.5] is shown as it is asked, and its next option as it is pressed for.」
-async fn shown_now(inner: &Inner, held: &collected::Collections<'_, etcd::Etcd>) {
+// "only RNS is allowed to own this capability, not laye itself"
+//
+/// 「[Fable 5.2] What waits changed: rns.rs and speaks.rs bring the phone up to date through RNS now,」
+/// 「[Fable 5.2] not at the next tick. laye sends nothing to a phone by itself.」
+fn changed_now(inner: &Inner) {
     inner.asks_changed.send_replace(());
     inner.collected_changed.send_replace(());
-    let Some(apns) = &inner.apns else {
-        eprintln!("laye-front: this laye holds no APNs key, so nothing is shown on a phone");
-        return;
-    };
-    let (failed, done) = island::show(held, apns, &inner.roots.all(), inner.rns.is_some(), now()).await;
-    for why in failed {
-        eprintln!("laye-front: what waits was not shown on the island as it stands: {why}");
-    }
-    for why in tell_provenance(inner, &done).await {
-        eprintln!("laye-front: what was done to a Live Activity was not told to Provenance: {why}");
-    }
 }
 
 /// Where QNTX hands what a person's connector said to a name.
