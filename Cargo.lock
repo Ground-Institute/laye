@@ -1855,18 +1855,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "laye-grant"
-version = "0.0.0"
-dependencies = [
- "laye-me",
- "libp2p-identity",
- "prost",
- "prost-build",
- "sha2",
- "thiserror 2.0.19",
-]
-
-[[package]]
 name = "laye-me"
 version = "0.0.0"
 dependencies = [
