@@ -32,8 +32,6 @@ struct File {
     #[serde(default)]
     web: Option<std::path::PathBuf>,
     #[serde(default)]
-    apns: Option<laye_front::apns::ApnsAt>,
-    #[serde(default)]
     pack_nodes: Vec<String>,
     /// 「[Fable 5.2] Where each of pack_nodes takes what is released for its own agent: its」
     /// 「[Fable 5.2] did:key, and its origin as laye reaches it.」
@@ -51,9 +49,6 @@ struct File {
     /// 「[Opus 5.6] How many hours what one agent says to another waits for the person. Without it, 8.」
     #[serde(default)]
     wait_hours: Option<u64>,
-    /// 「[Opus 5.5] The node QNTX-Provenance runs on, told what is done to each Live Activity.」
-    #[serde(default)]
-    provenance: Option<laye_front::ProvenanceAt>,
     // "so comms stay online, even when working on a QNTX heavily"
     /// 「[Opus 5.5] C at its own name, https://c.sbvh.nl, asked first of names and what is」
     /// 「[Opus 5.5] said to them. None answers all of it here.」
@@ -218,7 +213,6 @@ async fn main() {
             names: file.names,
             passkeys: file.passkeys,
             web: file.web,
-            apns: file.apns,
             pack_nodes: file.pack_nodes,
             pack_at: file
                 .pack_at
@@ -226,10 +220,6 @@ async fn main() {
                 .map(|(did, origin)| (did, origin.trim_end_matches('/').to_string()))
                 .collect(),
             governed,
-            provenance: file.provenance.map(|at| laye_front::ProvenanceAt {
-                origin: at.origin.trim_end_matches('/').to_string(),
-                audience: at.audience,
-            }),
             c: file.c,
             nats: file.nats,
             rns: file.rns,
