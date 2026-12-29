@@ -496,16 +496,6 @@ async fn of_one_person(held: &Collections<'_, Etcd>, c: &Collected, persons: &mu
     one
 }
 
-/// 「[Opus 5.6] For laye's own island, which would show them a second time.」
-pub(crate) async fn without_what_agents_say(held: &Collections<'_, Etcd>, all: &mut [Collected]) {
-    let mut persons = Persons::new();
-    for c in all {
-        if c.waiting.iter().any(is_said) && of_one_person(held, c, &mut persons).await {
-            c.waiting.retain(|s| !is_said(s));
-        }
-    }
-}
-
 async fn brought(inner: &Inner, rns: &Rns, row: &mut OnThePhone, does: Does) {
     let agent = row.agent.clone();
     let did = match &does {
@@ -618,7 +608,7 @@ async fn pressed(
     }
     if any {
         crate::carry(inner, etcd).await;
-        crate::shown_now(inner, held).await;
+        crate::changed_now(inner);
     }
     any
 }
