@@ -436,10 +436,45 @@
                 "id": "roll"
               },
               {
+                "action": {
+                  "event": {
+                    "context": {
+                      "asked": "q",
+                      "collection": "c",
+                      "stands": {
+                        "@path": "/c0"
+                      },
+                      "to": "did:key:zFia"
+                    },
+                    "name": "decided"
+                  }
+                },
                 "component": "Approval",
                 "id": "c0",
-                "options": [],
-                "title": "TEST QUIZ: which test colour?"
+                "options": [
+                  {
+                    "label": "red",
+                    "steps": [
+                      {
+                        "says": "answered red",
+                        "settles": "stands"
+                      }
+                    ]
+                  },
+                  {
+                    "label": "blue",
+                    "steps": [
+                      {
+                        "says": "answered blue",
+                        "settles": "stands"
+                      }
+                    ]
+                  }
+                ],
+                "title": "TEST QUIZ: which test colour?",
+                "value": {
+                  "@path": "/c0"
+                }
               }
             ],
             "dataModel": {
