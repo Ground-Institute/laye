@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { administers, asksItsOwn, askedBehind, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
+import { administers, asksItsOwn, itsName, signsInElsewhere, askedBehind, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -352,6 +352,24 @@ test("what the CFLaye in front asks of C alone is not given to the session for i
   assert.equal(await kept.get(Kept.key(ask, "signed did:key:a", true)), null);
   await kept.keep(Kept.key(ask, "signed did:key:a", true), new Response("whole"));
   assert.equal(await (await kept.get(Kept.key(ask, "signed did:key:a", false)))?.text(), "C alone");
+});
+
+// "laye.sbvh.nl is my laye"
+test("a laye is itself at each of its names, and signs in at the one its passkey is of", () => {
+  const [own, also] = ["c.example", "laye.one.example, other.example"];
+  const at = (host: string, path = "/am/statusline") => new URL(`https://${host}${path}`);
+  assert.equal(itsName(at("c.example"), own, also), "c.example");
+  assert.equal(itsName(at("laye.one.example"), own, also), "laye.one.example");
+  assert.equal(itsName(at("other.example"), own, also), "other.example");
+  assert.equal(itsName(at("laye.example"), own, also), "c.example", "another laye's name is none of its own");
+  assert.equal(itsName(at("laye.one.example"), own, undefined), "c.example");
+  assert.equal(asksItsOwn(at("laye.example"), itsName(at("laye.example"), own, also), () => true, true), false);
+
+  const home = "/laye/door/home?door=x%2Fy";
+  assert.equal(signsInElsewhere(at("laye.one.example", home), "GET", own, also), `https://c.example${home}`);
+  assert.equal(signsInElsewhere(at("c.example", home), "GET", own, also), null, "there it is at the right name");
+  assert.equal(signsInElsewhere(at("laye.one.example", "/laye/door/home/result?home=x"), "GET", own, also), null, "mycelia collects where it asked");
+  assert.equal(signsInElsewhere(at("laye.one.example", home), "GET", undefined, also), null);
 });
 
 // "me being myself as my own operator"

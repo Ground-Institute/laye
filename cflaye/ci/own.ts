@@ -22,6 +22,8 @@ const through = process.argv[2] === "through";
 const PORT = through ? 8796 : 8790;
 const LAYE = "laye.localhost";
 const OWN = "c.localhost";
+// "laye.sbvh.nl is my laye"
+const ALSO = "mine.localhost";
 const WAIT = 12;
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 type Key = { did: string; key: KeyObject; kept: string };
@@ -56,7 +58,7 @@ const signed = (k: Key) => `Signed ${token(k, { sub: k.did, aud: `https://${LAYE
 const [itself, signsIn, person, slate, alder] = [fresh(), fresh(), fresh(), fresh(), fresh()];
 const session = `Bearer ${token(signsIn, { sub: "alice", route: "github:1", label: "ROOT", aud: "laye person" })}`;
 
-const vars = { ADMINISTRATOR: "one", LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}`, OWN_NAME: OWN, OPERATOR: "github:1", SIGNED_AT_TOO: OWN };
+const vars = { ADMINISTRATOR: "one", LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}`, OWN_NAME: OWN, ALSO_NAMED: ALSO, OPERATOR: "github:1", SIGNED_AT_TOO: `${OWN},${ALSO}` };
 const root = join(import.meta.dir, "..");
 const dir = mkdtempSync(join(tmpdir(), "own-"));
 // 「[Opus 5.6] As cflaye/wrangler.jsonc says it, but for what a laye is told itself.」
@@ -160,6 +162,11 @@ async function sessionsAtItsOwnName(): Promise<void> {
   if (!JSON.parse(await at("who administers it, asked by nobody in particular", "/laye/administrator/one", "", 200)).administers) throw new Error("C does not say who administers it");
   const asked = await at("a question for the phone, the laye behind not there", "/laye/asked/a1", by(slate), 502);
   if (!asked.includes(`${LAYE} was asked, and did not answer`)) throw new Error("who did not answer is not named");
+  const also = await fetch(`http://localhost:${PORT}/am/statusline?format=json&at=${Date.now()}`, { headers: { Host: ALSO, Authorization: by(slate, ALSO) } });
+  if (!(await also.json<{ not_answered?: unknown[] }>()).not_answered) throw new Error(`at ${ALSO}, C's other name, Slate is not answered whole`);
+  const signsIn = await fetch(`http://localhost:${PORT}/laye/door/home?door=x`, { headers: { Host: ALSO }, redirect: "manual" });
+  if (signsIn.headers.get("Location") !== `https://${OWN}/laye/door/home?door=x`) throw new Error(`a sign-in at ${ALSO} went to ${signsIn.headers.get("Location")}`);
+  console.log(`at ${ALSO}, C is the same laye, and signs in at ${OWN}`);
   await at("signed for laye's name, it is not C's own to answer for", "/laye/asked/a1", by(slate, LAYE), 426);
 }
 

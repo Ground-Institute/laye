@@ -13,6 +13,25 @@ export function handedOn(url: URL, laye: string | undefined): boolean {
   return !!laye && url.hostname === laye;
 }
 
+// "laye.sbvh.nl is my laye"
+// 「[Opus 5.6] Which of a laye's own names it is asked at: the one it signs its operator in at, or another it goes」
+// 「[Opus 5.6] by. Asked at a name that is none of them, it is the first, which is then not the one asked.」
+export function itsName(url: URL, ownName: string | undefined, also: string | undefined): string | undefined {
+  return alsoNamed(url, also) ? url.hostname : ownName;
+}
+
+function alsoNamed(url: URL, also: string | undefined): boolean {
+  return (also ?? "").split(",").some((name) => name.trim() === url.hostname);
+}
+
+// 「[Opus 5.6] A passkey is one name's. A sign-in begun at another name of the same laye goes on, as it came, at」
+// 「[Opus 5.6] the name the passkey was made at. null: there is nothing to send on.」
+export function signsInElsewhere(url: URL, method: string, ownName: string | undefined, also: string | undefined): string | null {
+  if (!ownName || method !== "GET" || !alsoNamed(url, also)) return null;
+  if (url.pathname !== "/laye/door/home" && url.pathname !== "/laye/door/own") return null;
+  return `https://${ownName}${url.pathname}${url.search}`;
+}
+
 // "I should be running on my laye, me being myself as my own operator with my own agents."
 // "C being the laye i depend on"
 // 「[Opus 5.6] Whether this is one of a person's own agents asking their own laye: what it signed, it signed for」
