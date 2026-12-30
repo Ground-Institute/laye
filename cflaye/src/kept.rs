@@ -36,6 +36,8 @@ pub trait Rows {
     async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>, String>;
     async fn put(&self, key: &str, row: Row) -> Result<(), String>;
     async fn delete(&self, key: &str) -> Result<(), String>;
+    /// 「[Opus 5.6] Deletes every key of `keys` in one call: no more than AT_ONCE.」
+    async fn delete_together(&self, keys: &[String]) -> Result<(), String>;
     /// 「[Opus 5.5] The revision the store was last written at; 0 before anything was.」
     async fn revision(&self) -> Result<i64, String>;
     async fn set_revision(&self, revision: i64) -> Result<(), String>;
@@ -170,6 +172,10 @@ const TAKEN_OUT_EVERY: u64 = 3_600_000;
 /// 「[Opus 5.6] 60,000 a day of each, however much C keeps. Every row each hour was 4,940,000 read.」
 const A_PAGE: usize = 2_500;
 
+/// 「[Opus 5.6] The most keys a Durable Object's storage deletes in one call. Each call is a span in」
+/// 「[Opus 5.6] Sentry: one call per row made a page 2,500 of them.」
+const AT_ONCE: usize = 128;
+
 /// 「[Opus 5.6] One pass over every row C keeps, a page each time C wakes: how far it is, and what it did.」
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Pass {
@@ -204,17 +210,19 @@ async fn without_over<R: Rows>(rows: &R, so_far: Pass, now: u64) -> Result<Pass,
     let mut pass = if so_far.is_whole() { Pass::default() } else { so_far };
     let page = rows.page(&pass.after, A_PAGE).await?;
     let last = page.len() < A_PAGE;
+    let mut over = Vec::new();
     for (key, row) in page {
         match row.until.or_else(|| crate::said::seen_until(&key, &row.value)) {
-            Some(until) if until <= now => {
-                rows.delete(&key).await?;
-                pass.out += 1;
-            }
+            Some(until) if until <= now => over.push(key.clone()),
             Some(_) => pass.ends = true,
             None => {}
         }
         pass.read += 1;
         pass.after = key;
+    }
+    for keys in over.chunks(AT_ONCE) {
+        rows.delete_together(keys).await?;
+        pass.out += keys.len();
     }
     if last {
         pass.after.clear();
@@ -347,6 +355,15 @@ impl Rows for InStorage {
             .map_err(|e| format!("{key} was not let go of: {e}"))
     }
 
+    async fn delete_together(&self, keys: &[String]) -> Result<(), String> {
+        let at: Vec<String> = keys.iter().map(|key| format!("{KEY}{key}")).collect();
+        self.0
+            .delete_multiple(at)
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("{} keys were not let go of: {e}", keys.len()))
+    }
+
     async fn revision(&self) -> Result<i64, String> {
         let at: Option<i64> = self
             .0
@@ -379,7 +396,7 @@ pub(crate) mod tests {
     use laye_said::{Op, Stays, Store};
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    use super::{A_PAGE, Kept, Pass, Row, Rows, now, without_over};
+    use super::{A_PAGE, AT_ONCE, Kept, Pass, Row, Rows, now, without_over};
 
     /// 「[Opus 5.5] Rows in memory: what the store's own rules are proven against, where」
     /// 「[Opus 5.5] no Durable Object runs.」
@@ -387,6 +404,8 @@ pub(crate) mod tests {
     pub(crate) struct Held {
         rows: RefCell<BTreeMap<String, Row>>,
         revision: RefCell<i64>,
+        /// 「[Opus 5.6] How many keys each call of delete_together was handed.」
+        together: RefCell<Vec<usize>>,
     }
 
     impl Rows for Held {
@@ -418,6 +437,13 @@ pub(crate) mod tests {
         }
         async fn delete(&self, key: &str) -> Result<(), String> {
             self.rows.borrow_mut().remove(key);
+            Ok(())
+        }
+        async fn delete_together(&self, keys: &[String]) -> Result<(), String> {
+            self.together.borrow_mut().push(keys.len());
+            for key in keys {
+                self.rows.borrow_mut().remove(key);
+            }
             Ok(())
         }
         async fn revision(&self) -> Result<i64, String> {
@@ -466,6 +492,10 @@ pub(crate) mod tests {
 
         let first = without_over(&kept.0, Pass::default(), now()).await.unwrap();
         assert_eq!((first.read, first.out, first.is_whole()), (A_PAGE, A_PAGE - 1, false));
+        // 「[Opus 5.6] What is over is deleted together, and never more in one call than storage takes.」
+        let together = kept.0.together.borrow().clone();
+        assert_eq!(together.len(), (A_PAGE - 1).div_ceil(AT_ONCE));
+        assert!(together.iter().all(|keys| *keys <= AT_ONCE));
         let whole = without_over(&kept.0, first, now()).await.unwrap();
         assert_eq!((whole.read, whole.out), (A_PAGE + 13, A_PAGE + 10));
         assert!(whole.is_whole() && whole.ends, "the signature that has not ended is left");
