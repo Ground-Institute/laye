@@ -342,6 +342,53 @@ async fn one_alder_amongst_every_laye_on_one_etcd() {
     assert_eq!(name(on_k.addr, &alder, "Alder").await.0, 200);
 }
 
+/// A name somebody holds is not nobody's, however long QNTX is away: only what
+/// was said to a name nobody holds is let go of.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_said_to_a_name_held_here_waits_past_the_hour() {
+    let etcd = etcd("waits").await;
+    let person = laye_me::fresh();
+    let qntx = free_addr().await;
+    let dir = scratch("waits");
+    let at = || config(qntx, &dir, &etcd.at, vec![did(&person)]);
+    let held_at = at().held_at;
+    let (front, run) = laye_front::start(at(), laye_me::fresh()).await.unwrap();
+    let alder = laye_me::fresh();
+    assert_eq!(admit(front.addr, &person, &alder, "a").await.0, 200);
+    assert_eq!(name(front.addr, &alder, "Alder").await.0, 200);
+    let said = r#"{"message":{"messageId":"m-1","role":"ROLE_USER","parts":[{"text":"hello"}]}}"#;
+    for to in ["Alder", "Nobody"] {
+        let path = format!("/a2a/{to}/message:send");
+        let (status, body) = post(front.addr, &path, &signed(&alder), "application/json", said).await.unwrap();
+        assert_eq!(status, 200, "{body}");
+    }
+    run.abort();
+    assert!(run.await.unwrap_err().is_cancelled());
+
+    let tasks_at = held_at.with_extension("tasks.jsonl");
+    let tasks = || -> Vec<serde_json::Value> {
+        std::fs::read_to_string(&tasks_at)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let mut older = String::new();
+    for mut task in tasks() {
+        task["said"] = serde_json::json!(now() - 7200);
+        older.push_str(&format!("{task}\n"));
+    }
+    std::fs::write(&tasks_at, older).unwrap();
+
+    let (_front, _run) = laye_front::start(at(), laye_me::fresh()).await.unwrap();
+    let state = |to: &str| tasks().iter().find(|t| t["name"] == to).unwrap()["state"].clone();
+    until("Nobody was never let go of", || state("Nobody") == "TASK_STATE_FAILED").await;
+    assert_eq!(state("Alder"), "TASK_STATE_SUBMITTED");
+    let held = std::fs::read_to_string(&held_at).unwrap();
+    assert!(held.contains("/a2a/Alder/message:send"));
+    assert!(!held.contains("/a2a/Nobody/message:send"));
+}
+
 /// A session that takes another name lets go of the one it held.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_left_is_free_for_another() {

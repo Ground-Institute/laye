@@ -1018,3 +1018,23 @@ control {
   name: "the-doors-session-is-over"
   msg: "the door's session is over"
 }
+
+control {
+  name: "nobody-held-the-name-in-time"
+  msg: "it was not received: nobody held the name ${name} within ${hours} hour of it being said"
+}
+
+control {
+  name: "qntx-did-not-take-what-was-kept"
+  msg: "it was not received: laye kept it while QNTX did not answer, and QNTX then said: ${error}"
+}
+
+control {
+  name: "qntx-took-it-and-does-not-answer"
+  msg: "QNTX took it, and does not answer now: ${error}"
+}
+
+control {
+  name: "what-was-kept-does-not-read"
+  msg: "it was not received: what laye kept of it does not read"
+}

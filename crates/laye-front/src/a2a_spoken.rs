@@ -32,6 +32,14 @@ const SEND_03_REST: &str = "/v1/message:send";
 /// The 0.3 JSON-RPC send (a2a-go a2alegacy MethodMessageSend).
 const SEND_03_RPC: &str = "message/send";
 
+/// Where a Task is asked after over HTTP+JSON, beneath the interface or a
+/// tenant there in 1.0, and beneath the interface in 0.3.
+const TASK_10_REST: &str = "/tasks/";
+const TASK_03_REST: &str = "/v1/tasks/";
+
+/// A Task asked after over 0.3 JSON-RPC (a2a-go jsonrpc MethodTasksGet).
+const TASK_03_RPC: &str = "tasks/get";
+
 /// One A2A version laye speaks: where its bindings are reached, and which.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spoken {
@@ -63,7 +71,28 @@ pub struct Send {
     pub binding: String,
     /// The JSON-RPC request's id, answered under the same.
     rpc: Option<JsonRpcId>,
-    context: String,
+    pub context: String,
+    /// The tenant it is said to: a name. None is the node's own agent.
+    pub tenant: Option<String>,
+}
+
+/// A Task asked after: the version and binding it was asked in, and its id.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    version: &'static str,
+    binding: &'static str,
+    rpc: Option<JsonRpcId>,
+    pub id: String,
+}
+
+/// How a Task stands, as laye says it.
+#[derive(Debug)]
+pub struct Stands<'a> {
+    pub id: &'a str,
+    pub context: &'a str,
+    pub state: TaskState,
+    /// Why, in words. Empty says none.
+    pub says: &'a str,
 }
 
 /// What `path` is beneath `at`: empty when it is `at`. None when it is not
@@ -73,20 +102,29 @@ fn beneath<'a>(path: &'a str, at: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 
+/// The version whose base is the deepest that holds `path`, and what `path` is
+/// beneath it.
+fn spoken_at(path: &str) -> Option<(&'static Spoken, &str)> {
+    let path = path.split_once('?').map_or(path, |(p, _)| p);
+    SPOKEN
+        .iter()
+        .filter_map(|s| Some((s, beneath(path, s.base)?)))
+        .max_by_key(|(s, _)| s.base.len())
+}
+
+fn rpc_id(body: &Value) -> Option<JsonRpcId> {
+    serde_json::from_value(body.get("id").cloned().unwrap_or(Value::Null)).ok()
+}
+
 /// The send a POST to `path` is: in the version whose base is the deepest
 /// that holds it, over the binding that takes it. None is no send laye takes.
 pub fn send_of(path: &str, body: &[u8]) -> Option<Send> {
-    let path = path.split_once('?').map_or(path, |(p, _)| p);
     let body: Value = serde_json::from_slice(body).ok()?;
-    let spoken = SPOKEN
-        .iter()
-        .filter(|s| beneath(path, s.base).is_some())
-        .max_by_key(|s| s.base.len())?;
-    let under = beneath(path, spoken.base)?;
+    let (spoken, under) = spoken_at(path)?;
     spoken.bindings.iter().find_map(|binding| {
         let context = taken(spoken.version, binding, under, &body)?;
         let rpc = if *binding == TRANSPORT_PROTOCOL_JSONRPC {
-            serde_json::from_value::<JsonRpcId>(body.get("id").cloned().unwrap_or(Value::Null)).ok()
+            rpc_id(&body)
         } else {
             None
         };
@@ -95,6 +133,7 @@ pub fn send_of(path: &str, body: &[u8]) -> Option<Send> {
             binding: binding.to_string(),
             rpc,
             context: context.unwrap_or_else(a2a::new_context_id),
+            tenant: tenant_of(spoken.version, binding, under, &body),
         })
     })
 }
@@ -134,6 +173,148 @@ fn taken(version: &str, binding: &str, beneath: &str, body: &Value) -> Option<Op
         }
         _ => None,
     }
+}
+
+/// The tenant a send names: in its path over HTTP+JSON, in its params over
+/// JSON-RPC. 0.3 has none.
+fn tenant_of(version: &str, binding: &str, beneath: &str, body: &Value) -> Option<String> {
+    let tenant = match (version, binding) {
+        (a2a::VERSION, TRANSPORT_PROTOCOL_HTTP_JSON) => {
+            beneath.strip_suffix(SEND_10_REST)?.trim_start_matches('/')
+        }
+        (a2a::VERSION, TRANSPORT_PROTOCOL_JSONRPC) => body.pointer("/params/tenant")?.as_str()?,
+        _ => return None,
+    };
+    (!tenant.trim().is_empty()).then(|| tenant.to_string())
+}
+
+/// The Task a request asks after. None is no such request.
+pub fn asked_after(get: bool, path: &str, body: &[u8]) -> Option<Asked> {
+    let (spoken, under) = spoken_at(path)?;
+    let asked = |binding, rpc, id: &str| {
+        (!id.is_empty() && !id.contains(['/', ':'])).then(|| Asked {
+            version: spoken.version,
+            binding,
+            rpc,
+            id: id.to_string(),
+        })
+    };
+    if get {
+        let id = if spoken.version == a2a::VERSION {
+            let (tenant, id) = under.split_once(TASK_10_REST)?;
+            if tenant.matches('/').count() > 1 {
+                return None;
+            }
+            id
+        } else {
+            under.strip_prefix(TASK_03_REST)?
+        };
+        return asked(TRANSPORT_PROTOCOL_HTTP_JSON, None, id);
+    }
+    if !under.is_empty() {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(body).ok()?;
+    let method = if spoken.version == a2a::VERSION {
+        a2a::methods::GET_TASK
+    } else {
+        TASK_03_RPC
+    };
+    if body.get("method")?.as_str()? != method {
+        return None;
+    }
+    let id = body.pointer("/params/id")?.as_str()?;
+    asked(TRANSPORT_PROTOCOL_JSONRPC, rpc_id(&body), id)
+}
+
+/// The same request, asking after the Task `id` in its place.
+pub fn asking_after(asked: &Asked, path: &str, body: &[u8], id: &str) -> (String, Vec<u8>) {
+    if asked.binding == TRANSPORT_PROTOCOL_HTTP_JSON {
+        return (path.replacen(&asked.id, id, 1), body.to_vec());
+    }
+    let mut asks: Value = serde_json::from_slice(body).unwrap_or_default();
+    if let Some(at) = asks.pointer_mut("/params/id") {
+        *at = id.into();
+    }
+    (path.to_string(), asks.to_string().into_bytes())
+}
+
+/// An answer about the Task `theirs`, as one about `ours`. None does not read.
+pub fn told_as(answer: &[u8], theirs: &str, ours: &str) -> Option<String> {
+    fn within(value: &mut Value, theirs: &str, ours: &str) {
+        match value {
+            Value::Object(fields) => {
+                for (key, value) in fields.iter_mut() {
+                    if matches!(key.as_str(), "id" | "taskId") && value.as_str() == Some(theirs) {
+                        *value = ours.into();
+                    } else {
+                        within(value, theirs, ours);
+                    }
+                }
+            }
+            Value::Array(all) => all.iter_mut().for_each(|v| within(v, theirs, ours)),
+            _ => {}
+        }
+    }
+    let mut answer: Value = serde_json::from_slice(answer).ok()?;
+    within(&mut answer, theirs, ours);
+    Some(answer.to_string())
+}
+
+/// The answer to `asked`: how the Task stands, in the version and over the
+/// binding it was asked in.
+pub fn stands(asked: &Asked, task: &Stands) -> String {
+    let state = serde_json::to_value(&task.state).unwrap_or_default();
+    let state = state.as_str().unwrap_or_default();
+    let said = format!("{}-said", task.id);
+    // 1.0 says parts, 0.3's ProtoJSON says content, and 0.3's JSON-RPC names
+    // the kind of each (a2a-go a2apb, a2alegacy).
+    let (kind, state, message) = match (asked.version, asked.binding) {
+        (a2a::VERSION, _) => (
+            None,
+            state.to_string(),
+            json!({
+                "messageId": said, "contextId": task.context, "taskId": task.id,
+                "role": "ROLE_AGENT", "parts": [{ "text": task.says }],
+            }),
+        ),
+        (_, TRANSPORT_PROTOCOL_HTTP_JSON) => (
+            None,
+            // a2a-go a2apb spells this one with two Ls.
+            state.replace("CANCELED", "CANCELLED"),
+            json!({
+                "messageId": said, "contextId": task.context, "taskId": task.id,
+                "role": "ROLE_AGENT", "content": [{ "text": task.says }],
+            }),
+        ),
+        _ => (
+            Some("task"),
+            state.trim_start_matches("TASK_STATE_").to_lowercase().replace('_', "-"),
+            json!({
+                "kind": "message",
+                "messageId": said, "contextId": task.context, "taskId": task.id,
+                "role": "agent", "parts": [{ "kind": "text", "text": task.says }],
+            }),
+        ),
+    };
+    let mut status = serde_json::Map::from_iter([("state".to_string(), Value::from(state))]);
+    if !task.says.is_empty() {
+        status.insert("message".into(), message);
+    }
+    let mut told = serde_json::Map::from_iter([
+        ("id".to_string(), Value::from(task.id)),
+        ("contextId".to_string(), Value::from(task.context)),
+        ("status".to_string(), Value::Object(status)),
+    ]);
+    if let Some(kind) = kind {
+        told.insert("kind".into(), kind.into());
+    }
+    let told = Value::Object(told);
+    if asked.binding == TRANSPORT_PROTOCOL_JSONRPC {
+        let id = asked.rpc.clone().unwrap_or(JsonRpcId::Null);
+        return serde_json::to_string(&JsonRpcResponse::success(id, told)).unwrap_or_default();
+    }
+    told.to_string()
 }
 
 fn context_in(message: &Value) -> Option<String> {
