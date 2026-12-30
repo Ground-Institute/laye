@@ -718,7 +718,7 @@ pub async fn answer<S: Store, N: Store>(
         Asked::Admit => {
             let form = String::from_utf8_lossy(body);
             let (status, words) = names
-                .admit(subject, field(&form, "did").trim(), &field(&form, "label"), now)
+                .admit(subject, field(&form, "did").trim(), &field(&form, "label"), field(&form, "ucan").trim(), now)
                 .await;
             said(status, words, "the key was not admitted")
         }
@@ -939,6 +939,36 @@ mod tests {
         )
         .unwrap();
         format!("Signed {token}")
+    }
+
+    // "Every person participant,"
+    // "has their own network/cluster of named agents"
+    // "kept by the same laye, (like `lgi`)"
+    #[wasm_bindgen_test]
+    async fn the_line_an_agent_is_let_in_with_is_kept_by_c() {
+        const BOB: &str = "did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH";
+        const ROBERT: &str = "did:key:z6MkvRXNYcE7MMduynWTgeKbDaT1iijDSC8pZqXZc8rHPrf2";
+        // 「[Opus 5.6] BOB is read of ROBERT by ROBERT, as laye-said has it too (names.rs).」
+        const AGREED: &str = "glhAtHoQMHuF5B3lWrnyVjukwYDCzP4FRi0smk7evL3ZjA97scryyWYmO38YN9h8zOdEGJEeBUyWu6NecHN4pbseAqJhaEg0Ae0B7QETcXN1Y2FuL2RsZ0AxLjAuMC1yYy4xp2NhdWR4OGRpZDprZXk6ejZNa285aFRnZ013alNURWFKYVBVZkU2dHFjeTJ4dlU2Qm5OcTNlM284cVZCaXlIY2NtZGUvcmVhZGNleHD2Y2lzc3g4ZGlkOmtleTp6Nk1rdlJYTlljRTdNTWR1eW5XVGdlS2JEYVQxaWlqRFNDOHBacVhaYzhySFByZjJjcG9sgGNzdWJ4OGRpZDprZXk6ejZNa3ZSWE5ZY0U3TU1kdXluV1RnZUtiRGFUMWlpakRTQzhwWnFYWmM4ckhQcmYyZW5vbmNlTAcHBwcHBwcHBwcHBw==";
+        let kept = Kept(Held::default());
+        let held = Collections { kept: &kept, laye: "did:key:c" };
+        let names = Names { kept: &kept, admitters: vec![BOB.into()] };
+        // 「[Opus 5.6] As ground writes a form (source/naming.d).」
+        let sent = |ucan: &str| {
+            let ucan = ucan.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+            format!("did={}&label=Robert&ucan={ucan}", ROBERT.replace(':', "%3A"))
+        };
+        let Answer::Failed(400, _) =
+            answer(&held, &names, Asked::Admit, BOB, sent("AAAA").as_bytes(), NOW).await
+        else {
+            panic!("a line that is not that one let Robert in");
+        };
+        let Answer::Said(200, _) = answer(&held, &names, Asked::Admit, BOB, sent(AGREED).as_bytes(), NOW).await else {
+            panic!("Robert was not let in with his own line");
+        };
+        let admitted = kept.get(&format!("/admitted/{ROBERT}")).await.unwrap().unwrap();
+        let admitted: serde_json::Value = serde_json::from_slice(&admitted.value).unwrap();
+        assert_eq!(admitted["ucan"], AGREED);
     }
 
     // "so comms stay online, even when working on a QNTX heavily"
