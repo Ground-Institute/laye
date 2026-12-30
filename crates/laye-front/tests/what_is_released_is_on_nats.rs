@@ -36,9 +36,20 @@ impl Drop for Running {
     }
 }
 
+/// An address nothing listens on, given once: the tests here run at once, and
+/// the port is free again until what it is for listens there. Given twice, one
+/// test's etcd stood where another's was asked for.
 async fn free_addr() -> SocketAddr {
-    let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    held.local_addr().unwrap()
+    static GIVEN: std::sync::Mutex<Vec<SocketAddr>> = std::sync::Mutex::new(Vec::new());
+    loop {
+        let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = held.local_addr().unwrap();
+        let mut given = GIVEN.lock().unwrap_or_else(|p| p.into_inner());
+        if !given.contains(&addr) {
+            given.push(addr);
+            return addr;
+        }
+    }
 }
 
 fn scratch(name: &str) -> PathBuf {
