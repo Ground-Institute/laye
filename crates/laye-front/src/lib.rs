@@ -3088,6 +3088,7 @@ async fn keep_what_c_admitted(inner: &Inner) -> bool {
 
 /// 「[Opus 5.5] Where a session asks its person (POST), asks after the answer (GET /<id>), and」
 /// 「[Opus 5.5] says its terminal took the answer first (POST /<id>/answered) (Ground-Code source/asked.d).」
+/// 「[Opus 5.6] POST /<id>/refused says that what the person allowed was refused after their answer.」
 pub const ASKED_PATH: &str = "/laye/asked";
 
 /// 「[Opus 5.5] Where the App asks after the question it was opened at: <did>/<id> after it.」
@@ -3189,6 +3190,9 @@ async fn asked(
                 Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
             };
         }
+        Some((id, "refused")) if post && !id.is_empty() => {
+            return refused_after(inner, keys, subject, id, body).await;
+        }
         _ => {
             return said(
                 StatusCode::NOT_FOUND,
@@ -3245,6 +3249,55 @@ async fn asked(
     rns::asks(inner, &keys.etcd, subject, &id, &called).await;
     changed_now(inner);
     json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
+}
+
+// "the phone did not tell me, the activity is still there."
+/// 「[Opus 5.6] Only of an answer the person gave here: one given in the terminal was refused where they sit.」
+async fn refused_after(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    subject: &str,
+    id: &str,
+    body: &Bytes,
+) -> Response<Body> {
+    #[derive(Deserialize)]
+    struct Refused {
+        why: String,
+    }
+    let refused = match serde_json::from_slice::<Refused>(body) {
+        Ok(refused) => refused,
+        Err(e) => {
+            return said(
+                StatusCode::BAD_REQUEST,
+                laye_said::governance::say("what-refused-an-answer-is-why", &[("error", &e.to_string())]),
+            );
+        }
+    };
+    let held = collected::Collections {
+        kept: &keys.etcd,
+        laye: &inner.did,
+    };
+    let answer = match held.answer_of(subject, id).await {
+        Ok(Some(answer)) => answer,
+        Ok(None) => {
+            return said(
+                StatusCode::NOT_FOUND,
+                laye_said::governance::say("asked-nothing-at-laye-that-is", &[("subject", subject), ("id", id)]),
+            );
+        }
+        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
+    };
+    let called = match held.called(subject).await {
+        Ok(called) => called,
+        Err(why) => return said(StatusCode::CONFLICT, why),
+    };
+    let became = laye_said::governance::say("answered-and-refused", &[("answer", &answer), ("why", &refused.why)]);
+    if let Err(why) = rns::tells(inner, &keys.etcd, subject, id, &called, &became).await {
+        return said(StatusCode::SERVICE_UNAVAILABLE, why);
+    }
+    eprintln!("laye-front: {called}'s question {id}: {became}");
+    changed_now(inner);
+    json(StatusCode::OK, serde_json::json!({ "refused": id }).to_string())
 }
 
 // "only RNS is allowed to own this capability, not laye itself"

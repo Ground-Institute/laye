@@ -1154,12 +1154,20 @@ type Heard = std::sync::Arc<std::sync::Mutex<Vec<(String, Bytes)>>>;
 
 /// 「[Opus 5.6] RNS as laye calls it: each call kept, and taken.」
 async fn activities() -> (String, Heard) {
-    activities_of(false).await
+    activities_of(OnThePhone::Stands).await
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum OnThePhone {
+    Stands,
+    NoToken,
+    /// 「[Opus 5.6] Off the phone once its question was answered.」
+    OffOnceAnswered,
 }
 
 /// 「[Fable 5.2] As on 2026-12-29: the phone hands the service no token for what was started, so the service starts」
 /// 「[Fable 5.2] and then refuses every feed, ask and end.」
-async fn activities_of(no_token: bool) -> (String, Heard) {
+async fn activities_of(phone: OnThePhone) -> (String, Heard) {
     use laye_front::rns::v1;
     use prost::Message;
 
@@ -1183,15 +1191,25 @@ async fn activities_of(no_token: bool) -> (String, Heard) {
                                 let said = spoken(&method, body, &mut kept.lock().unwrap());
                                 return Ok(hyper::Response::new(Full::new(Bytes::from(said))));
                             }
-                            if no_token && matches!(method.as_str(), "Feed" | "Ask" | "End") {
+                            if phone == OnThePhone::NoToken
+                                && matches!(method.as_str(), "Feed" | "Ask" | "End") {
                                 kept.lock().unwrap().push((method, body));
                                 let refused = hyper::Response::builder()
                                     .status(503)
                                     .body(Full::new(Bytes::from(NO_TOKEN)));
                                 return Ok(refused.unwrap());
                             }
+                            let off = phone == OnThePhone::OffOnceAnswered
+                                && kept.lock().unwrap().iter().any(|(called, _)| called == "Ask");
+                            if off && method == "Feed" {
+                                kept.lock().unwrap().push((method, body));
+                                let refused = hyper::Response::builder()
+                                    .status(404)
+                                    .body(Full::new(Bytes::from(ENDED)));
+                                return Ok(refused.unwrap());
+                            }
                             let going = |(called, _): &(String, Bytes)| called == "Start";
-                            if method == "Start" && kept.lock().unwrap().iter().any(going) {
+                            if method == "Start" && !off && kept.lock().unwrap().iter().any(going) {
                                 let refused = hyper::Response::builder()
                                     .status(409)
                                     .body(Full::new(Bytes::from(NAME_TAKEN)));
@@ -1225,6 +1243,8 @@ async fn activities_of(no_token: bool) -> (String, Heard) {
 }
 
 const NO_TOKEN: &str = r#"{"code":"unavailable","message":"Cumulus's phone has not said the activity's own token yet","details":[{"type":"google.rpc.ErrorInfo","value":"CgxSRUFTT05fQUdBSU4SG3JlbW90ZS1ub3RpZmljYXRpb24tc2VydmljZQ=="}]}"#;
+
+const ENDED: &str = r#"{"code":"not_found","message":"Cumulus was ended","details":[{"type":"google.rpc.ErrorInfo","value":"CgxSRUFTT05fRU5ERUQSG3JlbW90ZS1ub3RpZmljYXRpb24tc2VydmljZQ=="}]}"#;
 
 const NAME_TAKEN: &str = r#"{"code":"already_exists","message":"Cumulus was not started","details":[{"type":"google.rpc.ErrorInfo","value":"ChFSRUFTT05fTkFNRV9UQUtFThIbcmVtb3RlLW5vdGlmaWNhdGlvbi1zZXJ2aWNl"}]}"#;
 
@@ -1440,6 +1460,87 @@ async fn a_question_stands_on_the_phone_until_it_is_answered() {
     off_the_phone(&kept).await;
 }
 
+const SAFETY_CHECK: &str = "Permission for this command was denied by a built-in Claude Code safety check, not by the user.";
+
+/// 「[Opus 5.6] A question answered blue on the phone, and refused after: its id, and how often RNS was called before.」
+async fn allowed_and_refused(island: &OnTheIsland) -> (String, usize) {
+    let (at, session) = (island.at, &island.session);
+    let questions = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },
+    ] });
+    let asked = form(at, "/laye/asked", &signed(session), &questions.to_string()).await;
+    assert_eq!(asked.status, 200, "{}", asked.text);
+    let id = asked.body["id"].as_str().unwrap().to_string();
+    let refused = format!("/laye/asked/{id}/refused");
+    let why = json!({ "why": SAFETY_CHECK }).to_string();
+    let early = form(at, &refused, &signed(session), &why).await;
+    assert_eq!(early.status, 404, "it has no answer yet: {}", early.text);
+
+    assert_eq!(called(&island.heard, 2).await.0, "Ask");
+    for _ in 0..100 {
+        let now = signed_get(at, &format!("/laye/asked/{id}"), session).await;
+        if now.body["state"] == "answered" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    off_the_phone(&island.kept).await;
+    let before = island.heard.lock().unwrap().len();
+    let told = form(at, &refused, &signed(session), &why).await;
+    assert_eq!(told.status, 200, "{}", told.text);
+    (id, before)
+}
+
+// "the phone did not tell me, the activity is still there."
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_allowed_on_the_phone_and_refused_after_is_said_where_it_was_allowed() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let island = on_the_island("refusedafter").await;
+    let (_, before) = allowed_and_refused(&island).await;
+    let (method, body) = called(&island.heard, before).await;
+    let feed = v1::FeedRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), feed.activity.as_str()), ("Feed", "Cumulus"));
+    let shows = format!("{:?}", feed.a2ui);
+    assert!(shows.contains("You said blue, and it was refused: ") && shows.contains(SAFETY_CHECK), "{shows}");
+    off_the_phone(&island.kept).await;
+    assert_eq!(island.heard.lock().unwrap().len(), before + 1, "it is said once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_refused_after_comes_up_by_itself_where_the_activity_is_off_the_phone() {
+    use laye_front::rns::v1;
+    use prost::Message;
+
+    let island = on_the_island_of("refusedgone", activities_of(OnThePhone::OffOnceAnswered).await).await;
+    let (_, before) = allowed_and_refused(&island).await;
+    assert_eq!(called(&island.heard, before).await.0, "Feed");
+    let (method, body) = called(&island.heard, before + 1).await;
+    let start = v1::StartRequest::decode(body).unwrap();
+    assert_eq!((method.as_str(), start.title.as_str()), ("Start", "Cumulus"));
+    assert_eq!(start.body, "what you allowed was refused");
+    assert!(format!("{:?}", start.a2ui).contains(SAFETY_CHECK));
+    assert!(start.ends.is_some(), "RNS takes it off again by itself");
+    off_the_phone(&island.kept).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_allowed_in_the_terminal_and_refused_after_is_not_put_on_the_phone() {
+    let island = on_the_island("refusedhere").await;
+    let questions = json!({ "questions": [
+        { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }], "multiSelect": true },
+    ] });
+    let asked = form(island.at, "/laye/asked", &signed(&island.session), &questions.to_string()).await;
+    let id = asked.body["id"].as_str().unwrap().to_string();
+    let answers = json!({ "answers": { "Which colour?": "red" } }).to_string();
+    let here = form(island.at, &format!("/laye/asked/{id}/answered"), &signed(&island.session), &answers).await;
+    assert_eq!(here.status, 200, "{}", here.text);
+    let why = json!({ "why": SAFETY_CHECK }).to_string();
+    let refused = form(island.at, &format!("/laye/asked/{id}/refused"), &signed(&island.session), &why).await;
+    assert_eq!(refused.status, 404, "{}", refused.text);
+}
+
 /// 「[Fable 5.2] What laye keeps as refused last of the one question on the phone.」
 async fn refused_on_the_phone(kept: &laye_front::etcd::Etcd) -> String {
     let rows = kept.under(laye_front::rns::ON_THE_PHONE).await.unwrap();
@@ -1454,7 +1555,7 @@ async fn refused_on_the_phone(kept: &laye_front::etcd::Etcd) -> String {
 // "i cant do anything with it"
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_the_phone_gives_no_token_for_says_so_to_its_session() {
-    let island = on_the_island_of("notoken", activities_of(true).await).await;
+    let island = on_the_island_of("notoken", activities_of(OnThePhone::NoToken).await).await;
     let OnTheIsland { _etcd, kept, at, session, heard, .. } = island;
     let questions = json!({ "questions": [
         { "question": "Which colour?", "options": [{ "label": "red" }, { "label": "blue" }] },

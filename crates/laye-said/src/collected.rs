@@ -206,6 +206,9 @@ impl Asked {
 /// 「[Opus 5.5] `/asked/<id>`, the id of the say that asked it.」
 pub const ASKED: &str = "/asked/";
 
+/// 「[Opus 5.6] Who answered, where a question was answered where its session waits.」
+pub const ITS_TERMINAL: &str = "its terminal";
+
 /// 「[Opus 5.5] What became of a question: answered or denied, by whom, and the answers.」
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Answered {
@@ -1744,6 +1747,21 @@ impl<K: Store> Collections<'_, K> {
         Ok(None)
     }
 
+    /// 「[Opus 5.6] What the person answered the question `id` of `did` with, one after another where it was more.」
+    /// 「[Opus 5.6] None where they gave no answer, or its terminal did.」
+    pub async fn answer_of(&self, did: &str, id: &str) -> Result<Option<String>, String> {
+        let Some(kv) = self.kept.get(&format!("{ASKED}{id}")).await? else {
+            return Ok(None);
+        };
+        let answered: Answered = serde_json::from_slice(&kv.value)
+            .map_err(|e| crate::governance::say("does-not-read-2", &[("asked", ASKED), ("id", id), ("error", &e.to_string())]))?;
+        if answered.did != did || answered.state != "answered" || answered.by == ITS_TERMINAL {
+            return Ok(None);
+        }
+        let given: Vec<&str> = answered.answers.values().filter_map(Value::as_str).collect();
+        Ok(Some(given.join(", ")))
+    }
+
     /// 「[Opus 5.5] The collection that holds the question `id` `did` asks, while it waits.」
     pub async fn asking(&self, did: &str, id: &str) -> Result<Option<Collected>, String> {
         Ok(self
@@ -1779,7 +1797,7 @@ impl<K: Store> Collections<'_, K> {
                 did: did.into(),
                 state: if answers.is_empty() { "denied" } else { "answered" }.into(),
                 answers: answers.clone(),
-                by: "its terminal".into(),
+                by: ITS_TERMINAL.into(),
                 at: stamp(now),
             };
             let mut ops = vec![Op::Put(format!("{ASKED}{id}"), to_json(&answered)?, Stays::For(A_WEEK))];

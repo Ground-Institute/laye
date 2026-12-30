@@ -64,6 +64,12 @@ const QUESTION_AT_MOST: usize = 300;
 /// 「[Opus 5.6] The question once more, as the alert says it.」
 const NAME_AT_MOST: usize = 100;
 
+/// 「[Opus 5.6] What became of an answer goes to Apple once, and not in the alert as well.」
+const BECAME_AT_MOST: usize = 800;
+
+/// 「[Opus 5.6] As long as an activity stays after its answer.」
+const BECAME_STAYS: u64 = 5 * 60;
+
 pub const ON_THE_PHONE: &str = "/island/rns/";
 
 /// 「[Opus 5.6] A question's activity, kept until it is answered or its time is over, under the laye that asked it:」
@@ -93,6 +99,9 @@ struct OnThePhone {
     refused: String,
     /// 「[Fable 5.2] That refusal in its own words, for the session that asks what became of its question.」
     refusal: String,
+    // "the phone did not tell me, the activity is still there."
+    /// 「[Opus 5.6] What became of the answer, for the person who gave it. Empty on a question's row.」
+    became: String,
 }
 
 /// 「[Opus 5.6] The question a session waits on now, as it goes on the phone.」
@@ -170,6 +179,34 @@ pub(crate) async fn asks(inner: &Inner, etcd: &Etcd, session: &str, id: &str, ag
             format!("{key}: {why}"),
         ));
     }
+}
+
+// "it would be way more interesting if it kept streaming for like 5 minutes, so you actually see what happened."
+/// 「[Opus 5.6] The answer to the question `id` was taken, and what it allowed was refused after: its person is told」
+/// 「[Opus 5.6] where they answered.」
+pub(crate) async fn tells(
+    inner: &Inner,
+    etcd: &Etcd,
+    session: &str,
+    id: &str,
+    agent: &str,
+    became: &str,
+) -> Result<(), String> {
+    if inner.rns.is_none() {
+        return Ok(());
+    }
+    let row = OnThePhone {
+        session: session.into(),
+        agent: agent.into(),
+        ends: now() + LASTS,
+        became: became.into(),
+        ..OnThePhone::default()
+    };
+    let key = format!("{}{id}-became", under(inner));
+    if etcd.get(&key).await?.is_some() {
+        return Ok(());
+    }
+    write(etcd, &key, 0, &row).await
 }
 
 fn under(inner: &Inner) -> String {
@@ -282,6 +319,19 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
     };
     if row.ends <= now() {
         return Then::Over;
+    }
+    if !row.became.is_empty() {
+        return match told(inner, rns, &mut row).await {
+            Then::Over => match etcd
+                .txn(&[(key, kv.mod_revision)], vec![Op::Delete(key.into())])
+                .await
+                .and_then(unchanged)
+            {
+                Ok(()) => Then::Over,
+                Err(why) => unread(why),
+            },
+            then => then,
+        };
     }
     if row.start.is_empty() {
         row.start_ends = row.ends.min(now() + ON_THE_PHONE_AT_MOST);
@@ -427,6 +477,40 @@ async fn step(inner: &Inner, rns: &Rns, etcd: &Etcd, key: &str) -> Then {
         Err(why) => unread(why),
         Ok(()) if stays => then,
         Ok(()) => Then::Over,
+    }
+}
+
+/// 「[Opus 5.6] On the activity the answer was given on, while it stays. Where it is off the phone, on one of its」
+/// 「[Opus 5.6] own, which alerts. While the agent asks something new there, it waits for that answer.」
+async fn told(inner: &Inner, rns: &Rns, row: &mut OnThePhone) -> Then {
+    row.start_ends = now() + BECAME_STAYS;
+    let says = Question {
+        name: island::line(&row.became, NAME_AT_MOST),
+        says: island::line(&row.became, BECAME_AT_MOST),
+        options: Vec::new(),
+    };
+    let fed = match rns.feed(inner, row, &says).await {
+        Err(refused) if gone(&refused) => rns.start(inner, row, &says).await.map(|_| ()),
+        fed => fed,
+    };
+    match fed {
+        Ok(()) => {
+            eprintln!(
+                "laye-front: {}'s person is told on the phone: {}",
+                row.agent, says.name
+            );
+            Then::Over
+        }
+        Err(refused) if again(&refused) || reason(&refused) == "REASON_ASKING" => {
+            Then::After(AGAIN_AFTER)
+        }
+        Err(refused) => {
+            reported(&refused.pass(format!(
+                "{}'s person was not told what became of their answer: {}",
+                row.agent, says.name
+            )));
+            Then::Over
+        }
     }
 }
 
@@ -732,7 +816,11 @@ fn starting(phone: &str, row: &OnThePhone, question: &Question) -> v1::StartRequ
         phone: phone.into(),
         word: word(&row.agent),
         title: row.agent.clone(),
-        body: say("asks-you-something", &[]),
+        body: if row.became.is_empty() {
+            say("asks-you-something", &[])
+        } else {
+            say("your-answer-was-refused", &[])
+        },
         a2ui: vec![structed(&surface(
             &row.agent,
             &question.says,
