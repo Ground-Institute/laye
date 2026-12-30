@@ -7,6 +7,8 @@
 // 「[Opus 5.5] route of one human (/routes/<route>), so two routes of one User are one person.」
 // 「[Opus 5.5] What was kept by a route stays as it was kept, and is read as its human's.」
 
+use std::collections::BTreeMap;
+
 use crate::Store;
 
 /// 「[Opus 5.5] The id of the User a route reaches: `/routes/<route>`.」
@@ -30,11 +32,35 @@ pub async fn human<K: Store>(kept: &K, person: &str) -> Result<String, String> {
 
 /// 「[Opus 5.5] Whether a and b are one human. Nobody is nobody's.」
 pub async fn same<K: Store>(kept: &K, a: &str, b: &str) -> Result<bool, String> {
-    if a.is_empty() || b.is_empty() {
-        return Ok(false);
+    Humans::of(kept).same(a, b).await
+}
+
+/// 「[Opus 5.6] The human each person asked about is, each read from the store once: for whoever asks it」
+/// 「[Opus 5.6] of many things at a time, and is done with it then.」
+pub struct Humans<'k, K> {
+    kept: &'k K,
+    read: BTreeMap<String, String>,
+}
+
+impl<'k, K: Store> Humans<'k, K> {
+    pub fn of(kept: &'k K) -> Self {
+        Self { kept, read: BTreeMap::new() }
     }
-    if a == b {
-        return Ok(true);
+
+    /// 「[Opus 5.6] As same, above.」
+    pub async fn same(&mut self, a: &str, b: &str) -> Result<bool, String> {
+        if a.is_empty() || b.is_empty() {
+            return Ok(false);
+        }
+        if a == b {
+            return Ok(true);
+        }
+        for person in [a, b] {
+            if !self.read.contains_key(person) {
+                let is = human(self.kept, person).await?;
+                self.read.insert(person.to_string(), is);
+            }
+        }
+        Ok(self.read.get(a) == self.read.get(b))
     }
-    Ok(human(kept, a).await? == human(kept, b).await?)
 }
