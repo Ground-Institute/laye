@@ -25,6 +25,7 @@ mod connectors;
 pub mod door;
 pub mod etcd;
 pub mod handed;
+mod held_tasks;
 pub mod invitations;
 pub mod island;
 pub mod old_rows;
@@ -193,13 +194,17 @@ pub struct Front {
 }
 
 /// A request kept while QNTX did not answer, as it will be handed over.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Held {
     path: String,
     headers: Vec<(String, String)>,
     body: String,
     /// The session that signed it.
     subject: String,
+    /// The Task whoever said it was answered with (held_tasks.rs). None is an
+    /// admission or a name QNTX is told of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<String>,
 }
 
 #[derive(Default)]
@@ -234,6 +239,7 @@ struct Inner {
     /// Signatures presented, by id, until they expire: each is spent once.
     seen: Mutex<HashMap<String, u64>>,
     held: Mutex<Vec<Held>>,
+    held_tasks: held_tasks::HeldTasks,
     issued: issuer::Issued,
     invitations: invitations::Invitations,
     names: Option<names::Names<etcd::Etcd>>,
@@ -259,6 +265,8 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     let did = laye_peer::did_of(&key)
         .ok_or_else(|| laye_peer::error("key", "laye's key is not an ed25519 key", ""))?;
     let held = load(&config.held_at)?;
+    let held_tasks = held_tasks::HeldTasks::load(&config.held_at)
+        .map_err(|why| laye_peer::error("held", "the Tasks laye kept do not read", why))?;
     let invited = invitations::Invitations::load(&config.invitations_at).map_err(|why| {
         laye_peer::error("invitations", "the invitations laye keeps do not read", why)
     })?;
@@ -343,6 +351,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             .build_http(),
         seen: Mutex::new(HashMap::new()),
         held: Mutex::new(held),
+        held_tasks,
         issued: issuer::Issued::default(),
         invitations: invited,
         asks_changed: tokio::sync::watch::Sender::new(()),
@@ -373,6 +382,9 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             tick.tick().await;
             hand_over(&inner).await;
             ticks += 1;
+            if ticks.is_multiple_of(5) {
+                let_go(&inner).await;
+            }
             // 「[Opus 5.5] What was released for QNTX's own agent goes to QNTX.」
             if ticks.is_multiple_of(5) {
                 roots_read(&inner).await;
@@ -2534,6 +2546,14 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
         return asked(inner, keys, subject, &parts.method, rest, &body).await;
     }
 
+    // The Task of what laye kept for QNTX is laye's to answer for, with
+    // nothing else up.
+    if let Some(subject) = subject.as_deref()
+        && let Some(answered) = as_held(inner, &parts, &path, &body, subject, &headers).await
+    {
+        return answered;
+    }
+
     // What an agent says to an agent, its Task, and the row it is delivered
     // on are laye's when it keeps passkeys: QNTX up or not.
     if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
@@ -2664,6 +2684,7 @@ async fn at_names(
             headers: passed_on(parts),
             body: B64.encode(&body),
             subject: signer,
+            task: None,
         };
         if let Err(why) = hold(inner, told) {
             eprintln!("laye-front: QNTX will not be told of {path}: {why}");
@@ -2718,6 +2739,7 @@ async fn asked_of_c(
                     headers: passed_on(parts),
                     body: B64.encode(body),
                     subject,
+                    task: None,
                 };
                 if let Err(why) = hold(inner, told) {
                     eprintln!("laye-front: QNTX will not be told of {path}: {why}");
@@ -4107,17 +4129,37 @@ fn keep(
     body: &Bytes,
     send: &a2a_spoken::Send,
 ) -> Response<Body> {
+    let now = now();
+    let id = format!("{}{}", held_tasks::HELD, jwt::fresh_jti());
+    let task = held_tasks::HeldTask {
+        id: id.clone(),
+        subject: subject.clone(),
+        context: send.context.clone(),
+        name: send.tenant.clone(),
+        state: a2a::TaskState::Submitted,
+        says: String::new(),
+        said: now,
+        changed: now,
+        at_qntx: None,
+    };
     let held = Held {
         path,
         headers,
         body: B64.encode(body),
         subject,
+        task: Some(id.clone()),
     };
-    match hold(inner, held) {
-        Ok(kept) => {
-            let id = format!("laye-held-{}-{kept}", now());
-            json(StatusCode::OK, a2a_spoken::submitted(send, &id))
-        }
+    // The Task first: one that is kept with nothing to hand over still ends,
+    // and what is handed over with no Task would tell nobody.
+    let kept = inner.held_tasks.add(task).and_then(|()| {
+        hold(inner, held).inspect_err(|_| {
+            if let Err(why) = inner.held_tasks.remove(&id) {
+                eprintln!("laye-front: the Task of what was not kept stands: {why}");
+            }
+        })
+    });
+    match kept {
+        Ok(()) => json(StatusCode::OK, a2a_spoken::submitted(send, &id)),
         Err(why) => said(
             StatusCode::SERVICE_UNAVAILABLE,
             laye_said::governance::say("qntx-did-not-answer-and-laye-could", &[("error", &why.to_string())]),
@@ -4125,15 +4167,127 @@ fn keep(
     }
 }
 
-/// `held`, kept until QNTX is handed it; how many are kept with it.
-fn hold(inner: &Inner, held: Held) -> Result<usize, String> {
+/// The Task of what laye kept for QNTX, for the session that said it: laye's
+/// to say until QNTX took it, and QNTX's from then on, under laye's id. None
+/// is no such Task.
+async fn as_held(
+    inner: &Inner,
+    parts: &hyper::http::request::Parts,
+    path: &str,
+    body: &Bytes,
+    subject: &str,
+    headers: &[(String, String)],
+) -> Option<Response<Body>> {
+    let get = match parts.method {
+        hyper::Method::GET => true,
+        hyper::Method::POST => false,
+        _ => return None,
+    };
+    let asked = a2a_spoken::asked_after(get, path, body)?;
+    if !asked.id.starts_with(held_tasks::HELD) {
+        return None;
+    }
+    let mut task = inner.held_tasks.get(&asked.id)?;
+    if task.subject != subject {
+        return None;
+    }
+    if task.is_due(now()) {
+        let_go_of(inner, &task).await;
+        task = inner.held_tasks.get(&asked.id)?;
+    }
+    if let Some(theirs) = &task.at_qntx {
+        let (path, body) = a2a_spoken::asking_after(&asked, path, body, theirs);
+        let answered = forward(
+            inner,
+            parts.version,
+            &parts.method,
+            &path,
+            &read_here(headers),
+            Some(subject),
+            Bytes::from(body),
+        )
+        .await;
+        match whole_of(answered).await {
+            Ok((status, answer)) => {
+                return Some(match a2a_spoken::told_as(&answer, theirs, &task.id) {
+                    Some(told) => json(status, told),
+                    None => said(status, String::from_utf8_lossy(&answer)),
+                });
+            }
+            Err(why) => {
+                task.says = laye_said::governance::say("qntx-took-it-and-does-not-answer", &[("error", &why)]);
+            }
+        }
+    }
+    let stands = a2a_spoken::Stands {
+        id: &task.id,
+        context: &task.context,
+        state: task.state.clone(),
+        says: &task.says,
+    };
+    Some(json(StatusCode::OK, a2a_spoken::stands(&asked, &stands)))
+}
+
+/// `headers` for an answer laye reads: not compressed, and of the length its
+/// body has now.
+fn read_here(headers: &[(String, String)]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter(|(name, _)| {
+            !name.eq_ignore_ascii_case("accept-encoding") && !name.eq_ignore_ascii_case("content-length")
+        })
+        .cloned()
+        .collect()
+}
+
+async fn whole_of(answered: Result<Response<Body>, String>) -> Result<(StatusCode, Bytes), String> {
+    let answered = answered?;
+    let status = answered.status();
+    let body = answered.into_body().collect().await.map_err(|e| e.to_string())?;
+    Ok((status, body.to_bytes()))
+}
+
+/// What was said to names nobody held in time is not received, and is handed
+/// over no more.
+async fn let_go(inner: &Inner) {
+    for task in inner.held_tasks.due(now()) {
+        let_go_of(inner, &task).await;
+    }
+}
+
+/// A name laye holds is somebody's, and waits for QNTX as long as it takes.
+/// Where the names do not read, nobody can say it is nobody's.
+async fn let_go_of(inner: &Inner, task: &held_tasks::HeldTask) {
+    let Some(name) = &task.name else { return };
+    if let Some(names) = &inner.names {
+        match named(&names.kept, name).await {
+            Ok(None) => {}
+            Ok(Some(_)) => return,
+            Err(why) => {
+                eprintln!("laye-front: whether anybody holds {name} was not read, and {} waits: {why}", task.id);
+                return;
+            }
+        }
+    }
+    let hours = (held_tasks::NAME_WAITS / 3600).to_string();
+    let why = laye_said::governance::say("nobody-held-the-name-in-time", &[("name", name), ("hours", &hours)]);
+    if let Err(why) = inner.held_tasks.became(&task.id, held_tasks::Became::failed(why), now()) {
+        eprintln!("laye-front: what became of {} was not kept: {why}", task.id);
+        return;
+    }
+    eprintln!("laye-front: nobody held {name} in time: {} for {} is not received", task.id, task.subject);
+    drop_held(inner, |held| held.task.as_ref() == Some(&task.id));
+}
+
+/// `held`, kept until QNTX is handed it.
+fn hold(inner: &Inner, held: Held) -> Result<(), String> {
     let mut all = inner.held.lock().unwrap_or_else(|p| p.into_inner());
     all.push(held);
     if let Err(why) = save(&inner.config.held_at, &all) {
         all.pop();
         return Err(why);
     }
-    Ok(all.len())
+    Ok(())
 }
 
 /// What was kept, handed to QNTX in the order it was said, until QNTX does
@@ -4147,40 +4301,75 @@ async fn hand_over(inner: &Inner) {
                 None => return,
             }
         };
+        let task = first.task.as_deref().and_then(|id| inner.held_tasks.get(id));
+        // It ended, or QNTX took it, and laye stopped before it was dropped.
+        if task.as_ref().is_some_and(|task| !task.waits()) {
+            drop_held(inner, |held| *held == first);
+            continue;
+        }
         let Ok(body) = B64.decode(&first.body) else {
             eprintln!("laye-front: a kept request's body does not read; it is dropped");
-            drop_first(inner);
+            became(inner, &first, held_tasks::Became::failed(laye_said::governance::say("what-was-kept-does-not-read", &[])));
+            drop_held(inner, |held| *held == first);
             continue;
         };
-        let handed = forward(
-            inner,
-            hyper::Version::HTTP_11,
-            &hyper::Method::POST,
-            &first.path,
-            &first.headers,
-            Some(&first.subject),
-            Bytes::from(body),
-        )
-        .await;
+        let headers = read_here(&first.headers);
+        let handing = async {
+            whole_of(
+                forward(
+                    inner,
+                    hyper::Version::HTTP_11,
+                    &hyper::Method::POST,
+                    &first.path,
+                    &headers,
+                    Some(&first.subject),
+                    Bytes::from(body),
+                )
+                .await,
+            )
+            .await
+        };
+        // A QNTX that takes it and never answers does not hold it past the
+        // time its name has.
+        let left = task
+            .filter(|task| task.name.is_some())
+            .map_or(0, |task| (task.said + held_tasks::NAME_WAITS).saturating_sub(now()));
+        let handed = if left > 0 {
+            match tokio::time::timeout(Duration::from_secs(left), handing).await {
+                Ok(handed) => handed,
+                Err(_) => return,
+            }
+        } else {
+            handing.await
+        };
         match handed {
-            Ok(resp) => {
+            Ok((status, answer)) => {
                 eprintln!(
-                    "laye-front: handed over {} for {}: QNTX answered {}",
-                    first.path,
-                    first.subject,
-                    resp.status()
+                    "laye-front: handed over {} for {}: QNTX answered {status}",
+                    first.path, first.subject
                 );
-                drop_first(inner);
+                became(inner, &first, held_tasks::answered(status, &answer));
+                drop_held(inner, |held| *held == first);
             }
             Err(_) => return,
         }
     }
 }
 
-fn drop_first(inner: &Inner) {
+/// What became of `held`, on the Task whoever said it asks after.
+fn became(inner: &Inner, held: &Held, became: held_tasks::Became) {
+    if let Some(id) = &held.task
+        && let Err(why) = inner.held_tasks.became(id, became, now())
+    {
+        eprintln!("laye-front: what became of {id} was not kept: {why}");
+    }
+}
+
+/// The first of what is held that `is` it, held no more.
+fn drop_held(inner: &Inner, is: impl Fn(&Held) -> bool) {
     let mut all = inner.held.lock().unwrap_or_else(|p| p.into_inner());
-    if !all.is_empty() {
-        all.remove(0);
+    if let Some(at) = all.iter().position(is) {
+        all.remove(at);
     }
     if let Err(why) = save(&inner.config.held_at, &all) {
         eprintln!("laye-front: what is kept was not written: {why}");
