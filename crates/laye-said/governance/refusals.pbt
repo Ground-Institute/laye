@@ -229,6 +229,11 @@ control {
 }
 
 control {
+  name: "what-refused-an-answer-is-why"
+  msg: `what refused an answer is {"why"}: ${error}`
+}
+
+control {
   name: "what-the-terminal-answered-is-answers"
   msg: `what the terminal answered is {"answers"}: ${error}`
 }
