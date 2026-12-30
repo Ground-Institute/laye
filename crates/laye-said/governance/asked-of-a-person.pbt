@@ -46,6 +46,18 @@ control {
   msg: "${question} (again)"
 }
 
+# "the phone did not tell me, the activity is still there."
+control {
+  name: "answered-and-refused"
+  msg: "You said ${answer}, and it was refused: ${why}"
+}
+
+# 「[Opus 5.6] The alert's second line, where the activity it was answered on is off the phone.」
+control {
+  name: "your-answer-was-refused"
+  msg: "what you allowed was refused"
+}
+
 control {
   name: "answered-in-its-terminal"
   msg: "answered in the terminal"
