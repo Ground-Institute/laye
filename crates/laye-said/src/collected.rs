@@ -2331,10 +2331,11 @@ impl<K: Store> Collections<'_, K> {
     /// 「[Fable 5.2] NATS draws it and hands it on from NATS alone; one that does not, from the row.」
     pub async fn row(&self, person: &str, now: u64, carried: bool) -> Result<Vec<Value>, String> {
         let mut items = Vec::new();
+        let mut humans = people::Humans::of(self.kept);
         for (key, kv) in self.kept.under(NEWS).await? {
             let news: News = serde_json::from_slice(&kv.value)
                 .map_err(|e| crate::governance::say("does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))?;
-            if news.until > now && people::same(self.kept, &news.for_person, person).await? {
+            if news.until > now && humans.same(&news.for_person, person).await? {
                 let mut item = if carried && !news.node {
                     json!({ "id": news.id, "name": news.name, "note": news.note, "symbol": WELL, "over": "nats" })
                 } else {
@@ -2793,6 +2794,52 @@ mod asks {
             6 * 3600,
             "08:00 in Amsterdam's summer is 06:00 UTC"
         );
+    }
+
+    /// 「[Opus 5.6] The store the tests ask, and each key it was asked for alone.」
+    #[derive(Default)]
+    struct Asked {
+        held: crate::held_in_tests::Held,
+        gets: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Store for Asked {
+        async fn get(&self, key: &str) -> Result<Option<crate::Kv>, String> {
+            self.gets.borrow_mut().push(key.to_string());
+            self.held.get(key).await
+        }
+        async fn under(&self, prefix: &str) -> Result<Vec<(String, crate::Kv)>, String> {
+            self.held.under(prefix).await
+        }
+        async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool, String> {
+            self.held.txn(unchanged, ops).await
+        }
+    }
+
+    // 「[Opus 5.6] A row is asked for every 30 seconds: however much stands, who each person is is read once.」
+    #[test]
+    fn a_row_reads_who_a_person_is_once() {
+        use crate::held_in_tests::done;
+        let kept = Asked::default();
+        let put = |key: String, value: &str| Op::Put(key, value.as_bytes().to_vec(), Stays::UntilTakenOut);
+        let mut ops = vec![
+            put(format!("{}google:1", people::ROUTES), "one"),
+            put(format!("{}github:1", people::ROUTES), "one"),
+            put(format!("{}google:2", people::ROUTES), "two"),
+        ];
+        for (n, whose) in ["github:1", "github:1", "google:2", "github:1", "google:1", "google:2"].iter().enumerate() {
+            let news = json!({ "id": format!("n-{n}"), "for": whose, "name": "", "note": "", "to": "", "did": "",
+                "from": "", "tasks": [], "until": 100 });
+            ops.push(put(format!("{NEWS}n-{n}"), &news.to_string()));
+        }
+        assert!(done(kept.txn(&[], ops)).unwrap());
+        let held = Collections { kept: &kept, laye: "did:key:zLaye" };
+        let row = done(held.row("google:1", 1, false)).unwrap();
+        let shown: Vec<&str> = row.iter().filter_map(|item| item["id"].as_str()).collect();
+        assert_eq!(shown, ["n-0", "n-1", "n-3", "n-4"], "every route of one human, and nobody else's");
+        let mut gets = kept.gets.borrow().clone();
+        gets.sort();
+        assert_eq!(gets, ["/routes/github:1", "/routes/google:1", "/routes/google:2"]);
     }
 
     // "CAN WE PLEASE STOP EXPECTING AN AGENT TO REQUEST IT OWN PERMISSIONS AND ALSO BE PERFECT?"
