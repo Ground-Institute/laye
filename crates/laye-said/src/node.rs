@@ -13,7 +13,7 @@ use crate::at_c::ACTS;
 use crate::collected::{Collections, Whose};
 use crate::governance::say;
 
-/// Where QNTX hands what a person's connector said to a name.
+/// 「[Opus 5.6] Where QNTX hands what a person's connector said to a name.」
 pub const CONNECTOR_SAID: &str = "/laye/collected/said";
 
 /// 「[Fable 5.2] Where QNTX says how the turn a released say became ended.」
@@ -27,8 +27,8 @@ pub const TASK_ASKED: &str = "/laye/collected/task";
 /// 「[Opus 5.5] at COLLECTED_FOR/<act> (QNTX server/collected.go).」
 pub const COLLECTED_FOR: &str = "/laye/collected/for";
 
-/// Where laye hands QNTX what a person released, or what came due, for
-/// QNTX's own agent (QNTX server/auth/laye_delivered.go).
+/// 「[Opus 5.6] Where laye hands QNTX what a person released, or what came due, for」
+/// 「[Opus 5.6] QNTX's own agent (QNTX server/auth/laye_delivered.go).」
 pub const DELIVERED_TO_NODE: &str = "/auth/laye/delivered";
 
 /// 「[Opus 5.6] What a node asks of the laye it collects at.」
@@ -91,30 +91,30 @@ pub async fn turned<S: Store>(held: &Collections<'_, S>, body: &[u8], now: u64) 
     Ok(json!({ "kept": kept }))
 }
 
-/// What QNTX hands laye of a connector's words.
+/// 「[Opus 5.6] What QNTX hands laye of a connector's words.」
 #[derive(Deserialize)]
 struct ConnectorSaid {
-    /// The name it was said to.
+    /// 「[Opus 5.6] The name it was said to.」
     to: String,
-    /// The key of who it was said to, where QNTX names it: its Node Agent's,
-    /// whose name is the node's to give.
+    /// 「[Opus 5.6] The key of who it was said to, where QNTX names it: its Node Agent's,」
+    /// 「[Opus 5.6] whose name is the node's to give.」
     #[serde(default)]
     to_did: String,
-    /// The person who sees what waits for QNTX's own agent.
+    /// 「[Opus 5.6] The person who sees what waits for QNTX's own agent.」
     #[serde(default)]
     person: String,
-    /// Said to QNTX's own agent: what is released goes to QNTX (hand_to_node).
+    /// 「[Opus 5.6] Said to QNTX's own agent: what is released goes to QNTX (hand_to_node).」
     #[serde(default)]
     node: bool,
     /// 「[Fable 5.2] The name the node that hands this says of itself.」
     #[serde(default)]
     node_name: String,
-    /// Wakes nobody (QNTX collectedSaid.Quiet).
+    /// 「[Opus 5.6] Wakes nobody (QNTX collectedSaid.Quiet).」
     #[serde(default)]
     quiet: bool,
-    /// The connector's own key.
+    /// 「[Opus 5.6] The connector's own key.」
     from_did: String,
-    /// Who it is, as QNTX names it.
+    /// 「[Opus 5.6] Who it is, as QNTX names it.」
     from: String,
     says: String,
     #[serde(default)]
@@ -143,7 +143,7 @@ pub async fn named<S: Store>(kept: &S, name: &str) -> Result<Option<(String, Str
     }))
 }
 
-/// Collects what a connector said to a name, and answers its Task.
+/// 「[Opus 5.6] Collects what a connector said to a name, and answers its Task.」
 ///
 /// 「[Opus 5.6] node_did is the node that handed it, where what is released goes back to that one by its key; empty」
 /// 「[Opus 5.6] is the node laye stands in front of. context is the conversation it is in where none was named.」
