@@ -19,7 +19,7 @@ laye-me = { path = "../crates/laye-me" }
 laye-said = { path = "../crates/laye-said" }
 # "how are we treating error's ? is any of it in line with the recent sacred-error work ?"
 # 「[Opus 5.5] The same rev laye's crates take, so laye's Errors and C's are one type.」
-sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "48ee52675b92a404386d4deec7dfe933e336ea2c" }
+sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "31c70931befdb6bb888b269b04fbd3f22979c254" }
 worker = "=0.8.0"
 js-sys = "=0.3.98"
 serde = { version = "=1.0.228", features = ["derive"] }

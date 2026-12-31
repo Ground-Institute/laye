@@ -4304,8 +4304,17 @@ mod tests {
             &answer_of(&came).to_string(),
             "laye asked QNTX to do what google:1 approved".into(),
         );
-        let want = came.pass("laye asked QNTX to do what google:1 approved");
-        assert_eq!(answer_of(&out), answer_of(&want));
+        // 「[Claude] In the shape of error.proto a hop's line says where it was passed: laye's is」
+        // 「[Claude] its own, the last, and the rest is what QNTX answered, unchanged.」
+        let mut out = answer_of(&out);
+        let layes = out["passed"].as_array_mut().and_then(Vec::pop);
+        assert_eq!(
+            layes.as_ref().map(|line| &line["message"]),
+            Some(&serde_json::json!(
+                "laye asked QNTX to do what google:1 approved"
+            ))
+        );
+        assert_eq!(out, answer_of(&came), "laye changed more than its own line");
     }
 
     // "i want A2UI typed sacred error throught the call chain from where it starts to whre it ends"

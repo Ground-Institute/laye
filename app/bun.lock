@@ -7,7 +7,7 @@
         "@sentry/browser": "10.73.0",
         "@teranos/elements": "npm:@jsr/teranos__elements@1.51.0",
         "qrcode-generator": "2.0.4",
-        "sacred-error": "github:teranos/sacred-error#48ee52675b92a404386d4deec7dfe933e336ea2c",
+        "sacred-error": "github:teranos/sacred-error#31c70931befdb6bb888b269b04fbd3f22979c254",
       },
       "devDependencies": {
         "typescript": "5.7.2",
@@ -33,7 +33,7 @@
 
     "qrcode-generator": ["qrcode-generator@2.0.4", "", {}, "sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g=="],
 
-    "sacred-error": ["sacred-error@github:teranos/sacred-error#48ee526", { "peerDependencies": { "@sentry/browser": "10.73.0", "@sentry/cloudflare": "11.16.0" }, "optionalPeers": ["@sentry/browser", "@sentry/cloudflare"] }, "teranos-sacred-error-48ee526"],
+    "sacred-error": ["sacred-error@github:teranos/sacred-error#31c7093", { "peerDependencies": { "@sentry/browser": "10.73.0", "@sentry/cloudflare": "11.16.0" }, "optionalPeers": ["@sentry/browser", "@sentry/cloudflare"] }, "teranos-sacred-error-31c7093"],
 
     "typescript": ["typescript@5.7.2", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-i5t66RHxDvVN40HfDd1PsEThGNnlMCMT3jMUuoh9/0TaqWevNontacunWyN02LA9/fIbEWlcHZcgTKb9QoaLfg=="],
   }

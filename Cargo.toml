@@ -29,5 +29,5 @@ indexing_slicing = "deny"
 string_slice = "deny"
 
 [workspace.dependencies]
-sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "48ee52675b92a404386d4deec7dfe933e336ea2c" }
+sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "31c70931befdb6bb888b269b04fbd3f22979c254" }
 thiserror = "2"
