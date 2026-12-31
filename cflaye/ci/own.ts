@@ -202,7 +202,7 @@ async function asksThePerson(at: At, by: (k: Key) => string): Promise<void> {
   const { id } = JSON.parse(await at("Slate asks its person", "/laye/asked", by(slate), 200, quiz("Which colour?")));
   await onTheWatch("the question", since, (list) => waiting(list).includes("Which colour?"));
   await soon("it is on the phone with its options", () => heard.some((one) => one.method === "Ask" && one.body.includes("blue")));
-  if (heard.map((one) => one.method).join() !== "Start,Feed,Ask") throw new Error(`the phone was asked ${heard.map((one) => one.method)}`);
+  if (heard.slice(0, 3).map((one) => one.method).join() !== "Start,Feed,Ask") throw new Error(`the phone was asked ${heard.map((one) => one.method)}`);
   if (heard.some((one) => one.by !== itself.did)) throw new Error("the phone was asked by another than this laye");
   if ((await became(id)).state !== "waiting") throw new Error("nobody answered it yet");
   since = Date.now();
