@@ -59,15 +59,34 @@ export function administers(url: URL, method: string, ownName: string | undefine
   return { administers: name === administrator, administrator: name };
 }
 
-// 「[Opus 5.6] The laye behind, asked by its own name: not reached, that is said, and is not C failing.」
-export function askedBehind(name: string, ask: Asks): Asks {
+// "Bare error violated error axiom"
+// 「[Opus 5.6] The laye behind did not answer, or what stands before it answered for it, with a page or nothing」
+// 「[Opus 5.6] at all: who was asked is said, and all that came back. What that laye says itself passes as it is.」
+export function saysWhy(name: string, ask: Asks): Asks {
   return async (request) => {
+    let answered: Response;
     try {
-      return await ask(atItsName(request, name));
+      answered = await ask(request);
     } catch (unreached: unknown) {
       return Response.json({ error: `${name} was asked, and did not answer: ${String(unreached)}` }, { status: 502 });
     }
+    if (answered.status < 500 || (answered.headers.get("Content-Type") ?? "").includes("json")) return answered;
+    const { status, statusText } = answered;
+    const came = await answered.text().catch((unread: unknown) => String(unread));
+    return Response.json({ error: `${name} was asked, and answered ${`${status} ${statusText}`.trim()}: ${came || "nothing more"}` }, { status, headers: carried(answered.headers) });
   };
+}
+
+// 「[Opus 5.6] What names the failure and says when to ask again goes with it. What described the page does not.」
+function carried(from: Headers): Headers {
+  const goes = new Headers(from);
+  for (const name of ["Content-Type", "Content-Length", "Content-Encoding", "Transfer-Encoding"]) goes.delete(name);
+  return goes;
+}
+
+// 「[Opus 5.6] The laye behind, asked by its own name: not reached, that is said, and is not C failing.」
+export function askedBehind(name: string, ask: Asks): Asks {
+  return saysWhy(name, (request) => ask(atItsName(request, name)));
 }
 
 // "ok, but i wanted laye to own A2A, in a proper way."
@@ -98,7 +117,8 @@ export async function notAnswered(asked: { at: string; answered: Response }[]): 
 }
 
 export async function whyNot(at: string, answered: Response): Promise<NotAnswered> {
-  return { at, status: answered.status, why: await answered.text().catch((unread: unknown) => String(unread)) };
+  const why = await answered.text().catch((unread: unknown) => String(unread));
+  return { at, status: answered.status, why: why || `it answered ${answered.status}, and nothing more` };
 }
 
 // "i also dont see them in ag though weirdly enough. but i saw them before"
@@ -298,7 +318,8 @@ export async function own(asIt: Request, behind: Asks, atC: Asks, said: (where: 
     return taken;
   }
   const kept = await atC(again);
-  said("C", `their own laye did not take it: ${why ?? `it answered ${taken?.status}`}`);
+  if (taken) why = `it answered ${taken.status}: ${await taken.text().catch((unread: unknown) => String(unread))}`;
+  said("C", `their own laye did not take it: ${why}`);
   return kept;
 }
 

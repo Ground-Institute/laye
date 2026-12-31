@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { administers, asksItsOwn, itsName, signsInElsewhere, askedBehind, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
+import { administers, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -51,6 +51,8 @@ test("what did not answer of what waits is named, and a refusal is an answer", a
   const at = (name: string, status: number) => ({ at: name, answered: new Response("no", { status }) });
   assert.deepEqual(await notAnswered([at("c", 200), at(BEHIND, 502)]), { not_answered: [{ at: BEHIND, status: 502, why: "no" }] });
   assert.deepEqual(await notAnswered([at("c", 404), at(BEHIND, 200)]), {});
+  const bare = await notAnswered([{ at: BEHIND, answered: new Response(null, { status: 502 }) }]);
+  assert.deepEqual(bare, { not_answered: [{ at: BEHIND, status: 502, why: "it answered 502, and nothing more" }] });
 });
 
 test("a half that could not be read is named on the watch, beside what the other holds", () => {
@@ -273,8 +275,8 @@ test("what a person's own agents say is their own laye's, and C's when that laye
   assert.deepEqual(told, [
     ["their own laye", null],
     ["C", "their own laye did not take it: Error: connection refused"],
-    ["C", "their own laye did not take it: it answered 502"],
-    ["C", "their own laye did not take it: it answered 404"],
+    ["C", "their own laye did not take it: it answered 502: no"],
+    ["C", "their own laye did not take it: it answered 404: no"],
   ]);
 });
 
@@ -342,6 +344,30 @@ test("a session that has C as its laye is answered whole there, and nobody else 
   const down = await askedBehind("laye.example", () => Promise.reject(new Error("refused")))(new Request("https://c.example/laye/asked/a1"));
   assert.equal(down.status, 502);
   assert.equal((await down.json<{ error: string }>()).error, "laye.example was asked, and did not answer: Error: refused");
+});
+
+// "Bare error violated error axiom"
+test("what the laye behind fails at is said by name, with all that came back", async () => {
+  const send = () => new Request(`https://${LAYE}/a2a/Nobody/message:send`, { method: "POST", body: "hello" });
+  const through = (answered: () => Promise<Response>) => saysWhy(LAYE, answered)(send());
+  const error = async (r: Response) => (await r.json<{ error: string }>()).error;
+
+  const down = await through(() => Promise.reject(new Error("Network connection lost.")));
+  assert.equal(down.status, 502);
+  assert.equal(await error(down), `${LAYE} was asked, and did not answer: Error: Network connection lost.`);
+
+  const bare = await through(async () => new Response(null, { status: 502, statusText: "Bad Gateway", headers: { Via: "1.1 Caddy", "Content-Length": "0" } }));
+  assert.equal(bare.status, 502);
+  assert.equal(bare.headers.get("Via"), "1.1 Caddy");
+  assert.equal(bare.headers.get("Content-Length"), null, "the length of the page is not the length of this");
+  assert.equal(await error(bare), `${LAYE} was asked, and answered 502 Bad Gateway: nothing more`);
+
+  const page = `<html>${"origin is unreachable ".repeat(400)}</html>`;
+  assert.equal(await error(await through(async () => new Response(page, { status: 521, headers: { "Content-Type": "text/html" } }))), `${LAYE} was asked, and answered 521: ${page}`, "what came is said whole");
+
+  for (const its of [Response.json({ error: "its own" }, { status: 503 }), new Response("no such agent", { status: 404 }), new Response("yes")]) {
+    assert.equal(await through(async () => its), its, "what it says itself passes as it is");
+  }
 });
 
 // "laye should be your own, C."

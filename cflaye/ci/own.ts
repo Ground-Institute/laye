@@ -358,6 +358,14 @@ try {
   await letIn([Buffer.from("another device").toString("base64url")]);
   await finish(late, 401);
 
+  // "Bare error violated error axiom"
+  for (const [what, path, said] of [
+    ["to a name it does not know", "/a2a/Nobody/message:send", says("is anybody there")],
+    ["more than text", "/a2a/Slate/message:send", JSON.stringify({ message: { messageId: randomBytes(16).toString("hex"), role: "ROLE_USER", parts: [{ data: { form: 1 } }] } })],
+  ] as const) {
+    const why = await ask(`Alder says something ${what}`, path, post(signed(alder), said), 502);
+    if (!why.error?.startsWith(`${LAYE} was asked, and did not answer: `)) throw new Error(`${what}: who did not answer, and why, is not said`);
+  }
   console.log("a person's own CFLaye carries what their agents say, and signs them in, with no laye behind it");
 } finally {
   reads.over = true;
