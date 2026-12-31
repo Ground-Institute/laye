@@ -960,6 +960,26 @@ control {
 }
 
 control {
+  name: "the-ucan-is-not-base64"
+  msg: "the ucan sent along is not base64: ${error}"
+}
+
+control {
+  name: "the-ucan-is-another-line"
+  msg: "the ucan sent along is not the line an agent is let in with: ${person} is read of ${agent} by ${agent}"
+}
+
+control {
+  name: "the-ucan-is-not-signed-by"
+  msg: "the ucan sent along is not signed by ${agent}: ${error}"
+}
+
+control {
+  name: "the-line-was-not-kept"
+  msg: "the line sent along was not kept at ${at}: it was written to by another, ${times} times over"
+}
+
+control {
   name: "label-is-what-the-session-is-called"
   msg: "label is what the session is called, and is required"
 }
