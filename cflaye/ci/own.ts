@@ -170,7 +170,61 @@ async function sessionsAtItsOwnName(): Promise<void> {
   await at("signed for laye's name, it is not C's own to answer for", "/laye/asked/a1", by(slate, LAYE), 426);
 }
 
-async function atItsOwnName(_: unknown, atLaye: string, letIn: (ids: string[]) => Promise<unknown>, theirs: string): Promise<void> {
+// 「[Opus 5.6] A line as UCAN writes it, and its taking back, each written out here once more: what C takes is」
+// 「[Opus 5.6] held to laye's own writing of them, and that to go-ucan's (crates/laye-me/src/line.rs).」
+const NULL = Buffer.from([0xf6]);
+const NOTHING = Buffer.from([0x80]);
+function sealed(k: Key, kind: string, ...says: Buffer[]): Buffer {
+  const over = map(text("h"), bytes(Buffer.from("3401ed01ed011371", "hex")), text(kind), map(...says, text("nonce"), bytes(randomBytes(12))));
+  return Buffer.concat([head(4, 2), bytes(sign(null, over, k.key)), over]);
+}
+const letsRead = (by: Key, aud: string, sub: string) =>
+  sealed(by, "ucan/dlg@1.0.0-rc.1", text("aud"), text(aud), text("cmd"), text("/read"), text("exp"), NULL, text("iss"), text(by.did), text("pol"), NOTHING, text("sub"), text(sub));
+const takenBack = (by: Key, line: Buffer) =>
+  sealed(by, "ucan/inv@1.0.0-rc.1", text("cmd"), text("/ucan/revoke"), text("exp"), NULL, text("iss"), text(by.did), text("prf"), NOTHING, text("sub"), text(by.did),
+    text("args"), map(text("revoke"), Buffer.concat([Buffer.from([0xd8, 0x2a]), bytes(Buffer.concat([Buffer.from("0001711220", "hex"), sha(line)]))])));
+
+type To = (what: string, path: string, want: number, host?: string, cookies?: string, body?: object) => Promise<{ said: any; sets: string; to: string }>;
+
+// "the story of Bob being OK with Alice looking at the transcripts of its named Agent: Robert"
+// 「[Opus 5.6] The operator is Bob here: Robert signs for the key of his passkey as well, he says it is fine that」
+// 「[Opus 5.6] Carol reads Robert, by whichever key of hers, and takes it back.」
+async function fineAndBack(to: To, cookies: string, bob: Key, letIn: (ids: string[], besides: object) => Promise<unknown>, theirs: string): Promise<void> {
+  const [robert, carol, mallory] = [fresh(), fresh(), fresh()];
+  const signs = (k: Key) => `Signed ${token(k, { sub: k.did, aud: `https://${OWN}`, exp: Math.floor(Date.now() / 1000) + 60 })}`;
+  const at = async (what: string, path: string, by: Key, want: number, body?: string) => {
+    const answered = await fetch(`http://localhost:${PORT}${path}`, { method: body ? "POST" : "GET", headers: { Host: OWN, Authorization: signs(by) }, body });
+    const said = await answered.text();
+    console.log(`at ${OWN}, ${what}: ${answered.status} ${said.slice(0, 200)}`);
+    if (answered.status !== want) throw new Error(`${what}: wanted ${want}, was answered ${answered.status}`);
+    return said;
+  };
+  const kept = { person: "github:2", level: "USER", alg: -8, public_key: "", sign_count: 0, owners: [carol.did], rp_id: LAYE, by: signsIn.did, at: 1, shown: { name: "Carol", picture: "", account: "carol" } };
+  await letIn([theirs], { [Buffer.from("carol's").toString("base64url")]: kept });
+
+  const admits = (line?: Buffer) => new URLSearchParams({ did: robert.did, label: "Robert", ucan: letsRead(robert, person.did, robert.did).toString("base64"), ...(line ? { also: line.toString("base64") } : {}) }).toString();
+  const asksFor = (answered: string) => JSON.stringify(JSON.parse(answered).also) === JSON.stringify([bob.did]);
+  if (!asksFor(await at("Robert is let in", "/auth/admit", person, 200, admits()))) throw new Error("C does not name the key its operator says fine with");
+  if (!asksFor(await at("Robert is let in once more", "/auth/admit", person, 200, admits()))) throw new Error("C does not name it of one that was let in before");
+  await at("Robert signs for somebody else as well", "/auth/admit", person, 400, admits(letsRead(robert, mallory.did, robert.did)));
+  await at("Robert signs for Bob's passkey, and nothing is lacking", "/auth/admit", person, 409, admits(letsRead(robert, bob.did, robert.did)));
+  await at("Robert is named", "/i/name", robert, 200, JSON.stringify({ name: "Robert" }));
+
+  await to("nobody signed in is shown who reads whom", "/laye/fine", 401);
+  const shown = (await to("Bob looks", "/laye/fine", 200, OWN, cookies)).said;
+  if (shown.agents.length !== 1 || shown.agents[0].name !== "Robert" || shown.people.length !== 1 || shown.people[0].name !== "Carol") throw new Error("Bob is not shown Robert, and Carol");
+  const says = (by: Key) => ({ agent: robert.did, person: shown.people[0].person, lines: shown.people[0].keys.map((aud: string) => ({ aud, ucan: letsRead(by, aud, robert.did).toString("base64") })) });
+  await to("C is asked with what another signed", "/laye/fine", 400, OWN, cookies, says(mallory));
+  await to("Bob signed it, and nobody is signed in", "/laye/fine", 401, OWN, "", says(bob));
+  const fine = (await to("Bob says it is fine", "/laye/fine", 200, OWN, cookies, says(bob))).said.agents[0].read_by;
+  if (fine.length !== 1 || fine[0].name !== "Carol") throw new Error("Carol does not read Robert");
+  const back = (by: Key) => ({ agent: robert.did, lines: fine[0].lines.map((one: any) => ({ id: one.id, ucan: takenBack(by, Buffer.from(one.ucan, "base64")).toString("base64") })) });
+  await to("another takes it back", "/laye/fine/back", 400, OWN, cookies, back(mallory));
+  const after = (await to("Bob takes it back", "/laye/fine/back", 200, OWN, cookies, back(bob))).said.agents[0].read_by;
+  if (after.length !== 0) throw new Error("Carol reads Robert still");
+}
+
+async function atItsOwnName(_: unknown, atLaye: string, letIn: (ids: string[], besides?: object) => Promise<unknown>, theirs: string): Promise<void> {
   const to = async (what: string, path: string, want: number, host = OWN, cookies = "", body?: object) => {
     const headers = { Host: host, Origin: `https://${host}`, ...(cookies ? { Cookie: cookies } : {}) };
     const answered = await fetch(`http://localhost:${PORT}${path}`, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body), redirect: "manual" });
@@ -235,6 +289,7 @@ async function atItsOwnName(_: unknown, atLaye: string, letIn: (ids: string[]) =
   const watch = Bun.spawnSync(["curl", "-sSN", "--max-time", "2", "-H", `Host: ${OWN}`, "-H", `Authorization: Bearer ${got.session}`, `http://localhost:${PORT}/laye/collected/watch`]);
   console.log(`at ${OWN}, the watch: ${watch.stdout.toString().slice(0, 200)}`);
   if (!watch.stdout.toString().startsWith('data: {"collected":')) throw new Error("mycelia is not told at C's own name what waits");
+  await fineAndBack(to, inside.sets, owner, letIn, theirs);
 }
 
 try {
@@ -287,9 +342,9 @@ try {
   // 「[Opus 5.6] With no laye behind it, a person signs in at C with their passkey, and their session is C's own.」
   const id = Buffer.from("this device").toString("base64url");
   const passkey = generateKeyPairSync("ed25519");
-  const letIn = (ids: string[], by = signsIn, want = 200) => {
+  const letIn = (ids: string[], by = signsIn, want = 200, besides: object = {}) => {
     const kept = { person: "github:1", level: "ROOT", alg: -8, public_key: passkey.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64"), sign_count: 0, owners: [], rp_id: LAYE, by: signsIn.did, at: 1, shown: { name: "Alice", picture: "", account: "alice" } };
-    return ask("who signs in here", "/laye/kept/let-in", post(signed(by), JSON.stringify(Object.fromEntries(ids.map((one) => [one, kept])))), want);
+    return ask("who signs in here", "/laye/kept/let-in", post(signed(by), JSON.stringify({ ...Object.fromEntries(ids.map((one) => [one, kept])), ...besides })), want);
   };
   const answers = (challenge: string) => {
     const client = JSON.stringify({ type: "webauthn.get", challenge, origin: `https://${LAYE}` });
@@ -350,7 +405,7 @@ try {
   // "I should be running on my laye, me being myself as my own operator with my own agents."
   // 「[Opus 5.6] At C's own name: shown once by the laye C knows, its operator makes C's passkey, and from then on」
   // 「[Opus 5.6] signs in there with nobody else asked.」
-  if (!through) await atItsOwnName(journey, atC, letIn, id);
+  if (!through) await atItsOwnName(journey, atC, (ids, besides) => letIn(ids, signsIn, 200, besides), id);
 
   await finish(answer, 401);
   await finish(answers(randomBytes(88).toString("base64url")), 401);

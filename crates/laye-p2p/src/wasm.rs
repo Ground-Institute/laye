@@ -141,6 +141,23 @@ pub fn owner_sign(seed: Vec<u8>, message: Vec<u8>) -> Vec<u8> {
     }
 }
 
+// "the story of Bob being OK with Alice looking at the transcripts of its named Agent: Robert"
+/// 「[Opus 5.6] That aud reads agent, signed with the PRF-derived key: the line as it travels. Empty as owner_sign is,」
+/// 「[Opus 5.6] and where nonce is not 12 bytes.」
+#[wasm_bindgen]
+pub fn owner_lets_read(seed: Vec<u8>, aud: &str, agent: &str, nonce: Vec<u8>) -> Vec<u8> {
+    crate::fine::signed(&seed, &nonce, |iss, nonce| {
+        laye_me::line::Line { aud, cmd: "/read", sub: agent, iss }.to_sign(nonce)
+    })
+}
+
+/// 「[Opus 5.6] That a line this key gave is taken back, signed the same way.」
+#[wasm_bindgen]
+pub fn owner_takes_back(seed: Vec<u8>, line: Vec<u8>, nonce: Vec<u8>) -> Vec<u8> {
+    let id = laye_me::line::Id::of(&line);
+    crate::fine::signed(&seed, &nonce, |iss, nonce| laye_me::line::TakenBack { line: &id, iss }.to_sign(nonce))
+}
+
 /// Proof of possession. The seed stays here; only the signature crosses.
 #[wasm_bindgen]
 pub fn sign(bytes: Vec<u8>) -> Vec<u8> {

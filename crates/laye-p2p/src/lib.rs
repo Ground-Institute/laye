@@ -16,6 +16,7 @@
 
 pub mod didkey;
 pub mod error;
+pub mod fine;
 pub mod store;
 
 #[cfg(target_arch = "wasm32")]

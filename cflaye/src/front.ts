@@ -383,7 +383,7 @@ export function keeps(url: URL, method: string): boolean {
 // 「[Opus 5.6] Who somebody is, and the session mycelia collects once: each is that asker's alone, by what no」
 // 「[Opus 5.6] signature says, so it is given to nobody twice.」
 function signsIn(url: URL): boolean {
-  return url.pathname.startsWith("/laye/passkey/") || url.pathname.startsWith("/laye/door/");
+  return url.pathname.startsWith("/laye/passkey/") || url.pathname.startsWith("/laye/door/") || url.pathname === "/laye/fine";
 }
 
 export type Shared = { match(at: Request): Promise<Response | undefined>; put(at: Request, answered: Response): Promise<void> };

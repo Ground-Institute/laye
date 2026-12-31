@@ -1038,3 +1038,53 @@ control {
   name: "the-doors-session-is-over"
   msg: "the door's session is over"
 }
+
+control {
+  name: "the-ucan-is-of-no-key-here"
+  msg: "a line sent along is not ${agent}'s first line for a key its person says fine with here"
+}
+
+control {
+  name: "nothing-was-signed"
+  msg: "nothing was signed, so nothing changed"
+}
+
+control {
+  name: "nobody-here-is"
+  msg: "nobody this laye knows is ${person}"
+}
+
+control {
+  name: "an-agent-signed-no-line-for-you"
+  msg: "${agent} signed no line for the key you say this with, so it would hold nowhere: it signs one as it is named again"
+}
+
+control {
+  name: "is-no-key-of"
+  msg: "${key} is no key of ${name} that this laye knows"
+}
+
+control {
+  name: "the-line-is-not-that-one"
+  msg: "what was signed is not that ${name} is read of ${agent}, by a key ${agent} signed its first line for"
+}
+
+control {
+  name: "it-changed-meanwhile"
+  msg: "who reads it changed while this was signed: look at it again"
+}
+
+control {
+  name: "no-such-line-was-given"
+  msg: "no line ${id} was given of ${agent}"
+}
+
+control {
+  name: "it-is-not-its-taking-back"
+  msg: "what was signed does not take ${id} back by ${by}, the key that gave it"
+}
+
+control {
+  name: "what-was-signed-does-not-read"
+  msg: "what was signed does not read: ${error}"
+}

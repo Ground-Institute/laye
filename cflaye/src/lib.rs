@@ -292,6 +292,9 @@ impl Peer {
         if let said::Asked::SignIn(asked) = asked {
             return self.signing_in(req, &own, asked).await;
         }
+        if let said::Asked::OfReading(asked) = asked {
+            return self.saying_fine(req, &own, asked).await;
+        }
         let did = own.did;
         let kept = kept::Kept(kept::InStorage(self.state.storage()));
         let too = self.env.var("SIGNED_AT_TOO").map(|t| t.to_string()).unwrap_or_default();
@@ -394,6 +397,9 @@ impl Peer {
             let own_name = self.env.var(OWN_NAME).ok().map(|name| name.to_string());
             let signs_people_in = listed(&self.env.var("SESSIONS_FROM")?.to_string());
             said::let_in(&kept, &signed.subject, &signs_people_in, &did, own_name.as_deref(), &body).await
+        } else if let Some((name, operator)) = self.operated() {
+            let fine = laye_said::fine::Fine { kept: &kept, name: &name, operator: &operator, admitters: &names.admitters };
+            said::answer_at_ones_own(&held, &names, &fine, asked, &signed.subject, &body, now).await
         } else {
             said::answer(&held, &names, asked, &signed.subject, &body, now).await
         };
@@ -505,6 +511,45 @@ impl Peer {
             resp.headers_mut().append("Set-Cookie", &laye_said::passkeys::cookie(Some(&session)))?;
         }
         Ok(resp)
+    }
+
+    /// 「[Opus 5.6] The name a person's own laye signs its operator in at, and who that is. None where it is nobody's own.」
+    fn operated(&self) -> Option<(String, String)> {
+        let said = |name: &str| self.env.var(name).ok().map(|said| said.to_string()).filter(|said| !said.is_empty());
+        Some((said(OWN_NAME)?, said(OPERATOR)?))
+    }
+
+    // "the story of Bob being OK with Alice looking at the transcripts of its named Agent: Robert"
+    /// 「[Opus 5.6] The operator says who reads their agents, signed in here with this laye's own passkey. What they say」
+    /// 「[Opus 5.6] is signed by the key that passkey gives, which this laye does not have.」
+    async fn saying_fine(&self, req: &mut Request, own: &Own, asked: said::OfReading) -> Result<Response> {
+        let Some((name, operator)) = self.operated() else {
+            return handed_on("1");
+        };
+        if req.url()?.host_str() != Some(name.as_str()) {
+            return handed_on("1");
+        }
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let cookies = req.headers().get("Cookie")?.unwrap_or_default();
+        let who = match said::who_in_cookies(&cookies, std::slice::from_ref(&own.did), now) {
+            Ok(who) => who,
+            Err(why) => return failure(401, said::made(401, "the session was not taken", why)),
+        };
+        let kept = kept::Kept(kept::InStorage(self.state.storage()));
+        match laye_said::people::same(&kept, &who.route, &operator).await {
+            Ok(true) => {}
+            Ok(false) => return failure(403, said::made(403, format!("{} does not operate {name}", who.route), "")),
+            Err(why) => return failure(503, said::made(503, "whether they operate this laye was not read", why)),
+        }
+        let body = req.bytes().await?;
+        // 「[Opus 5.6] What is said here is of agents this laye let in, whichever key did.」
+        let fine = laye_said::fine::Fine { kept: &kept, name: &name, operator: &operator, admitters: &[] };
+        let answer = match asked {
+            said::OfReading::Shown => fine.shown().await,
+            said::OfReading::Fine => fine.says(&body, now).await,
+            said::OfReading::TakenBack => fine.takes_back(&body, now).await,
+        };
+        Ok(Response::from_json(&answer.body)?.with_status(answer.status))
     }
 
     // "so comms stay online, even when working on a QNTX heavily"

@@ -268,7 +268,7 @@ async function signingIn(request: Request, env: Env, url: URL): Promise<Response
     if (!journey) return no(401, `laye sends nobody back to "${door}"`);
     return new Response(null, { status: 302, headers: { Location: "/door", "Set-Cookie": journey } });
   }
-  if (path === "/laye/passkey/me" || path === "/laye/door/send" || path === "/laye/door/home/result") {
+  if (path === "/laye/passkey/me" || path === "/laye/door/send" || path === "/laye/door/home/result" || path === "/laye/fine" || path === "/laye/fine/back") {
     const why = AtC.nobodys(path, request.headers.get("Cookie") ?? "", asked.get("home") ?? "", own, key, behind);
     return why ? no(path === "/laye/door/home/result" ? 404 : 401, why) : null;
   }

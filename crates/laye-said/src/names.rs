@@ -23,7 +23,7 @@ use crate::{Op, Stays, Store};
 /// Where a session's admission is kept: `/admitted/<did>`.
 const ADMITTED: &str = "/admitted/";
 /// Where a name is kept, by its letters in lower case: `/names/<name>`.
-const NAMES: &str = "/names/";
+pub(crate) const NAMES: &str = "/names/";
 /// Where the name a session holds is found from its DID: `/named/<did>`.
 const NAMED: &str = "/named/";
 
