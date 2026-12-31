@@ -31,6 +31,11 @@ pub const AT_C: &[(&str, &str)] = &[
     ("POST", "/a2a/:name/message:send"),
     ("GET", "/a2a/:name/tasks/:id"),
     ("POST", "/a2a/:name/tasks/:taken"),
+    // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+    ("POST", "/laye/asked"),
+    ("GET", "/laye/asked/:id"),
+    ("POST", "/laye/asked/:id/answered"),
+    ("POST", "/laye/asked/:id/refused"),
     ("GET", "/am/statusline"),
     ("GET", "/am/statusline/:id"),
 ];
@@ -130,6 +135,7 @@ mod tests {
                 "laye.ground.institute/api/laye/collected/*",
                 "laye.ground.institute/auth/admit*",
                 "laye.ground.institute/i/name*",
+                "laye.ground.institute/laye/asked*",
                 "laye.ground.institute/laye/collected*",
                 "laye.ground.institute/laye/door/home*",
                 "laye.ground.institute/laye/door/send*",

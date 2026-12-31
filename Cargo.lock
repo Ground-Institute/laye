@@ -1833,13 +1833,12 @@ dependencies = [
  "hyper-util",
  "laye-me",
  "laye-peer",
+ "laye-rns",
  "laye-said",
  "libp2p-identity",
  "p256",
  "prost",
- "prost-build",
  "prost-types",
- "protox",
  "qrcode",
  "rand 0.8.5",
  "rustls",
@@ -1921,6 +1920,21 @@ dependencies = [
 name = "laye-protocol"
 version = "0.0.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "laye-rns"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "laye-said",
+ "prost",
+ "prost-build",
+ "prost-types",
+ "protox",
+ "sacred-error",
  "serde",
  "serde_json",
 ]

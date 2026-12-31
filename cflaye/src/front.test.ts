@@ -326,11 +326,12 @@ test("who somebody is, and mycelia's session, are remembered for nobody", () => 
 
 // "I should be running on my laye, me being myself as my own operator with my own agents."
 test("a session that has C as its laye is answered whole there, and nobody else is", async () => {
+  const kept = (path: string) => keeps(new URL(`https://c.example${path}`), "GET");
   const asks = (path: string, signed = true, atC = true, host = "c.example") => asksItsOwn(new URL(`https://${host}${path}`), "c.example", () => signed, atC);
   assert.equal(asks("/am/statusline"), true);
   assert.equal(asks("/a2a/Slate/message:send"), true);
-  assert.equal(asks("/laye/asked", true, false), true, "a question for the person's phone");
-  assert.equal(asks("/laye/asked/a1", true, false), true);
+  assert.equal(asks("/laye/asked"), true, "a question for the person's phone");
+  assert.equal(kept("/laye/asked/a1"), false, "a session waits on it: it is asked each time");
   assert.equal(asks("/am/statusline", false), false, "signed for another name: the laye behind, or the CFLaye in front, passes it on");
   assert.equal(asks("/am/statusline", true, true, "laye.example"), false);
   assert.equal(asks("/laye/kept/import"), false);

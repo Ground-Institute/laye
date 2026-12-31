@@ -40,12 +40,13 @@ export function signsInElsewhere(url: URL, method: string, ownName: string | und
 export function asksItsOwn(url: URL, ownName: string | undefined, signedForIt: () => boolean, atC: boolean): boolean {
   // 「[Opus 5.6] What layes bring each other is said to C alone, and the watch is the person's, not an agent's.」
   if (!ownName || url.hostname !== ownName || url.pathname.startsWith("/laye/kept/") || url.pathname === WATCH) return false;
-  return (atC || behindAlone(url)) && signedForIt();
+  return atC && signedForIt();
 }
 
-// 「[Opus 5.6] What a session asks of its laye that C has not: a question for the person's phone and what they」
-// 「[Opus 5.6] answered.」
-export function behindAlone(url: URL): boolean {
+// "the next time i will be randomly facing a multiple choice question in a terminal screen in tmux on my laptop, while i am somewhere else"
+// 「[Opus 5.6] A question for the person's phone and what they answered: asked of the laye each time, since a session」
+// 「[Opus 5.6] waits on it.」
+export function asksThePerson(url: URL): boolean {
   return url.pathname === "/laye/asked" || url.pathname.startsWith("/laye/asked/");
 }
 
@@ -377,7 +378,7 @@ export const KEPT = "x-c-kept";
 const KEPT_AT = "x-c-kept-at";
 
 export function keeps(url: URL, method: string): boolean {
-  return method === "GET" && url.pathname !== "/laye/collected" && url.pathname !== WATCH && !signsIn(url);
+  return method === "GET" && url.pathname !== "/laye/collected" && url.pathname !== WATCH && !signsIn(url) && !asksThePerson(url);
 }
 
 // 「[Opus 5.6] Who somebody is, and the session mycelia collects once: each is that asker's alone, by what no」
