@@ -18,6 +18,7 @@ use worker::{
 };
 
 mod kept;
+mod phone;
 mod said;
 
 /// 「[Opus 5.5] The header C answers with when a request at laye's name is not C's to」
@@ -178,9 +179,11 @@ fn signed_at(laye: &str, too: &str) -> Vec<String> {
 
 #[durable_object]
 pub struct Peer {
-    state: State,
+    state: Rc<State>,
     env: Env,
     held: Rc<RefCell<Option<Held>>>,
+    /// 「[Opus 5.6] When each question on the phone is looked at next (src/phone.rs).」
+    stands: phone::Stands,
 }
 
 /// 「[Opus 5.6] The peer, held only while somebody is connected to it: its timers and its connections keep」
@@ -342,6 +345,7 @@ impl Peer {
             };
         let own = self.keeps_own();
         let alone = own || req.headers().has(ALONE)?;
+        let method = req.method().to_string();
         let body = req.bytes().await?;
         let held = laye_said::collected::Collections {
             kept: &kept,
@@ -386,6 +390,7 @@ impl Peer {
             said::Asked::Send { name } if alone => said::Asked::SendAlone { name },
             asked => asked,
         };
+        let only_reads = matches!(asked, said::Asked::Person { .. }) && method == "GET";
         let sent_to = match asked {
             said::Asked::Send { name } | said::Asked::SendAlone { name } => Some(name),
             _ => None,
@@ -394,6 +399,8 @@ impl Peer {
             let own_name = self.env.var(OWN_NAME).ok().map(|name| name.to_string());
             let signs_people_in = listed(&self.env.var("SESSIONS_FROM")?.to_string());
             said::let_in(&kept, &signed.subject, &signs_people_in, &did, own_name.as_deref(), &body).await
+        } else if let said::Asked::Person { rest } = asked {
+            self.person(&held, &signed.subject, &method, rest, &body, now).await
         } else {
             said::answer(&held, &names, asked, &signed.subject, &body, now).await
         };
@@ -402,7 +409,9 @@ impl Peer {
         // 「[Opus 5.5] let in while C's storage is asked (kept.rs). What C hands on is presented」
         // 「[Opus 5.5] behind C, and C writes nothing of it.」
         // 「[Opus 5.5] What C did not do is not taken either: it is asked again as it was.」
+        // 「[Opus 5.6] What became of a question is asked every 3 seconds, and only read: no row is written for it.」
         if matches!(answer, said::Answer::Said(..))
+            && !only_reads
             && let Err(refused) = said::took(&kept, &signed, now).await
         {
             return answered(refused);
@@ -552,16 +561,62 @@ impl Peer {
         }
     }
 
-    /// 「[Opus 5.5] Each person watching is handed what waits on them, whole, as it is now.」
     async fn tell_watchers(&self, held: &Held_<'_>) {
-        for ws in self.state.get_websockets_with_tag(WATCH) {
-            let Ok(Some(who)) = ws.deserialize_attachment::<Watcher>() else {
-                continue;
-            };
-            let said = waits_on(held, &who.person, &who.level).await;
-            if let Err(e) = ws.send_with_str(said) {
-                console_error!("what waits on {} was not handed to its watch: {e}", who.person);
+        tell_watchers(&self.state, held).await;
+    }
+
+    // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+    /// 「[Opus 5.6] A session asks its person, or what became of it (laye-rns asked.rs). What it asked at the laye」
+    /// 「[Opus 5.6] behind this one, or as a key this one never admitted, is that one's to answer.」
+    async fn person(&self, held: &Held_<'_>, subject: &str, method: &str, rest: &str, body: &[u8], now: u64) -> said::Answer {
+        let asks = match self.own() {
+            Ok(own) => phone::Asks::of(&self.state, &self.env, &self.stands, own),
+            Err(why) => return said::Answer::Failed(500, Box::new(said::made(500, "this laye has no key of its own", why.to_string()))),
+        };
+        let has_behind = self.has_behind();
+        if asks.is_none() && has_behind {
+            return said::Answer::HandOn;
+        }
+        let mut under = rest.trim_start_matches('/').split('/');
+        let id = under.next().unwrap_or_default();
+        if let Some(asks) = &asks
+            && method == "GET"
+        {
+            asks.asked_after(id).await;
+        }
+        let phone = asks.as_ref().map(|asks| asks.phone(held.kept));
+        let became = laye_rns::answered(held, phone.as_ref(), subject, method, rest, body, now).await;
+        if became.changed.is_some() {
+            self.tell_watchers(held).await;
+        }
+        match became.answer {
+            Ok(answer) => {
+                if became.changed.is_some()
+                    && let Some(asks) = &asks
+                {
+                    asks.changed_at(answer["id"].as_str().unwrap_or(id));
+                }
+                said::Answer::Said(200, answer.to_string())
             }
+            Err((403 | 404, _)) if has_behind => said::Answer::HandOn,
+            Err((status, why)) => said::Answer::Failed(status, Box::new(said::made(status, "this laye did not take the question", why))),
+        }
+    }
+
+    fn has_behind(&self) -> bool {
+        self.env.var("LAYE").is_ok_and(|laye| !laye.to_string().is_empty())
+    }
+}
+
+/// 「[Opus 5.5] Each person watching is handed what waits on them, whole, as it is now.」
+async fn tell_watchers(state: &State, held: &Held_<'_>) {
+    for ws in state.get_websockets_with_tag(WATCH) {
+        let Ok(Some(who)) = ws.deserialize_attachment::<Watcher>() else {
+            continue;
+        };
+        let said = waits_on(held, &who.person, &who.level).await;
+        if let Err(e) = ws.send_with_str(said) {
+            console_error!("what waits on {} was not handed to its watch: {e}", who.person);
         }
     }
 }
@@ -706,9 +761,10 @@ impl DurableObject for Peer {
             }
         }
         Self {
-            state,
+            state: Rc::new(state),
             env,
             held: Rc::new(RefCell::new(None)),
+            stands: phone::Stands::default(),
         }
     }
 
@@ -728,6 +784,12 @@ impl DurableObject for Peer {
                 return Err(worker::Error::RustError(why));
             }
         }
+        if let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, self.own()?)
+            && let Err(why) = asks.wakes().await
+        {
+            console_error!("the questions on the phone were not read: {why}");
+            return Err(worker::Error::RustError(why));
+        }
         match kept::InStorage(self.state.storage()).take_out_over().await {
             Ok(pass) => Response::ok(format!("{} read, {} taken out", pass.read, pass.out)),
             Err(why) => {
@@ -741,7 +803,17 @@ impl DurableObject for Peer {
         let method = req.method().to_string();
         let path = req.path();
         if let Some(asked) = said::asked(&method, &path) {
-            return self.said(&mut req, asked).await;
+            let nobody_has = said::nobody_has(&asked);
+            let answered = self.said(&mut req, asked).await?;
+            if self.has_behind() || !answered.headers().has(HANDS_ON)? {
+                return Ok(answered);
+            }
+            // "Bare error violated error axiom"
+            // 「[Opus 5.6] Nothing is behind it to hand on to: why is said, and still that it is not this laye's, for」
+            // 「[Opus 5.6] the CFLaye that asks one after another (src/front.ts inTurn).」
+            let mut resp = failure(404, said::made(404, "this laye has no answer", nobody_has))?;
+            resp.headers_mut().set(HANDS_ON, "1")?;
+            return Ok(resp);
         }
         if req.path() == "/peer" {
             let peer = match self.own() {

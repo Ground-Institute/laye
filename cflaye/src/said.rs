@@ -105,6 +105,24 @@ impl Answer {
     }
 }
 
+// "Bare error violated error axiom"
+/// 「[Opus 5.6] Why what is not this laye's to answer has no answer, where no laye stands behind it.」
+pub fn nobody_has(asked: &Asked<'_>) -> String {
+    match asked {
+        Asked::Send { name } | Asked::SendAlone { name } => {
+            format!("nobody goes by the name {} at this laye", name.replace("%20", " "))
+        }
+        Asked::Task { id } | Asked::TakeBack { id } => format!("nothing was said at this laye as the Task {id}"),
+        Asked::Received { id } => format!("nothing on the row at this laye is {id}"),
+        Asked::Row => "this laye knows no person the asking key is of".into(),
+        Asked::Collected | Asked::Watch => "no person's session came with this".into(),
+        Asked::Act { .. } => "what was pressed no longer waits at this laye, or came with no person's session".into(),
+        Asked::SignIn(_) => "nobody signs in at this laye here".into(),
+        Asked::Person { .. } => "nobody signed this question, or this laye keeps none".into(),
+        Asked::Admit | Asked::Name | Asked::Import | Asked::Export | Asked::LetIn => "nobody signed this".into(),
+    }
+}
+
 /// 「[Opus 5.6] What is asked on the way to being signed in, by the passkey and back through mycelia's door.」
 #[derive(Clone, Copy, PartialEq)]
 pub enum SignIn {
@@ -156,6 +174,9 @@ pub enum Asked<'a> {
     LetIn,
     /// 「[Opus 5.6] A person signs in, by no session and no signature yet (src/lib.rs signing_in).」
     SignIn(SignIn),
+    // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+    /// 「[Opus 5.6] `/laye/asked` and what is under it: a session asks its person (laye-rns asked.rs).」
+    Person { rest: &'a str },
     /// 「[Opus 5.5] `GET /laye/collected`: what waits for the agents a person sees.」
     Collected,
     /// 「[Opus 5.5] `POST /laye/collected/act`, or `/laye/collected/<act>` as ag presses it:」
@@ -223,6 +244,12 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
     };
     if let Some(asked) = signs_in {
         return Some(Asked::SignIn(asked));
+    }
+    if path.starts_with(laye_rns::ASKED_PATH)
+        && laye_said::at_c::at_c(method, path)
+        && let Some(rest) = path.strip_prefix(laye_rns::ASKED_PATH)
+    {
+        return Some(Asked::Person { rest });
     }
     if method == "GET" && path == "/laye/collected" {
         return Some(Asked::Collected);
@@ -771,7 +798,8 @@ pub async fn answer<S: Store, N: Store>(
         }
         // 「[Opus 5.6] Asked by nobody known yet, or by the laye that signs people in alone: answered before it」
         // 「[Opus 5.6] comes here (src/lib.rs signing_in, said).」
-        Asked::SignIn(_) | Asked::LetIn => Answer::HandOn,
+        // 「[Opus 5.6] And a question to the person needs their phone (src/lib.rs, person).」
+        Asked::SignIn(_) | Asked::LetIn | Asked::Person { .. } => Answer::HandOn,
         Asked::Export => {
             if !names.admitters.iter().any(|a| a == subject) {
                 return Answer::failed(
@@ -816,15 +844,19 @@ pub async fn answer<S: Store, N: Store>(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            // 「[Opus 5.5] Words alone are C's to keep; a part that is no text, an A2UI」
-            // 「[Opus 5.5] surface among them, goes on to the laye that reads it.」
-            let Some(says) = parts
+            let not_taken = |why: String| Answer::failed(400, made(400, "what was said was not taken", why));
+            // 「[Opus 5.6] What is neither words nor A2UI would not reach who it is said to: it is refused, not dropped.」
+            if let Some(at) = parts
                 .iter()
-                .map(|p| p.get("text").and_then(Value::as_str))
-                .collect::<Option<Vec<&str>>>()
-            else {
-                return Answer::HandOn;
+                .position(|p| p.get("text").and_then(Value::as_str).is_none() && !laye_said::a2ui::is_a2ui(p))
+            {
+                return not_taken(format!("part {at} is neither text nor A2UI, and only those are carried to {called}"));
+            }
+            let a2ui = match laye_said::a2ui::messages_of(&parts) {
+                Ok(a2ui) => a2ui,
+                Err(why) => return not_taken(why),
             };
+            let says: Vec<&str> = parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect();
             if says.is_empty() {
                 return Answer::failed(
                     400,
@@ -853,7 +885,7 @@ pub async fn answer<S: Store, N: Store>(
                     subject,
                     &from,
                     &says.join("\n"),
-                    &[],
+                    &a2ui,
                     &context,
                     &Whose::default(),
                     now,

@@ -1,0 +1,24 @@
+[package]
+name = "laye-rns"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+description = "What a session asks its person, kept on their phone through Remote Notification Service, by whichever laye it asked."
+
+[lints]
+workspace = true
+
+[dependencies]
+laye-said = { path = "../laye-said" }
+sacred-error.workspace = true
+base64 = "=0.22.1"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.143"
+# 「[Opus 5.5] remote-notification-service's contract, spoken as Connect.」
+prost = "=0.14.4"
+prost-types = "=0.14.4"
+
+[build-dependencies]
+prost-build = "=0.14.4"
+# 「[Opus 5.5] The contract compiled in Rust, with the google/protobuf files it imports: no builder needs protoc.」
+protox = "=0.10.0"

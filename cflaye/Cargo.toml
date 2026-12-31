@@ -17,6 +17,7 @@ laye-me = { path = "../crates/laye-me" }
 # "so comms stay online, even when working on a QNTX heavily"
 # 「[Opus 5.5] What is said, kept by C as laye-front keeps it (src/kept.rs).」
 laye-said = { path = "../crates/laye-said" }
+laye-rns = { path = "../crates/laye-rns" }
 # "how are we treating error's ? is any of it in line with the recent sacred-error work ?"
 # 「[Opus 5.5] The same rev laye's crates take, so laye's Errors and C's are one type.」
 sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "31c70931befdb6bb888b269b04fbd3f22979c254" }
