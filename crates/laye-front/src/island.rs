@@ -5,17 +5,7 @@
 //! 「[Fable 5.2] press made there.」
 
 use crate::collected::Collected;
-
-/// 「[Opus 5.5] What was said, as one line: its words, cut at `at_most` characters.」
-pub(crate) fn line(said: &str, at_most: usize) -> String {
-    let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ");
-    let cut: String = said.chars().take(at_most).collect();
-    if cut.chars().count() < said.chars().count() {
-        format!("{cut}…")
-    } else {
-        cut
-    }
-}
+pub(crate) use laye_rns::line;
 
 /// 「[Fable 5.2] The first sentence of what an agent answered: its first line, to where a sentence ends.」
 pub(crate) fn first_sentence(answered: &str) -> String {

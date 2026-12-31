@@ -58,7 +58,25 @@ const signed = (k: Key) => `Signed ${token(k, { sub: k.did, aud: `https://${LAYE
 const [itself, signsIn, person, slate, alder] = [fresh(), fresh(), fresh(), fresh(), fresh()];
 const session = `Bearer ${token(signsIn, { sub: "alice", route: "github:1", label: "ROOT", aud: "laye person" })}`;
 
-const vars = { ADMINISTRATOR: "one", LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}`, OWN_NAME: OWN, ALSO_NAMED: ALSO, OPERATOR: "github:1", SIGNED_AT_TOO: `${OWN},${ALSO}` };
+// "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
+// 「[Opus 5.6] Remote Notification Service as far as this walk needs it: what it was asked, in order, and the option」
+// 「[Opus 5.6] the person pressed. Its answers are protobuf by hand: field 1 is start, 2 is proposal, 3 is Answer.」
+const heard: { method: string; body: string; by: string }[] = [];
+let pressed: string | null = null;
+const field = (n: number, b: Uint8Array | string) => Buffer.concat([Buffer.from([(n << 3) | 2, Buffer.from(b).length]), Buffer.from(b)]);
+const rns = Bun.serve({
+  port: 0,
+  async fetch(request) {
+    const method = new URL(request.url).pathname.split("/").at(-1) ?? "";
+    const by = JSON.parse(Buffer.from((request.headers.get("Authorization") ?? "..").split(".")[1] ?? "", "base64url").toString() || "{}");
+    heard.push({ method, body: Buffer.from(await request.arrayBuffer()).toString("utf8"), by: by.iss });
+    if (method === "Start") return new Response(field(1, "started#1"));
+    if (method !== "Answer") return new Response("");
+    return new Response(Buffer.concat([field(1, "started#1"), field(2, "Which colour?"), ...(pressed ? [field(3, field(1, pressed))] : [])]));
+  },
+});
+
+const vars = { RNS: `http://localhost:${rns.port}`, RNS_PHONE: "operator", ADMINISTRATOR: "one", LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}`, OWN_NAME: OWN, ALSO_NAMED: ALSO, OPERATOR: "github:1", SIGNED_AT_TOO: `${OWN},${ALSO}` };
 const root = join(import.meta.dir, "..");
 const dir = mkdtempSync(join(tmpdir(), "own-"));
 // 「[Opus 5.6] As cflaye/wrangler.jsonc says it, but for what a laye is told itself.」
@@ -160,14 +178,47 @@ async function sessionsAtItsOwnName(): Promise<void> {
   const notes = await Promise.all(row.map((item: { id: string }) => at("Slate receives it", `/am/statusline/${item.id}`, by(slate), 200)));
   if (!notes.some((note) => note.includes("said at C itself"))) throw new Error("Slate did not receive what was said at C itself");
   if (!JSON.parse(await at("who administers it, asked by nobody in particular", "/laye/administrator/one", "", 200)).administers) throw new Error("C does not say who administers it");
-  const asked = await at("a question for the phone, the laye behind not there", "/laye/asked/a1", by(slate), 502);
+  const asked = await at("a question it was never asked, the laye behind not there", "/laye/asked/a1", by(slate), 502);
   if (!asked.includes(`${LAYE} was asked, and did not answer`)) throw new Error("who did not answer is not named");
+  await asksThePerson(at, by);
   const also = await fetch(`http://localhost:${PORT}/am/statusline?format=json&at=${Date.now()}`, { headers: { Host: ALSO, Authorization: by(slate, ALSO) } });
   if (!(await also.json<{ not_answered?: unknown[] }>()).not_answered) throw new Error(`at ${ALSO}, C's other name, Slate is not answered whole`);
   const signsIn = await fetch(`http://localhost:${PORT}/laye/door/home?door=x`, { headers: { Host: ALSO }, redirect: "manual" });
   if (signsIn.headers.get("Location") !== `https://${OWN}/laye/door/home?door=x`) throw new Error(`a sign-in at ${ALSO} went to ${signsIn.headers.get("Location")}`);
   console.log(`at ${ALSO}, C is the same laye, and signs in at ${OWN}`);
-  await at("signed for laye's name, it is not C's own to answer for", "/laye/asked/a1", by(slate, LAYE), 426);
+  await at("signed for laye's name, a question C was never asked", "/laye/asked/a1", by(slate, LAYE), 404);
+}
+
+async function soon(what: string, is: () => boolean | Promise<boolean>, within = 10_000): Promise<void> {
+  for (const until = Date.now() + within; Date.now() < until; await Bun.sleep(50)) if (await is()) return;
+  throw new Error(`${what}: not within ${within} ms; the phone was asked ${heard.map((one) => one.method).join(", ")}`);
+}
+
+type At = (what: string, path: string, authorization: string, want: number, body?: string) => Promise<string>;
+async function asksThePerson(at: At, by: (k: Key) => string): Promise<void> {
+  const quiz = (question: string) => JSON.stringify({ questions: [{ question, options: [{ label: "red" }, { label: "blue" }] }] });
+  const became = async (id: string) => JSON.parse(await at("Slate asks what became of it", `/laye/asked/${id}`, by(slate), 200));
+  let since = Date.now();
+  const { id } = JSON.parse(await at("Slate asks its person", "/laye/asked", by(slate), 200, quiz("Which colour?")));
+  await onTheWatch("the question", since, (list) => waiting(list).includes("Which colour?"));
+  await soon("it is on the phone with its options", () => heard.some((one) => one.method === "Ask" && one.body.includes("blue")));
+  if (heard.slice(0, 3).map((one) => one.method).join() !== "Start,Feed,Ask") throw new Error(`the phone was asked ${heard.map((one) => one.method)}`);
+  if (heard.some((one) => one.by !== itself.did)) throw new Error("the phone was asked by another than this laye");
+  if ((await became(id)).state !== "waiting") throw new Error("nobody answered it yet");
+  since = Date.now();
+  pressed = "blue";
+  await soon("the answer pressed on the phone", async () => (await became(id)).answers?.["Which colour?"] === "blue");
+  await onTheWatch("it waits no more", since, (list) => waiting(list).length === 0, 10_000);
+  const before = heard.length;
+  await at("what blue allowed was refused after", `/laye/asked/${id}/refused`, by(slate), 200, JSON.stringify({ why: "a safety check" }));
+  await soon("the phone says so", () => heard.slice(before).some((one) => one.body.includes("a safety check")));
+
+  const next = JSON.parse(await at("Slate asks another", "/laye/asked", by(slate), 200, quiz("Ship it?"))).id;
+  await soon("it is on the phone", () => heard.some((one) => one.method === "Ask" && one.body.includes("Ship it?")));
+  await at("its terminal answers first", `/laye/asked/${next}/answered`, by(slate), 200, JSON.stringify({ answers: { "Ship it?": "red" } }));
+  await soon("it leaves the phone", () => heard.at(-1)?.method === "End");
+  if ((await became(next)).answers["Ship it?"] !== "red") throw new Error("the terminal's answer is not the one kept");
+  console.log("a question is asked, shown, answered and taken off the phone by the person's own laye alone");
 }
 
 async function atItsOwnName(_: unknown, atLaye: string, letIn: (ids: string[]) => Promise<unknown>, theirs: string): Promise<void> {
@@ -359,18 +410,21 @@ try {
   await finish(late, 401);
 
   // "Bare error violated error axiom"
-  for (const [what, path, said] of [
-    ["to a name it does not know", "/a2a/Nobody/message:send", says("is anybody there")],
-    ["more than text", "/a2a/Slate/message:send", JSON.stringify({ message: { messageId: randomBytes(16).toString("hex"), role: "ROLE_USER", parts: [{ data: { form: 1 } }] } })],
-  ] as const) {
-    const why = await ask(`Alder says something ${what}`, path, post(signed(alder), said), 502);
-    if (!why.error?.startsWith(`${LAYE} was asked, and did not answer: `)) throw new Error(`${what}: who did not answer, and why, is not said`);
-  }
+  const nobody = await ask("Alder says something to a name it does not know", "/a2a/Nobody/message:send", post(signed(alder), says("is anybody there")), 502);
+  if (!nobody.error?.startsWith(`${LAYE} was asked, and did not answer: `)) throw new Error("who did not answer, and why, is not said");
+  const parts = (...of: object[]) => JSON.stringify({ message: { messageId: randomBytes(16).toString("hex"), role: "ROLE_USER", parts: of } });
+  const surface = { version: "1.0", createSurface: { surfaceId: "tide", components: [] } };
+  since = Date.now();
+  await ask("Alder shows Slate something", "/a2a/Slate/message:send", post(signed(alder), parts({ text: "the tide" }, { data: [surface], mediaType: "application/a2ui+json" })));
+  await onTheWatch("what is shown is kept with what is said", since, (list) => JSON.stringify(list).includes('"surfaceId":"tide"'));
+  const neither = await ask("Alder says what is neither text nor A2UI", "/a2a/Slate/message:send", post(signed(alder), parts({ text: "x" }, { data: { form: 1 } })), 400);
+  if (!JSON.stringify(neither).includes("part 1 is neither text nor A2UI")) throw new Error("why it was not taken is not said");
   console.log("a person's own CFLaye carries what their agents say, and signs them in, with no laye behind it");
 } finally {
   reads.over = true;
   reads.stop();
   wrangler.kill();
+  await rns.stop(true);
   await wrangler.exited;
 }
 process.exit(0);

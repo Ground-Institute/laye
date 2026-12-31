@@ -3086,31 +3086,12 @@ async fn keep_what_c_admitted(inner: &Inner) -> bool {
     }
 }
 
-/// 「[Opus 5.5] Where a session asks its person (POST), asks after the answer (GET /<id>), and」
-/// 「[Opus 5.5] says its terminal took the answer first (POST /<id>/answered) (Ground-Code source/asked.d).」
-/// 「[Opus 5.6] POST /<id>/refused says that what the person allowed was refused after their answer.」
-pub const ASKED_PATH: &str = "/laye/asked";
+pub use laye_rns::ASKED_PATH;
 
 /// 「[Opus 5.5] Where the App asks after the question it was opened at: <did>/<id> after it.」
 pub const APP_ASKED: &str = "/api/laye/asked/";
 
-/// 「[Opus 5.5] What a session asks: AskUserQuestion's input, of which laye reads the questions.」
-#[derive(Deserialize)]
-struct Asking {
-    questions: Vec<collected::Question>,
-    // "the provenance line being accurate in it is important to me."
-    /// 「[Opus 5.5] Beside AskUserQuestion's input, what the session hands with it (ground asked.d): its provenance line」
-    /// 「[Opus 5.5] before the turn it asks in, and the last of what was said, which the App draws above the question.」
-    #[serde(default)]
-    line: String,
-    #[serde(default)]
-    said: Vec<collected::Spoken>,
-}
-
-// "the next time i will be randomly facing a multiple choice question in a terminal screen in tmux on my laptop, while i am somewhere else"
-// "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
-/// 「[Opus 5.5] A session's question to its person: kept for them and shown on their phone at」
-/// 「[Opus 5.5] once; what became of it; or that its terminal answered it.」
+/// 「[Opus 5.5] A session's question to its person (laye-rns asked.rs), kept in etcd and on their phone.」
 async fn asked(
     inner: &Inner,
     keys: &passkeys::Passkeys,
@@ -3123,181 +3104,23 @@ async fn asked(
         kept: &keys.etcd,
         laye: &inner.did,
     };
-    let post = *method == hyper::Method::POST;
-    let get = *method == hyper::Method::GET;
-    match rest
-        .strip_prefix('/')
-        .map(|r| r.split_once('/').unwrap_or((r, "")))
-    {
-        None if post && rest.is_empty() => {}
-        Some((id, "")) if get && !id.is_empty() => {
-            return match held.asked_now(subject, id).await {
-                Ok(Some(mut now)) => {
-                    // "control is hidden from me"
-                    // 「[Fable 5.2] A question the phone does not show as it should says so to the session that waits on it.」
-                    if now.get("state").and_then(|s| s.as_str()) == Some("waiting") {
-                        match rns::refusal(inner, &keys.etcd, id).await {
-                            Ok(Some(said)) => now["phone"] = serde_json::Value::String(said),
-                            Ok(None) => {}
-                            Err(why) => now["phone"] = serde_json::Value::String(why),
-                        }
-                    }
-                    json(StatusCode::OK, now.to_string())
-                }
-                Ok(None) => said(
-                    StatusCode::NOT_FOUND,
-                    laye_said::governance::say("asked-nothing-at-laye-that-is", &[("subject", subject), ("id", id)]),
-                ),
-                Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
-            };
-        }
-        // 「[Opus 5.5] The session's terminal took the answer first: the phone no longer shows it.」
-        Some((id, "answered")) if post && !id.is_empty() => {
-            #[derive(Deserialize)]
-            struct Here {
-                #[serde(default)]
-                answers: serde_json::Map<String, serde_json::Value>,
-            }
-            let here = match serde_json::from_slice::<Here>(body) {
-                Ok(here) => here,
-                Err(e) => {
-                    return said(
-                        StatusCode::BAD_REQUEST,
-                        laye_said::governance::say("what-the-terminal-answered-is-answers", &[("error", &e.to_string())]),
-                    );
-                }
-            };
-            let became = if here.answers.is_empty() {
-                "is no longer waited for, and has no answer"
-            } else {
-                "was answered in its terminal"
-            };
-            return match held.asked_here(subject, id, here.answers, now()).await {
-                Ok(true) => {
-                    eprintln!(
-                        "laye-front: {subject}'s question {id} {became}: the phone no longer shows it"
-                    );
-                    changed_now(inner);
-                    json(
-                        StatusCode::OK,
-                        serde_json::json!({ "answered": id }).to_string(),
-                    )
-                }
-                Ok(false) => said(
-                    StatusCode::NOT_FOUND,
-                    laye_said::governance::say("asks-nothing-at-laye-that-is", &[("subject", subject), ("id", id)]),
-                ),
-                Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
-            };
-        }
-        Some((id, "refused")) if post && !id.is_empty() => {
-            return refused_after(inner, keys, subject, id, body).await;
-        }
-        _ => {
-            return said(
-                StatusCode::NOT_FOUND,
-                laye_said::governance::say("is-asked-with-post-and-what-became", &[("asked-path", ASKED_PATH)]),
-            );
-        }
-    }
     // 「[Opus 5.5] C admits sessions, and what it admitted is kept here every BROUGHT_TO_C ticks. On」
     // 「[Opus 5.5] 2026-12-14 a session asked 30 s after it started, before that, and was answered 403:」
     // 「[Opus 5.5] a session that is not admitted here yet is asked of C at once.」
-    let admitted = match held.admitted(subject).await {
-        Ok(false) if keep_what_c_admitted(inner).await => held.admitted(subject).await,
-        other => other,
-    };
-    match admitted {
-        Ok(true) => {}
-        Ok(false) => {
-            return said(
-                StatusCode::FORBIDDEN,
-                laye_said::governance::say("no-person-to-ask", &[("did", subject)]),
-            );
-        }
-        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
+    if rest.is_empty() && *method == hyper::Method::POST && matches!(held.admitted(subject).await, Ok(false)) {
+        keep_what_c_admitted(inner).await;
     }
-    let questions = match serde_json::from_slice::<Asking>(body)
-        .map_err(|e| laye_said::governance::say("what-is-asked-is-askuserquestions-input-with", &[("error", &e.to_string())]))
-        .and_then(|a| {
-            collected::Asked::of(a.questions).map(|asked| collected::Asked {
-                line: a.line,
-                said: a.said,
-                ..asked
-            })
-        }) {
-        Ok(questions) => questions,
-        Err(why) => return said(StatusCode::BAD_REQUEST, why),
-    };
-    let (called, person) = match (
-        held.called(subject).await,
-        held.person_of_agent(subject).await,
-    ) {
-        (Ok(called), Ok(person)) => (called, person),
-        (Err(why), _) | (_, Err(why)) => return said(StatusCode::CONFLICT, why),
-    };
-    let first = questions
-        .question()
-        .map(|q| q.question.clone())
-        .unwrap_or_default();
-    let of = questions.questions.len();
-    let id = match held.ask(subject, &called, &person, questions, now()).await {
-        Ok(id) => id,
-        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
-    };
-    eprintln!("laye-front: {called} asks {person} {of} question(s), as {id}: {first}");
-    rns::asks(inner, &keys.etcd, subject, &id, &called).await;
-    changed_now(inner);
-    json(StatusCode::OK, serde_json::json!({ "id": id }).to_string())
-}
-
-// "the phone did not tell me, the activity is still there."
-/// 「[Opus 5.6] Only of an answer the person gave here: one given in the terminal was refused where they sit.」
-async fn refused_after(
-    inner: &Inner,
-    keys: &passkeys::Passkeys,
-    subject: &str,
-    id: &str,
-    body: &Bytes,
-) -> Response<Body> {
-    #[derive(Deserialize)]
-    struct Refused {
-        why: String,
+    let service = rns::service(inner);
+    let phone = service.as_ref().map(|service| rns::phone(inner, &keys.etcd, service));
+    let became = laye_rns::answered(&held, phone.as_ref(), subject, method.as_str(), rest, body, now()).await;
+    if let Some(line) = became.changed {
+        eprintln!("laye-front: {line}");
+        changed_now(inner);
     }
-    let refused = match serde_json::from_slice::<Refused>(body) {
-        Ok(refused) => refused,
-        Err(e) => {
-            return said(
-                StatusCode::BAD_REQUEST,
-                laye_said::governance::say("what-refused-an-answer-is-why", &[("error", &e.to_string())]),
-            );
-        }
-    };
-    let held = collected::Collections {
-        kept: &keys.etcd,
-        laye: &inner.did,
-    };
-    let answer = match held.answer_of(subject, id).await {
-        Ok(Some(answer)) => answer,
-        Ok(None) => {
-            return said(
-                StatusCode::NOT_FOUND,
-                laye_said::governance::say("asked-nothing-at-laye-that-is", &[("subject", subject), ("id", id)]),
-            );
-        }
-        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
-    };
-    let called = match held.called(subject).await {
-        Ok(called) => called,
-        Err(why) => return said(StatusCode::CONFLICT, why),
-    };
-    let became = laye_said::governance::say("answered-and-refused", &[("answer", &answer), ("why", &refused.why)]);
-    if let Err(why) = rns::tells(inner, &keys.etcd, subject, id, &called, &became).await {
-        return said(StatusCode::SERVICE_UNAVAILABLE, why);
+    match became.answer {
+        Ok(answer) => json(StatusCode::OK, answer.to_string()),
+        Err((status, why)) => said(code(status), why),
     }
-    eprintln!("laye-front: {called}'s question {id}: {became}");
-    changed_now(inner);
-    json(StatusCode::OK, serde_json::json!({ "refused": id }).to_string())
 }
 
 // "only RNS is allowed to own this capability, not laye itself"
