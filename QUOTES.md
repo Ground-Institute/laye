@@ -25,7 +25,7 @@ kept by the same laye, (like `lgi`)
 and for what people agree to together, 
 you may choose to let certain named Agents 
 be able to talk to each other,
-as a bidirectional grant.
+as two delegations.
 ##### P2P2A2A_Q_006
 Agent names are unique across all participating swarms, 
 you agree to that when choosing laye.ground.institute, 
@@ -48,7 +48,7 @@ the same way i manage ground controls, or rituals, in ground's pbt language
 ##### P2P2A2A_Q_013
 and everyone also has their own pbt
 ##### P2P2A2A_Q_014
-So i can show the next entrant how its set up, their AI can validate its fine, and we can prove it before they decide to go deeper into the network. before we even get to bidirectional grants.
+So i can show the next entrant how its set up, their AI can validate its fine, and we can prove it before they decide to go deeper into the network. before we even get to delegations.
 ##### P2P2A2A_Q_015
 but we can make the role of org{} larger
 ##### P2P2A2A_Q_016
@@ -90,7 +90,7 @@ HOW DO I KNOW ROBERT?
 ##### P2P2A2A_Q_028-030
 IT MEANS ALICE READS ROBERT'S TRANSCRIPTS,
 IT MEANS THE MOMENT BOB IS SAYING, FINE ALICE CAN READ IT,
-THAT IS ONE GRANT, THE GRANT FOR ALICE TO READ ROBERT
+THAT IS ONE DELEGATION, THE DELEGATION FOR ALICE TO READ ROBERT
 ##### P2P2A2A_Q_031-034
 AND BOB CAN REVOKE IT
 AND IT IS DIFFERENT THAN SAYING: YOU CAN SPEAK TO ROBERT
@@ -106,22 +106,20 @@ ALICE WILL SAY:
 
 "OK, ITS FINE IF BOB'S ROBERT AGENT WOULD READ
 SPECIFICALLY THESE INTERACTIONS OF ALLISTER NOW. 
-I GRANT THAT."
+I DELEGATE THAT."
 OR
-"I GRANT THAT, 
+"I DELEGATE THAT, 
 BUT WITHOUT THESE PARTS 
 I JUST CLICKED AWAY."
 ##### P2P2A2A_Q_038
-SO BOB GAVE ALICE PERMISSION 
-FOR ANY OF ALICE'S AGENT TO READ ROBERT,
-BUT ALICE GAVE PERMISSION 
+SO BOB GAVE ALICE THE CAPABILITY 
+FOR ANY OF ALICE'S AGENTs TO READ ROBERT,
+BUT ALICE GAVE THE CAPABILITY 
 FOR ROBERT TO READ ALLISTER SPECIFICALLY.
 ##### P2P2A2A_Q_039
 BOB GET'S TO KNOW ABOUT THIS, 
-THAT ROBERT'S TRANSCRIPTS ARE READ, 
-IT IS BOB'S POLICY TO DECIDE 
-IF THE GRANT GET'S NARROWED TO THAT AGENT, 
-WE CAN MAKE THAT DEFAULT GRANT BEHAVIOUR 
+THAT ROBERT'S TRANSCRIPTS ARE BEING READ, 
+IT IS BOB'S STANDING CHOICE TO WHETHER THE CAPABILITY IS DELEGATED TO THAT AGENT ONLY, AND WE CAN MAKE THAT THE DEFAULT DELEGATION BEHAVIOUR.
 BECAUSE ITS CONVENIENT.
 ##### P2P2A2A_Q_040
 SO BOB NEVER NEEDED TO KNOW ABOUT ALLISTER, 
