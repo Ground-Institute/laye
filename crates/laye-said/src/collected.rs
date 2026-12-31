@@ -373,6 +373,9 @@ pub struct Collected {
     /// 「[Fable 5.2] The name the node that runs the agent says of itself, as it handed this.」
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub node_name: String,
+    /// 「[Opus 5.6] The person's own node handed it here (Whose.handed): due, it goes by itself.」
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handed: bool,
     /// 「[Fable 5.2] What was released from it and has not been dismissed: each turn that runs, and」
     /// 「[Fable 5.2] each that ended with what the agent answered.」
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -390,6 +393,9 @@ pub struct Whose {
     pub node_did: String,
     /// 「[Fable 5.2] The name that node says of itself.」
     pub node_name: String,
+    // "Sender without name isn't really true, it's the person that installed the connector,"
+    /// 「[Opus 5.6] A node of the person laye is handed it: its key is no session's, and it is still theirs.」
+    pub handed: bool,
 }
 
 // "the turn that follows from releasing, the live activity needs to remain on screen until that turn has actually ended, that is the true end, not me releasing but the full end of it"
@@ -1258,6 +1264,7 @@ impl<K: Store> Collections<'_, K> {
             if !whose.person.is_empty() {
                 held.person = whose.person.clone();
             }
+            held.handed |= whose.handed;
             held.node |= whose.node;
             if whose.node {
                 held.node_did = whose.node_did.clone();

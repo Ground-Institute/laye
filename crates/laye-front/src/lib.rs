@@ -21,6 +21,7 @@ pub mod carried;
 // 「[Opus 5.5] signature a request carries: laye-said's, kept in etcd here and in C's」
 // 「[Opus 5.5] Durable Object there.」
 pub use laye_said::{collected, devices, jwt, names, wire};
+use laye_said::node;
 mod connectors;
 pub mod door;
 pub mod etcd;
@@ -1193,10 +1194,6 @@ async fn collected_for(
     (200, serde_json::json!({ "collected": seen }))
 }
 
-/// Where laye hands QNTX what a person released, or what came due, for
-/// QNTX's own agent (QNTX server/auth/laye_delivered.go).
-const DELIVERED_TO_NODE: &str = "/auth/laye/delivered";
-
 /// 「[Opus 5.5] laye's signature for one request to the node whose did:key is `did`.」
 fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
     let t = now();
@@ -1278,7 +1275,7 @@ async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
         let body = serde_json::json!({
             "did": news.did, "to": news.to, "from": news.from, "says": news.note, "tasks": news.tasks,
         });
-        let Ok(req) = Request::post(format!("{origin}{DELIVERED_TO_NODE}"))
+        let Ok(req) = Request::post(format!("{origin}{}", node::DELIVERED_TO_NODE))
             .header(hyper::header::AUTHORIZATION, signed)
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body.to_string())))
@@ -2456,49 +2453,14 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     let headers = passed_on(&parts);
 
     // "laye owning collections, with the island in laye."
-    // What a person's connector says to a session arrives at QNTX, which
-    // hands it here, signed as itself: it is collected, and goes when the
-    // person releases it.
-    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
-        && collects_here(inner, subject)
-        && parts.method == hyper::Method::POST
-        && parts.uri.path() == CONNECTOR_SAID
-    {
-        return connector_said(inner, keys, subject, &body).await;
-    }
-
     // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
-    // 「[Fable 5.2] The node that ran the turn a released say became says how it ended, signed」
-    // 「[Fable 5.2] as itself: it is kept on the say's Task, where whoever said it asks.」
+    // 「[Opus 5.6] What a node hands the laye it collects at, signed as itself: what a person's connector said, how」
+    // 「[Opus 5.6] the turn it became ended, what became of it, and what waits for a person it admitted.」
     if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
         && collects_here(inner, subject)
-        && parts.method == hyper::Method::POST
-        && parts.uri.path() == TURNED
+        && let Some(hands) = node::hands(parts.method.as_str(), parts.uri.path())
     {
-        return turned(inner, keys, &body).await;
-    }
-
-    // "but what ChatGPT or anyone should receive is an easy way to check later what the result is no?"
-    // 「[Fable 5.2] Whoever said something through a connector asks the node after its Task, and」
-    // 「[Fable 5.2] the node, which keeps none of what laye collected, asks here, signed as」
-    // 「[Fable 5.2] itself. laye answers from what it keeps.」
-    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
-        && collects_here(inner, subject)
-        && parts.method == hyper::Method::POST
-        && parts.uri.path() == TASK_ASKED
-    {
-        return task_asked(inner, keys, &body).await;
-    }
-
-    // 「[Opus 5.5] A person the node admitted holds the node's session, which laye does not」
-    // 「[Opus 5.5] read: the node asks what waits for them, and presses for them, signed as」
-    // 「[Opus 5.5] itself.」
-    if let (Some(keys), Some(subject)) = (&inner.passkeys, subject.as_deref())
-        && collects_here(inner, subject)
-        && parts.method == hyper::Method::POST
-        && let Some(act) = asked_for_a_person(parts.uri.path())
-    {
-        return for_a_person(inner, keys, act, &body).await;
+        return handed(inner, keys, subject, hands, &body).await;
     }
 
     // "SESSION CANT REACH, IT NEEDS REACH LINE(S), IT GETS IN FRONT OF MY VIA AG OR LIVE ACTIVITY AS SOMETHING TO APPROVE,"
@@ -2745,26 +2707,6 @@ fn at_a_name(path: &str) -> Option<(&str, &str)> {
 }
 
 /// The agent holding a name at laye: its DID and the name as it holds it.
-async fn named(etcd: &etcd::Etcd, name: &str) -> Result<Option<(String, String)>, String> {
-    let name = name.replace("%20", " ");
-    let Some(kv) = etcd
-        .get(&format!("/names/{}", name.to_ascii_lowercase()))
-        .await?
-    else {
-        return Ok(None);
-    };
-    let held: serde_json::Value = serde_json::from_slice(&kv.value)
-        .map_err(|e| laye_said::governance::say("the-name-does-not-read", &[("name", &name.to_string()), ("error", &e.to_string())]))?;
-    Ok(held.get("did").and_then(|d| d.as_str()).map(|did| {
-        let called = held
-            .get("name")
-            .and_then(|n| n.as_str())
-            .unwrap_or(&name)
-            .to_string();
-        (did.to_string(), called)
-    }))
-}
-
 /// 「[Opus 5.5] A Task laye answers with, in A2A 1.0's ProtoJSON: laye-said's, as C answers too.」
 fn task_json(t: &collected::Tasked) -> serde_json::Value {
     t.a2a()
@@ -3132,127 +3074,37 @@ fn changed_now(inner: &Inner) {
     inner.collected_changed.send_replace(());
 }
 
-/// Where QNTX hands what a person's connector said to a name.
-pub const CONNECTOR_SAID: &str = "/laye/collected/said";
+pub use laye_said::node::{COLLECTED_FOR, CONNECTOR_SAID, TASK_ASKED, TURNED};
 
-/// 「[Fable 5.2] Where QNTX says how the turn a released say became ended.」
-pub const TURNED: &str = "/laye/collected/turned";
-
-/// 「[Fable 5.2] What QNTX hands laye of a turn: the Tasks of the says it was, the state it」
-/// 「[Fable 5.2] is in as A2A 1.0 names it, and what the agent answered.」
-#[derive(serde::Deserialize)]
-struct Turned {
-    tasks: Vec<String>,
-    state: String,
-    #[serde(default)]
-    says: String,
-}
-
-/// 「[Fable 5.2] Keeps how a turn ended on each say's Task it was, and says how many it kept.」
-async fn turned(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
+/// 「[Opus 5.6] What a node hands laye, answered (laye-said node.rs).」
+async fn handed(
+    inner: &Inner,
+    keys: &passkeys::Passkeys,
+    signer: &str,
+    hands: node::Hands<'_>,
+    body: &Bytes,
+) -> Response<Body> {
     let held = collected::Collections {
         kept: &keys.etcd,
         laye: &inner.did,
     };
-    let asked = match serde_json::from_slice::<Turned>(body) {
-        Ok(t) if !t.tasks.is_empty() && t.state.starts_with("TASK_STATE_") => t,
-        Ok(_) => {
-            return said(
-                StatusCode::BAD_REQUEST,
-                laye_said::governance::say("tasks-and-a-state-as-a2a-names", &[]),
-            );
+    let answered = match hands {
+        node::Hands::Said => {
+            let node_did = if signer == inner.config.qntx_did { "" } else { signer };
+            let answered = node::said(&held, node_did, a2a::new_context_id, body, now()).await;
+            if answered.is_ok() {
+                inner.collected_changed.send_replace(());
+            }
+            answered
         }
-        Err(e) => {
-            return said(
-                StatusCode::BAD_REQUEST,
-                laye_said::governance::say("not-how-a-turn-ended", &[("error", &e.to_string())]),
-            );
-        }
+        node::Hands::Turned => node::turned(&held, body, now()).await,
+        node::Hands::Task => node::task(&held, body).await,
+        node::Hands::For(act) => return for_a_person(inner, keys, act, body).await,
     };
-    let mut kept = 0;
-    for id in &asked.tasks {
-        match held.turned(id, &asked.state, &asked.says, now()).await {
-            Ok(true) => kept += 1,
-            Ok(false) => {}
-            Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
-        }
+    match answered {
+        Ok(answer) => json(StatusCode::OK, answer.to_string()),
+        Err((status, why)) => said(code(status), why),
     }
-    json(
-        StatusCode::OK,
-        serde_json::json!({ "kept": kept }).to_string(),
-    )
-}
-
-/// What QNTX hands laye of a connector's words.
-#[derive(serde::Deserialize)]
-struct ConnectorSaid {
-    /// The name it was said to.
-    to: String,
-    /// The key of who it was said to, where QNTX names it: its Node Agent's,
-    /// whose name is the node's to give.
-    #[serde(default)]
-    to_did: String,
-    /// The person who sees what waits for QNTX's own agent.
-    #[serde(default)]
-    person: String,
-    /// Said to QNTX's own agent: what is released goes to QNTX (hand_to_node).
-    #[serde(default)]
-    node: bool,
-    /// 「[Fable 5.2] The name the node that hands this says of itself.」
-    #[serde(default)]
-    node_name: String,
-    /// Wakes nobody (QNTX collectedSaid.Quiet).
-    #[serde(default)]
-    quiet: bool,
-    /// The connector's own key.
-    from_did: String,
-    /// Who it is, as QNTX names it.
-    from: String,
-    says: String,
-    #[serde(default)]
-    context: String,
-}
-
-/// 「[Fable 5.2] Where a node asks after a Task laye collected for one of its agents (QNTX」
-/// 「[Fable 5.2] server/laye_task.go).」
-pub const TASK_ASKED: &str = "/laye/collected/task";
-
-/// 「[Opus 5.5] Where a node asks what waits for a person it admitted, and presses for them」
-/// 「[Opus 5.5] at COLLECTED_FOR/<act> (QNTX server/collected.go).」
-pub const COLLECTED_FOR: &str = "/laye/collected/for";
-
-/// 「[Opus 5.5] What a path under COLLECTED_FOR asks: what waits (None), or one of ACTS.」
-fn asked_for_a_person(path: &str) -> Option<Option<&str>> {
-    let rest = path.strip_prefix(COLLECTED_FOR)?;
-    if rest.is_empty() {
-        return Some(None);
-    }
-    let act = rest.strip_prefix('/')?;
-    ACTS.contains(&act).then_some(Some(act))
-}
-
-/// 「[Opus 5.5] Who the node asks for: the route they came in by. laye says their id, and」
-/// 「[Opus 5.5] whether they are root, as it does for a session it issued.」
-#[derive(Deserialize)]
-struct ForAPerson {
-    #[serde(default)]
-    person: String,
-    /// "whether it was the QNTX-App on the phone, the app's island, or a collected tool"
-    /// 「[Opus 5.5] Where the person pressed at the node, as the node says it (QNTX pressedFrom).」
-    #[serde(default)]
-    from: String,
-}
-
-/// 「[Opus 5.5] The most chars a node's word for where a person pressed is said in (QNTX pressedFromMost).」
-const PRESSED_FROM_MOST: usize = 40;
-
-/// 「[Opus 5.5] Where a node says a person pressed, as the sentence says it: one short line, or nothing.」
-fn pressed_from(said: &str) -> &str {
-    let said = said.trim();
-    if said.contains(['\r', '\n']) || said.chars().count() > PRESSED_FROM_MOST {
-        return "";
-    }
-    said
 }
 
 /// 「[Opus 5.5] What waits for the person the node names, or their press on it, as laye answers」
@@ -3263,15 +3115,9 @@ async fn for_a_person(
     act: Option<&str>,
     body: &Bytes,
 ) -> Response<Body> {
-    let (route, from) = match serde_json::from_slice::<ForAPerson>(body) {
-        Ok(asked) if !asked.person.is_empty() => (asked.person, asked.from),
-        Ok(_) => return said(StatusCode::BAD_REQUEST, laye_said::governance::say("person-names-whom-it-is-asked-for", &[])),
-        Err(e) => {
-            return said(
-                StatusCode::BAD_REQUEST,
-                laye_said::governance::say("not-what-is-asked-for-a-person", &[("error", &e.to_string())]),
-            );
-        }
+    let (route, from) = match node::for_whom(body) {
+        Ok(asked) => asked,
+        Err((status, why)) => return said(code(status), why),
     };
     let level = if inner.roots.holds(&route) {
         laye_said::sessions::ROOT
@@ -3294,45 +3140,9 @@ async fn for_a_person(
         None => collected_for(&held, &who.person, &who.level).await,
         // 「[Opus 5.5] A node presses for a person it admitted, and says where they pressed at it」
         // 「[Opus 5.5] when it knows: the island, a collected tool, or what their client said.」
-        Some(act) => act_on(inner, &held, &who, pressed_from(&from), Some(act), body).await,
+        Some(act) => act_on(inner, &held, &who, &from, Some(act), body).await,
     };
     json(code(status), answered.to_string())
-}
-
-/// 「[Fable 5.2] The Task a node asks after: its id, and the name it was said to.」
-#[derive(Deserialize)]
-struct TaskAsked {
-    id: String,
-    to: String,
-}
-
-/// 「[Fable 5.2] The Task the node asks after, as laye keeps it of what was said to that」
-/// 「[Fable 5.2] name, or that laye keeps none.」
-async fn task_asked(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> Response<Body> {
-    let held = collected::Collections {
-        kept: &keys.etcd,
-        laye: &inner.did,
-    };
-    let asked = match serde_json::from_slice::<TaskAsked>(body) {
-        Ok(a) if !a.id.is_empty() && !a.to.is_empty() => a,
-        Ok(_) => return said(StatusCode::BAD_REQUEST, laye_said::governance::say("id-and-to-are-each-named", &[])),
-        Err(e) => {
-            return said(
-                StatusCode::BAD_REQUEST,
-                laye_said::governance::say("not-a-task-asked-after", &[("error", &e.to_string())]),
-            );
-        }
-    };
-    match held.task(&asked.id).await {
-        Ok(Some(task)) if task.to.eq_ignore_ascii_case(&asked.to) => {
-            json(StatusCode::OK, task_json(&task).to_string())
-        }
-        Ok(_) => said(
-            StatusCode::NOT_FOUND,
-            laye_said::governance::say("laye-keeps-no-task-of-what-was", &[("id", &asked.id.to_string()), ("to", &asked.to.to_string())]),
-        ),
-        Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
-    }
 }
 
 // "if i cant approve it, it should 1. not release by itself 2. get us in a state where i can approve or deny it"
@@ -3341,93 +3151,6 @@ async fn task_asked(inner: &Inner, keys: &passkeys::Passkeys, body: &Bytes) -> R
 /// 「[Fable 5.2] in front of, and each node laye.toml names beside it (pack_nodes).」
 fn collects_here(inner: &Inner, signer: &str) -> bool {
     signer == inner.config.qntx_did || inner.config.pack_nodes.iter().any(|n| n == signer)
-}
-
-/// Collects what a connector said to a name, and answers its Task.
-async fn connector_said(
-    inner: &Inner,
-    keys: &passkeys::Passkeys,
-    signer: &str,
-    body: &Bytes,
-) -> Response<Body> {
-    let held = collected::Collections {
-        kept: &keys.etcd,
-        laye: &inner.did,
-    };
-    let asked = match serde_json::from_slice::<ConnectorSaid>(body) {
-        Ok(s) if !s.says.trim().is_empty() && !s.from_did.is_empty() => s,
-        Ok(_) => {
-            return said(
-                StatusCode::BAD_REQUEST,
-                laye_said::governance::say("to-from-did-and-says-are-each", &[]),
-            );
-        }
-        Err(e) => {
-            return said(
-                StatusCode::BAD_REQUEST,
-                laye_said::governance::say("not-what-a-connector-said", &[("error", &e.to_string())]),
-            );
-        }
-    };
-    let named_at = if asked.to_did.is_empty() {
-        named(&keys.etcd, &asked.to).await
-    } else {
-        Ok(Some((asked.to_did.clone(), asked.to.clone())))
-    };
-    let (did, called) = match named_at {
-        Ok(Some(held)) => held,
-        Ok(None) => {
-            return said(
-                StatusCode::NOT_FOUND,
-                laye_said::governance::say("nobody-holds-the-name", &[("to", &asked.to.to_string())]),
-            );
-        }
-        Err(why) => return said(StatusCode::SERVICE_UNAVAILABLE, why),
-    };
-    let context = if asked.context.is_empty() {
-        a2a::new_context_id()
-    } else {
-        asked.context
-    };
-    match held
-        .collect(
-            &did,
-            &called,
-            &asked.from_did,
-            &asked.from,
-            &asked.says,
-            &[],
-            &context,
-            &collected::Whose {
-                person: asked.person.clone(),
-                node: asked.node,
-                quiet: asked.quiet,
-                // 「[Fable 5.2] Said to the agent of a node beside the one laye stands in front」
-                // 「[Fable 5.2] of: what is released goes to the node that handed it.」
-                node_did: if asked.node && signer != inner.config.qntx_did {
-                    signer.to_string()
-                } else {
-                    String::new()
-                },
-                node_name: if asked.node {
-                    asked.node_name.clone()
-                } else {
-                    String::new()
-                },
-            },
-            now(),
-        )
-        .await
-    {
-        Ok(task) => {
-            inner.collected_changed.send_replace(());
-            json(
-                StatusCode::OK,
-                serde_json::json!({ "task": task_json(&task) }).to_string(),
-            )
-        }
-        Err(why) => said(StatusCode::SERVICE_UNAVAILABLE, why),
-    }
 }
 
 /// What an agent says to a name, the Task it is, the row of the person asking,
@@ -3457,7 +3180,7 @@ async fn as_collections(
             if c_first::handed_on_by_c(&parts.headers) {
                 keep_what_c_admitted(inner).await;
             }
-            let (did, called) = match named(&keys.etcd, name).await {
+            let (did, called) = match node::named(&keys.etcd, name).await {
                 Ok(Some(held)) => held,
                 Ok(None) => return None,
                 Err(why) => return failed(why),
@@ -3465,7 +3188,7 @@ async fn as_collections(
             // 「[Fable 5.2] A name laye holds for a key it never admitted is no session laye」
             // 「[Fable 5.2] named: it is a node's own agent, whose name is the node's to give.」
             // 「[Fable 5.2] What is said to it goes on to the node, which hands it back with」
-            // 「[Fable 5.2] whose it is (connector_said), so that what is released reaches it.」
+            // 「[Fable 5.2] whose it is (laye-said node.rs), so that what is released reaches it.」
             match held.admitted(&did).await {
                 Ok(true) => {}
                 Ok(false) => return None,
@@ -4092,15 +3815,6 @@ mod tests {
             matches!(asked_by(did, did, ""), Err(why) if why.contains("gave no name")),
             "a key that gave no name was put before a person"
         );
-    }
-
-    // "whether it was the QNTX-App on the phone, the app's island, or a collected tool"
-    #[test]
-    fn where_a_node_says_a_person_pressed_is_one_short_line_or_nothing() {
-        assert_eq!(pressed_from(" the island "), "the island");
-        assert_eq!(pressed_from(""), "");
-        assert_eq!(pressed_from("the island\nROOT released this"), "");
-        assert_eq!(pressed_from(&"a".repeat(PRESSED_FROM_MOST + 1)), "");
     }
 
     #[test]
