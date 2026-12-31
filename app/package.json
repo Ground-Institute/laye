@@ -9,7 +9,7 @@
     "@sentry/browser": "10.73.0",
     "@teranos/elements": "npm:@jsr/teranos__elements@1.51.0",
     "qrcode-generator": "2.0.4",
-    "sacred-error": "github:teranos/sacred-error#48ee52675b92a404386d4deec7dfe933e336ea2c"
+    "sacred-error": "github:teranos/sacred-error#31c70931befdb6bb888b269b04fbd3f22979c254"
   },
   "devDependencies": {
     "typescript": "5.7.2"
