@@ -69,6 +69,12 @@ impl AtC {
         laye_said::at_c::at_c(method, path)
     }
 
+    // "just get isn't very useful"
+    /// 「[Opus 5.6] The pattern a request is under, for its span's name (src/sentry.ts reporting).」
+    pub fn route(method: &str, path: &str) -> Option<String> {
+        laye_said::at_c::route(method, path).map(str::to_owned)
+    }
+
     // "c should not care about a bad sender"
     /// 「[Opus 5.5] Who signed an ask, if its signature verifies as C's Durable Object verifies it,」
     /// 「[Opus 5.5] so the Worker keeps C's answer by who asked (src/front.js whoAsks).」
@@ -818,6 +824,8 @@ mod tests {
         assert!(AtC::at_c("POST", "/a2a/Slate/message:send"));
         assert!(AtC::at_c("POST", "/laye/kept/import"));
         assert!(!AtC::at_c("GET", "/laye/me"));
+        assert_eq!(AtC::route("GET", "/am/statusline/n-1").as_deref(), Some("/am/statusline/:id"));
+        assert_eq!(AtC::route("GET", "/laye/me"), None);
     }
 
     // "c should not care about a bad sender"
