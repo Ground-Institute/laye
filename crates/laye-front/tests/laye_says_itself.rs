@@ -53,8 +53,13 @@ async fn qntx_saying(says: Value) -> SocketAddr {
 
 /// Where QNTX would be, and never is.
 async fn nowhere() -> SocketAddr {
-    let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    held.local_addr().unwrap()
+    // 「[Opus 5.6] The port stays taken and nobody listens on it: given back, the next laye a test starts gets it,」
+    // 「[Opus 5.6] and answers there as if it were QNTX.」
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let at = held.local_addr().unwrap();
+    std::mem::forget(held);
+    at
 }
 
 fn dir(name: &str) -> PathBuf {

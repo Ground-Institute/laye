@@ -9,8 +9,7 @@
 
 use serde_json::{Value, json};
 
-/// Where a key's document is served.
-pub const PATH: &str = "/.well-known/did.json";
+pub use laye_said::itself::{PATH, document};
 
 /// The extension on laye's card that names the node behind it.
 pub const IN_FRONT_OF_URI: &str =
@@ -20,22 +19,6 @@ pub const IN_FRONT_OF_URI: &str =
 /// (QNTX server/a2a_card.go nodeExtensionURI).
 const QNTX_NODE_URI: &str =
     "https://github.com/teranos/QNTX/blob/main/docs/adr/ADR-039-sigils.md#the-node-extension-v1";
-
-/// laye's DID document: its key, and nothing else.
-pub fn document(did: &str) -> Value {
-    let key = format!("{did}#{}", did.trim_start_matches("did:key:"));
-    json!({
-        "@context": "https://www.w3.org/ns/did/v1",
-        "id": did,
-        "verificationMethod": [{
-            "id": key,
-            "type": "Ed25519VerificationKey2020",
-            "controller": did,
-            "publicKeyMultibase": did.trim_start_matches("did:key:"),
-        }],
-        "authentication": [key],
-    })
-}
 
 /// The node laye stands in front of: its key, as laye was given it, and its
 /// name and origin as the node's own card says them. What the node did not

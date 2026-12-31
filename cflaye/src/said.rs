@@ -100,7 +100,7 @@ pub enum Answer {
 }
 
 impl Answer {
-    fn failed(status: u16, error: Error) -> Self {
+    pub fn failed(status: u16, error: Error) -> Self {
         Self::Failed(status, Box::new(error))
     }
 }
@@ -382,27 +382,6 @@ fn presented(jti: &str) -> Answer {
     )
 }
 
-/// 「[Opus 5.5] The agent holding a name: its DID and the name as it holds it.」
-async fn named<S: Store>(kept: &S, name: &str) -> Result<Option<(String, String)>, String> {
-    let name = name.replace("%20", " ");
-    let Some(kv) = kept
-        .get(&format!("/names/{}", name.to_ascii_lowercase()))
-        .await?
-    else {
-        return Ok(None);
-    };
-    let held: Value = serde_json::from_slice(&kv.value)
-        .map_err(|e| format!("the name {name} does not read: {e}"))?;
-    Ok(held.get("did").and_then(Value::as_str).map(|did| {
-        let called = held
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(&name)
-            .to_string();
-        (did.to_string(), called)
-    }))
-}
-
 /// 「[Opus 5.5] A context for what is said without one: a UUID, as A2A writes one.」
 fn new_context() -> String {
     let hex = jwt::fresh_jti();
@@ -680,7 +659,8 @@ pub async fn deliver_own_due<S: Store>(held: &Collections<'_, S>, now: u64) -> D
         let Some(goes) = one.next_goes().filter(|goes| now <= goes + LATE_AT_MOST) else {
             continue;
         };
-        let next = match between(held, &one.from_did, &one.did).await {
+        let whose = if one.handed { Ok(None) } else { between(held, &one.from_did, &one.did).await };
+        let next = match whose {
             Ok(Some(_)) => continue,
             Ok(None) if now < goes => goes,
             Ok(None) => match held.deliver_if_due(&one, now).await {
@@ -709,7 +689,7 @@ pub async fn deliver_own_due<S: Store>(held: &Collections<'_, S>, now: u64) -> D
 const LATE_AT_MOST: u64 = 24 * 3600;
 
 /// 「[Opus 5.6] Seconds until what did not go is tried again.」
-const TRIED_AGAIN: u64 = 60;
+pub const TRIED_AGAIN: u64 = 60;
 
 /// 「[Opus 5.6] How many collections went, why any did not, and when the next one goes.」
 #[derive(Debug, Default)]
@@ -725,7 +705,7 @@ pub async fn kept_because<S: Store>(
     name: &str,
     subject: &str,
 ) -> Result<Option<&'static str>, String> {
-    match named(held.kept, name).await? {
+    match laye_said::node::named(held.kept, name).await? {
         Some((did, _)) => between(held, subject, &did).await,
         None => Ok(None),
     }
@@ -822,7 +802,7 @@ pub async fn answer<S: Store, N: Store>(
         }
         Asked::Send { name } | Asked::SendAlone { name } => {
             let alone = matches!(asked, Asked::SendAlone { .. });
-            let (did, called) = match named(held.kept, name).await {
+            let (did, called) = match laye_said::node::named(held.kept, name).await {
                 Ok(Some(named)) => named,
                 Ok(None) => return Answer::HandOn,
                 Err(why) => return failed(why),
