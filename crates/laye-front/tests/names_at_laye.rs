@@ -21,6 +21,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response};
@@ -342,6 +344,46 @@ async fn one_alder_amongst_every_laye_on_one_etcd() {
     assert_eq!(name(on_k.addr, &alder, "Alder").await.0, 200);
 }
 
+// "Every person participant,"
+// "has their own network/cluster of named agents"
+// "kept by the same laye, (like `lgi`)"
+/// 「[Opus 5.6] What an agent signs when it is let in is kept in etcd with who let it in, and another line than」
+/// 「[Opus 5.6] that one lets nobody in.」
+#[tokio::test(flavor = "multi_thread")]
+async fn the_line_an_agent_is_let_in_with_is_kept() {
+    // 「[Opus 5.6] BOB is read of ROBERT by ROBERT, as laye-said has it too (names.rs).」
+    const AGREED: &str = "glhAtHoQMHuF5B3lWrnyVjukwYDCzP4FRi0smk7evL3ZjA97scryyWYmO38YN9h8zOdEGJEeBUyWu6NecHN4pbseAqJhaEg0Ae0B7QETcXN1Y2FuL2RsZ0AxLjAuMC1yYy4xp2NhdWR4OGRpZDprZXk6ejZNa285aFRnZ013alNURWFKYVBVZkU2dHFjeTJ4dlU2Qm5OcTNlM284cVZCaXlIY2NtZGUvcmVhZGNleHD2Y2lzc3g4ZGlkOmtleTp6Nk1rdlJYTlljRTdNTWR1eW5XVGdlS2JEYVQxaWlqRFNDOHBacVhaYzhySFByZjJjcG9sgGNzdWJ4OGRpZDprZXk6ejZNa3ZSWE5ZY0U3TU1kdXluV1RnZUtiRGFUMWlpakRTQzhwWnFYWmM4ckhQcmYyZW5vbmNlTAcHBwcHBwcHBwcHBw==";
+    let etcd = etcd("line").await;
+    let bob = laye_me::Keypair::ed25519_from_bytes([2; 32]).unwrap();
+    let robert = laye_me::Keypair::ed25519_from_bytes([3; 32]).unwrap();
+    let qntx = free_addr().await;
+    let (front, _f) = laye_front::start(
+        config(qntx, &scratch("line"), &etcd.at, vec![did(&bob)]),
+        laye_me::fresh(),
+    )
+    .await
+    .unwrap();
+    let let_in = async |ucan: &str| {
+        let ucan = ucan.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+        let form = format!("did={}&label=Robert&ucan={ucan}", did(&robert).replace(':', "%3A"));
+        post(front.addr, "/auth/admit", &signed(&bob), "application/x-www-form-urlencoded", &form).await.unwrap()
+    };
+    let (status, why) = let_in("AAAA").await;
+    assert_eq!(status, 400, "{why}");
+    assert!(why.contains("is not the line an agent is let in with"), "{why}");
+    let (status, why) = let_in(AGREED).await;
+    assert_eq!(status, 200, "{why}");
+
+    let at = etcd.at.trim_start_matches("http://").parse().unwrap();
+    let key = B64.encode(format!("/admitted/{}", did(&robert)));
+    let (_, kept) = post(at, "/v3/kv/range", "", "application/json", &format!(r#"{{"key":"{key}"}}"#)).await.unwrap();
+    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let kept = B64.decode(kept["kvs"][0]["value"].as_str().unwrap()).unwrap();
+    let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    assert_eq!(kept["ucan"], AGREED);
+    assert_eq!(kept["by"], did(&bob));
+}
+
 /// A session that takes another name lets go of the one it held.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_left_is_free_for_another() {
@@ -609,8 +651,7 @@ async fn gateway(
 }
 
 fn b64(s: &str) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(s)
+    B64.encode(s)
 }
 
 /// With etcd's authentication enabled and laye asking as a user whose role

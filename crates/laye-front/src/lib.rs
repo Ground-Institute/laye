@@ -2635,7 +2635,7 @@ async fn at_names(
         let asked = issuer::form(&String::from_utf8_lossy(&body));
         let field = |name: &str| asked.get(name).map_or("", |v| v.trim());
         names
-            .admit(&signer, field("did"), field("label"), now())
+            .admit(&signer, field("did"), field("label"), field("ucan"), now())
             .await
     } else {
         #[derive(Deserialize)]
