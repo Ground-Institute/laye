@@ -132,6 +132,7 @@ mod tests {
                 "laye.ground.institute/api/laye/collected/*",
                 "laye.ground.institute/auth/admit*",
                 "laye.ground.institute/i/name*",
+                "laye.ground.institute/laye/asked*",
                 "laye.ground.institute/laye/collected*",
                 "laye.ground.institute/laye/door/home*",
                 "laye.ground.institute/laye/door/send*",
