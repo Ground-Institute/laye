@@ -22,15 +22,19 @@ use hyper::Request;
 use hyper_util::rt::TokioIo;
 use laye_front::{Config, Governed};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 /// What `ground laye json` writes for laye.ground.institute.
 const GROUND_SAYS: &str =
     r#"{"url":"https://laye.ground.institute","org":"Ground-Institute","administrator":"teranos"}"#;
 
 async fn nowhere() -> SocketAddr {
-    let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    held.local_addr().unwrap()
+    // 「[Opus 5.6] The port stays taken and nobody listens on it: given back, the next laye a test starts gets it,」
+    // 「[Opus 5.6] and answers there as if it were QNTX.」
+    let held = tokio::net::TcpSocket::new_v4().unwrap();
+    held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let at = held.local_addr().unwrap();
+    std::mem::forget(held);
+    at
 }
 
 fn dir(name: &str) -> PathBuf {

@@ -55,7 +55,7 @@ function token(k: Key, more: object): string {
 
 const signed = (k: Key) => `Signed ${token(k, { sub: k.did, aud: `https://${LAYE}`, exp: Math.floor(Date.now() / 1000) + 60 })}`;
 
-const [itself, signsIn, person, slate, alder] = [fresh(), fresh(), fresh(), fresh(), fresh()];
+const [itself, signsIn, person, slate, alder, node] = [fresh(), fresh(), fresh(), fresh(), fresh(), fresh()];
 const session = `Bearer ${token(signsIn, { sub: "alice", route: "github:1", label: "ROOT", aud: "laye person" })}`;
 
 // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
@@ -76,7 +76,20 @@ const rns = Bun.serve({
   },
 });
 
-const vars = { RNS: `http://localhost:${rns.port}`, RNS_PHONE: "operator", ADMINISTRATOR: "one", LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}`, OWN_NAME: OWN, ALSO_NAMED: ALSO, OPERATOR: "github:1", SIGNED_AT_TOO: `${OWN},${ALSO}` };
+// "i see, first of all, that should be me, and second of all, LGI also should get one, but it should be it's own namespace"
+// 「[Opus 5.6] The person's own node: what it was handed back, and by whom.」
+const handedBack: { path: string; by: string; aud: string[]; said: any }[] = [];
+const nodeAt = Bun.serve({
+  port: 0,
+  async fetch(request) {
+    const { iss, aud } = JSON.parse(Buffer.from((request.headers.get("Authorization") ?? "..").split(".")[1] ?? "", "base64url").toString() || "{}");
+    handedBack.push({ path: new URL(request.url).pathname, by: iss, aud, said: await request.json() });
+    // 「[Opus 5.6] Once it does not take it: it is handed again.」
+    return handedBack.length === 1 ? new Response("the node starts", { status: 503 }) : Response.json({ task: "t" });
+  },
+});
+
+const vars = { NODES: `${node.did}=http://localhost:${nodeAt.port}`, RNS: `http://localhost:${rns.port}`, RNS_PHONE: "operator", ADMINISTRATOR: "one", LAYE, KEEPS_OWN: "yes", WAIT_SECONDS: String(WAIT), ADMITTERS: person.did, SESSIONS_FROM: signsIn.did, C_KEY: itself.kept, PASSKEYS_OF: LAYE, PASSKEYS_AT: `https://${LAYE}`, OWN_NAME: OWN, ALSO_NAMED: ALSO, OPERATOR: "github:1", SIGNED_AT_TOO: `${OWN},${ALSO}` };
 const root = join(import.meta.dir, "..");
 const dir = mkdtempSync(join(tmpdir(), "own-"));
 // 「[Opus 5.6] As cflaye/wrangler.jsonc says it, but for what a laye is told itself.」
@@ -181,6 +194,7 @@ async function sessionsAtItsOwnName(): Promise<void> {
   const asked = await at("a question it was never asked, the laye behind not there", "/laye/asked/a1", by(slate), 502);
   if (!asked.includes(`${LAYE} was asked, and did not answer`)) throw new Error("who did not answer is not named");
   await asksThePerson(at, by);
+  await itsNodeHands(at, by);
   const also = await fetch(`http://localhost:${PORT}/am/statusline?format=json&at=${Date.now()}`, { headers: { Host: ALSO, Authorization: by(slate, ALSO) } });
   if (!(await also.json<{ not_answered?: unknown[] }>()).not_answered) throw new Error(`at ${ALSO}, C's other name, Slate is not answered whole`);
   const signsIn = await fetch(`http://localhost:${PORT}/laye/door/home?door=x`, { headers: { Host: ALSO }, redirect: "manual" });
@@ -192,6 +206,44 @@ async function sessionsAtItsOwnName(): Promise<void> {
 async function soon(what: string, is: () => boolean | Promise<boolean>, within = 10_000): Promise<void> {
   for (const until = Date.now() + within; Date.now() < until; await Bun.sleep(50)) if (await is()) return;
   throw new Error(`${what}: not within ${within} ms; the phone was asked ${heard.map((one) => one.method).join(", ")}`);
+}
+
+async function itsNodeHands(at: At, by: (k: Key, aud?: string) => string): Promise<void> {
+  if (JSON.parse(await at("its own key, asked by the node", "/.well-known/did.json", "", 200)).id !== itself.did) throw new Error("C says another key than its own");
+  const [did, from_did] = [fresh().did, fresh().did];
+  const hands = (what: string, path: string, body: object, want = 200, signs = by(node)) => at(`the node ${what}`, `/laye/collected/${path}`, signs, want, JSON.stringify(body)).then(JSON.parse);
+  const says = (says: string, more: object = {}) => ({ to: "Slate", from_did, from: "Alice", says, context: "", ...more });
+  await hands("hands what another laye is to take", "said", says("for another"), 401, by(node, LAYE));
+  await hands("nobody named hands something", "said", says("a stranger's"), 403, by(alder));
+  await hands("names somebody nobody is", "said", says("to nobody", { to: "Nobodyhere" }), 404);
+
+  let since = Date.now();
+  const first = (await hands("hands what claude.ai said to Slate", "said", says("said at claude.ai"))).task;
+  await onTheWatch("what claude.ai said", since, (list) => waiting(list).includes("said at claude.ai"));
+  const asks = { person: "github:1" };
+  const seen = await hands("asks what waits for the person", "for", asks);
+  if (!waiting(seen).includes("said at claude.ai")) throw new Error("the person is not shown it through their node");
+  if (waiting(await hands("asks for somebody else", "for", { person: "github:2" })).length !== 0) throw new Error("somebody else is shown it");
+  await hands("lets it go for somebody else", "for/release", { person: "github:2", to: slate.did }, 403);
+  await hands("lets it go for the person", "for/release", { ...asks, from: "the island", to: slate.did });
+  const row = JSON.parse(await at("Slate reads its row", `/am/statusline?format=json&at=${Date.now()}`, by(slate), 200)).items;
+  if (!JSON.stringify(row).includes("said at claude.ai")) throw new Error("what claude.ai said is not on Slate's row");
+  if ((await hands("asks after its Task", "task", { id: first.id, to: "Slate" })).id !== first.id) throw new Error("its Task is another");
+  await hands("asks after a Task of nobody's", "task", { id: "none", to: "Slate" }, 404);
+
+  const toItsAgent = (await hands("hands what is for its own agent", "said", says("for the node's own", { to: "Root", to_did: did, person: "github:1", node: true, node_name: "Q" }))).task;
+  await hands("lets that go", "for/release", { ...asks, to: did });
+  await soon("it is handed back to the node, again where it was not taken", () => handedBack.length === 2, 90_000);
+  const back = handedBack[1];
+  if (back?.path !== "/auth/laye/delivered" || back.by !== itself.did || !back.aud.includes(node.did) || back.said.did !== did || !back.said.says.includes("for the node's own")) throw new Error(`the node was handed ${JSON.stringify(back)}`);
+  await hands("says how the turn ended", "turned", { tasks: back.said.tasks, state: "TASK_STATE_COMPLETED", says: "done so" });
+  if (!JSON.stringify(await hands("asks what became of it", "task", { id: toItsAgent.id, to: "Root" })).includes("done so")) throw new Error("what the agent answered is not on its Task");
+
+  since = Date.now();
+  await hands("hands what nobody lets go", "said", says("left alone"));
+  since = await onTheWatch("what was left alone waits", since, (list) => waiting(list).includes("left alone"));
+  await onTheWatch("and goes by itself", since, (list) => !waiting(list).includes("left alone"), (WAIT + 10) * 1000);
+  console.log("what claude.ai said through the person's own node is kept, shown, let go and handed back by their own laye alone");
 }
 
 type At = (what: string, path: string, authorization: string, want: number, body?: string) => Promise<string>;

@@ -18,6 +18,7 @@ use worker::{
 };
 
 mod kept;
+mod node;
 mod phone;
 mod said;
 
@@ -52,6 +53,8 @@ const PASSKEYS_AT: &str = "PASSKEYS_AT";
 const OWN_NAME: &str = "OWN_NAME";
 /// 「[Opus 5.6] Who operates it, as another laye shows them.」
 const OPERATOR: &str = "OPERATOR";
+/// 「[Opus 5.6] The other names it goes by (src/front.ts itsName).」
+const ALSO_NAMED: &str = "ALSO_NAMED";
 
 /// 「[Opus 5.6] Where a press was made, as the laye that holds the phone says it: the island.」
 const PRESSED_ON: &str = "x-laye-pressed-on";
@@ -576,6 +579,38 @@ impl Peer {
         Response::from_websocket(pair.client)
     }
 
+    /// 「[Opus 5.6] What the person's own node hands this laye (src/node.rs).」
+    async fn handed(&self, req: &mut Request, hands: laye_said::node::Hands<'_>) -> Result<Response> {
+        let own = match self.own() {
+            Ok(own) => own,
+            Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+        };
+        let kept = kept::Kept(kept::InStorage(self.state.storage()));
+        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let authorization = req.headers().get("Authorization")?;
+        let signed = match said::signer(&kept, authorization.as_deref(), &node::own_names(&self.env), now).await {
+            Ok(Some(signed)) => signed,
+            Ok(None) => return failure(401, said::made(401, "nothing was taken", "a node signs what it hands this laye")),
+            Err(refused) => return answered(refused),
+        };
+        let body = req.bytes().await?;
+        let held = laye_said::collected::Collections {
+            kept: &kept,
+            laye: &own.did,
+        };
+        let operator = self.env.var(OPERATOR).map(|who| who.to_string()).unwrap_or_default();
+        let answer = node::answer(&held, &node::Nodes::of(&self.env), &signed.subject, &operator, hands, &body, now).await;
+        if matches!(answer, said::Answer::Said(..)) {
+            if let Err(refused) = said::took(&kept, &signed, now).await {
+                return answered(refused);
+            }
+            if !matches!(hands, laye_said::node::Hands::Task | laye_said::node::Hands::For(None)) {
+                self.changed(&held, now).await;
+            }
+        }
+        answered(answer)
+    }
+
     fn keeps_own(&self) -> bool {
         self.env.var(KEEPS_OWN).is_ok_and(|v| v.to_string() == "yes")
     }
@@ -599,6 +634,15 @@ impl Peer {
         }
         if due.gone > 0 {
             self.tell_watchers(held).await;
+        }
+        let back = node::hand_back(held.kept, &node::Nodes::of(&self.env), &self.own().map_err(|e| e.to_string())?, now).await;
+        for why in &back {
+            console_error!("what was let go for a node's agent was not handed to it: {why}");
+        }
+        if !back.is_empty() {
+            kept::InStorage(self.state.storage())
+                .wakes_by((now + said::TRIED_AGAIN).saturating_mul(1000))
+                .await?;
         }
         match due.next {
             Some(at) => kept::InStorage(self.state.storage()).wakes_by(at.saturating_mul(1000)).await,
@@ -859,6 +903,19 @@ impl DurableObject for Peer {
             let mut resp = failure(404, said::made(404, "this laye has no answer", nobody_has))?;
             resp.headers_mut().set(HANDS_ON, "1")?;
             return Ok(resp);
+        }
+        if self.keeps_own()
+            && let Some(hands) = laye_said::node::hands(&method, &path)
+        {
+            return self.handed(&mut req, hands).await;
+        }
+        // "The Node should state their own name right?"
+        // 「[Opus 5.6] A node takes back only what the laye it hands to signed, by the key that laye says here.」
+        if self.keeps_own() && method == "GET" && path == laye_said::itself::PATH {
+            return match self.own() {
+                Ok(own) => Response::from_json(&laye_said::itself::document(&own.did)),
+                Err(why) => failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+            };
         }
         if req.path() == "/peer" {
             let peer = match self.own() {
