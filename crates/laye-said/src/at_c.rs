@@ -46,6 +46,15 @@ pub fn at_c(method: &str, path: &str) -> bool {
         .any(|(m, pattern)| *m == method && matches(pattern, path))
 }
 
+// "just get isn't very useful"
+/// 「[Opus 5.6] The pattern above a request is under, which names its span. None for what is not C's to」
+/// 「[Opus 5.6] answer first.」
+pub fn route(method: &str, path: &str) -> Option<&'static str> {
+    AT_C.iter()
+        .find(|(m, pattern)| *m == method && matches(pattern, path))
+        .map(|(_, pattern)| *pattern)
+}
+
 fn matches(pattern: &str, path: &str) -> bool {
     let want: Vec<&str> = pattern.split('/').collect();
     let got: Vec<&str> = path.split('/').collect();
@@ -114,6 +123,15 @@ mod tests {
         assert!(!at_c("POST", "/laye/collected/burn"));
         assert!(!at_c("GET", "/laye/me"));
         assert!(!at_c("GET", "/"));
+    }
+
+    #[test]
+    fn a_request_is_named_by_its_pattern_and_never_by_what_it_carries() {
+        assert_eq!(route("GET", "/am/statusline"), Some("/am/statusline"));
+        assert_eq!(route("GET", "/am/statusline/n-1"), Some("/am/statusline/:id"));
+        assert_eq!(route("GET", "/a2a/Slate/tasks/01a1"), Some("/a2a/:name/tasks/:id"));
+        assert_eq!(route("POST", "/am/statusline"), None);
+        assert_eq!(route("GET", "/laye/me"), None);
     }
 
     #[test]

@@ -1,3 +1,5 @@
+import type { Answered } from "sacred-error/cloudflare";
+
 // "laye owns identity, laye owns login, laye owns A2A"
 // "laye needs to keep being there when qntx is down"
 // "ok, so i want C to be the one"
@@ -219,6 +221,23 @@ export function onTheRow(behind: Row | null, atC: Row | null): Row & { items: un
 // 「[Opus 5.5] Whether the row is asked as JSON, the only way news is read off it.」
 export function rowAsJson(url: URL, method: string): boolean {
   return method === "GET" && url.pathname === "/am/statusline" && url.searchParams.get("format") === "json";
+}
+
+// "Yeah, so like 200, that's not very interesting. Yeah, gets the same rule as the other two."
+// 「[Opus 5.6] Whether a request ended as it always does, and so is not sent as spans: a ground asking for its」
+// 「[Opus 5.6] row or an item on it, answered 200 within ROUTINE_WITHIN. One of those in a thousand is sent all」
+// 「[Opus 5.6] the same. One refused, failed or slow is always sent. QNTX has the same rule for what its peers」
+// 「[Opus 5.6] ask (server/accesslog.go RoutineSpan).」
+//
+// 「[Opus 5.6] Asked through two layes, one ask is three request spans, a fetch and about ten storage spans:」
+// 「[Opus 5.6] some 15,000 request spans and most of 69,000 storage spans in a day (2026-12-31).」
+export const ROUTINE_WITHIN = 1_000;
+
+export function routine({ trace, method, path, status, failed, took }: Answered): boolean {
+  if (method !== "GET" || status !== 200 || failed || took >= ROUTINE_WITHIN) return false;
+  if (!path || !/^\/am\/statusline(\/[^/]+)?$/.test(path)) return false;
+  // 「[Opus 5.6] By the trace's id, so each laye a request goes through says the same of it.」
+  return parseInt(trace.slice(-8), 16) >= 2 ** 32 / 1000;
 }
 
 // "so comms stay online, even when working on a QNTX heavily"

@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { administers, whyNot, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
+import { administers, whyNot, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, routine, rowAsJson } from "./front";
 import type { Asks, Collected, Row } from "./front";
 
 // "C will still be my C,"
@@ -52,7 +52,7 @@ type Env = {
 };
 
 // "no, im saying, it sits next to it, as a 2nd dsn, and we still send to sentry if we cant send to the node"
-const reporting = (env: Env) => ({ node: sentAs(env.NODE, env.NAME), dsn: env.SENTRY_DSN, environment: `${env.NAME}-stack`, traces: 1.0, logs: true });
+const reporting = (env: Env) => ({ node: sentAs(env.NODE, env.NAME), dsn: env.SENTRY_DSN, environment: `${env.NAME}-stack`, traces: 1.0, logs: true, route: (method: string, path: string) => AtC.route(method, path), routine });
 
 // 「[Opus 5.5] A DSN names who sends as its key: the node keeps its errors under its name.」
 function sentAs(dsn: string | undefined, key: string): string | undefined {

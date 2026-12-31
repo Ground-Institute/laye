@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { administers, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
+import { administers, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps, routine, ROUTINE_WITHIN } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -128,6 +128,31 @@ test("what C left on the row stands after the row's own", () => {
   assert.equal(rowAsJson(at("https://laye.ground.institute/am/statusline?format=json"), "GET"), true);
   assert.equal(rowAsJson(at("https://laye.ground.institute/am/statusline?format=tmux"), "GET"), false);
   assert.equal(rowAsJson(at("https://laye.ground.institute/am/statusline/n-1"), "GET"), false);
+});
+
+// "the refusals you want to keep, right? You don't want to lose the refusals."
+test("a statusline answered as always is sent once in a thousand; one refused, failed or slow always is", () => {
+  const usual = { trace: "f".repeat(32), method: "GET", path: "/am/statusline", status: 200, failed: false, took: 150 };
+  assert.equal(routine(usual), true);
+  assert.equal(routine({ ...usual, path: "/am/statusline/n-1" }), true);
+  assert.equal(routine({ ...usual, took: ROUTINE_WITHIN - 1 }), true);
+  const sent = {
+    slow: { took: ROUTINE_WITHIN },
+    refused: { status: 401, failed: true },
+    "not found": { status: 404, failed: true },
+    failed: { status: 503, failed: true },
+    "thrown before it was answered": { status: undefined, failed: true },
+    "said, not asked": { method: "POST", path: "/am/statusline/n-1" },
+    "what waits": { path: "/laye/collected" },
+    "a path under an item": { path: "/am/statusline/n-1/more" },
+    "a path that begins alike": { path: "/am/statuslines" },
+    "one in a thousand": { trace: "f".repeat(24) + "00000000" },
+  };
+  for (const [why, how] of Object.entries(sent)) assert.equal(routine({ ...usual, ...how }), false, why);
+
+  let one = 0;
+  for (let i = 0; i < 100_000; i++) if (!routine({ ...usual, trace: crypto.randomUUID().replaceAll("-", "") })) one++;
+  assert.ok(one > 40 && one < 170, `${one} of 100,000 were sent, 100 are expected`);
 });
 
 test("a C that is told no name for laye hands nothing on", () => {
