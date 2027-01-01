@@ -37,7 +37,7 @@ pub fn listening(
     })
 }
 
-/// The did:key a keypair is, which an ed25519 one is.
+/// 「[Opus 5.6] The did:key a keypair is, which an ed25519 one is.」
 pub fn did_of(keypair: &Keypair) -> Result<String> {
     let ed25519 = keypair
         .public()
