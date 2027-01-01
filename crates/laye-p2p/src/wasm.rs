@@ -40,8 +40,8 @@ struct BootConfig {
     binding_signers: Vec<String>,
 }
 
-/// Parse the configured signers. A malformed entry is a host misconfiguration,
-/// not a reason to refuse init: it is told, and trusts nobody.
+/// 「[Opus 5.6] Parse the configured signers. A malformed entry is a host misconfiguration,」
+/// 「[Opus 5.6] not a reason to refuse init: it is told, and trusts nobody.」
 fn parse_binding_signers(hexes: &[String]) -> Vec<[u8; 32]> {
     let mut keys = Vec::new();
     for entry in hexes {
