@@ -29,8 +29,8 @@ const SIGNED: &str = "signed";
 
 /// laye's card, as served from `origin`: signed by `key`, which `did` names.
 /// `in_front_of` is the node laye stands in front of, as
-/// [`crate::itself::in_front_of`] says it; `reaches`, whether what laye asks
-/// answers it.
+/// 「[Opus 5.6] [`crate::itself::in_front_of`] says it; `reaches`, whether what laye asks」
+/// 「[Opus 5.6] answers it.」
 pub fn card(
     origin: &str,
     did: &str,
