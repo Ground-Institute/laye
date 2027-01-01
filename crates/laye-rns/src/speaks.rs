@@ -802,9 +802,13 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
             if !persons.contains_key(did) {
                 first = true;
                 let person = held.person_of_agent(did).await;
+                // 「[Fable 5.2] Whose it is not being known is why what it says does not come up on a phone: it is」
+                // 「[Fable 5.2] reported as what failed, where this laye reports, and not only said to a log.」
                 if let Err(why) = &person {
-                    self.service.says(&format!(
-                        "whose {did} is, for what it says to be on a phone: {why}"
+                    self.service.reported(&made(
+                        500,
+                        format!("whose {did} is was not known, so what it says is not put on a phone"),
+                        why.clone(),
                     ));
                 }
                 persons.insert(did.to_string(), person.ok());
