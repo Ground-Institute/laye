@@ -41,7 +41,7 @@ fn log_of(data: &Path) -> PathBuf {
 }
 
 impl Running {
-    /// What it said last, in its own words.
+    /// 「[Opus 5.6] What it said last, in its own words.」
     pub fn said(&self) -> String {
         let said = std::fs::read_to_string(log_of(&self.data)).unwrap_or_else(|e| format!("what it said was not read: {e}"));
         let lines: Vec<&str> = said.lines().collect();
