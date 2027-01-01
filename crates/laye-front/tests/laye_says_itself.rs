@@ -176,4 +176,10 @@ async fn with_the_node_down_laye_s_card_says_why_the_node_is_unnamed() {
             .contains("did not answer"),
         "{node}"
     );
+
+    // "connectivity is state btw."
+    let again = asked(front.addr, "/.well-known/agent-card.json").await;
+    let reaches = again["capabilities"]["extensions"][0]["params"]["reaches"][0].clone();
+    assert_eq!((&reaches["what"], &reaches["state"]), (&json!("QNTX"), &json!("down")), "{reaches}");
+    assert_eq!(reaches["error_id"], node["error_id"], "what is down is one Error, by the id it was shown under");
 }

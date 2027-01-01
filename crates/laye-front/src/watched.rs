@@ -83,7 +83,7 @@ pub(crate) fn watch(inner: Arc<Inner>, person: String, level: String) -> Pushed 
             let (_, whole) = crate::collected_for(&held, &person, &level).await;
             let whole = whole.to_string();
             if whole != last {
-                if tx.send(event(&whole)).await.is_err() {
+                if tx.send(event(&whole)).await.err().is_some() {
                     return;
                 }
                 last = whole;
@@ -91,7 +91,7 @@ pub(crate) fn watch(inner: Arc<Inner>, person: String, level: String) -> Pushed 
             let mut body = match watching {
                 Ok(body) => body,
                 Err(why) => {
-                    eprintln!("laye-front: what is collected is not watched: {why}");
+                    why.pass("what is collected is not watched").tell();
                     fresh = true;
                     tokio::select! {
                         () = tokio::time::sleep(AGAIN) => continue,
@@ -119,7 +119,7 @@ pub(crate) fn watch(inner: Arc<Inner>, person: String, level: String) -> Pushed 
                         _ => break,
                     },
                     () = tokio::time::sleep(QUIET) => {
-                        if tx.send(Bytes::from_static(b": quiet\n\n")).await.is_err() {
+                        if tx.send(Bytes::from_static(b": quiet\n\n")).await.err().is_some() {
                             return;
                         }
                     }

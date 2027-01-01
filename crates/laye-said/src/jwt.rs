@@ -2,6 +2,7 @@
 //! EdDSA by the key its issuer's did:key names. The same shape ground signs
 //! with and QNTX reads (server/auth/signed.go).
 
+use crate::{Result, asked_wrong};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use laye_me::Keypair;
@@ -31,7 +32,7 @@ fn is_zero(n: &u64) -> bool {
 }
 
 /// A JWT names its audience as one string or a list of them.
-fn one_or_many<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+fn one_or_many<'de, D: Deserializer<'de>>(d: D) -> core::result::Result<Vec<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Aud {
@@ -60,8 +61,10 @@ pub enum JwtError {
     Sign(String),
 }
 
+type Read<T> = core::result::Result<T, JwtError>;
+
 /// A JWT signed by `key`, saying `claims`.
-pub fn sign(key: &Keypair, claims: &Claims) -> Result<String, JwtError> {
+pub fn sign(key: &Keypair, claims: &Claims) -> Read<String> {
     let payload =
         serde_json::to_vec(claims).map_err(|e| JwtError::Unreadable("claims", e.to_string()))?;
     let input = format!("{}.{}", B64.encode(HEADER), B64.encode(payload));
@@ -73,7 +76,7 @@ pub fn sign(key: &Keypair, claims: &Claims) -> Result<String, JwtError> {
 
 /// The claims of a JWT whose signature is its issuer's. Nothing else is
 /// checked here: whom it is for, and until when, are the reader's to ask.
-pub fn read(token: &str) -> Result<Claims, JwtError> {
+pub fn read(token: &str) -> Read<Claims> {
     let mut parts = token.split('.');
     let (Some(header), Some(payload), Some(signature), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -115,7 +118,7 @@ fn signature_len(token: &str) -> usize {
     token.rfind('.').map(|at| token.len() - at).unwrap_or(0)
 }
 
-fn decode<T: for<'de> Deserialize<'de>>(what: &'static str, part: &str) -> Result<T, JwtError> {
+fn decode<T: for<'de> Deserialize<'de>>(what: &'static str, part: &str) -> Read<T> {
     let bytes = B64
         .decode(part)
         .map_err(|e| JwtError::Unreadable(what, e.to_string()))?;
@@ -130,26 +133,26 @@ pub const MAX_LIFE: u64 = 300;
 /// 「[Opus 5.5] no longer than MAX_LIFE, with a jti of 16 bytes in hex. Whether its jti was」
 /// 「[Opus 5.5] presented before is the reader's to keep and ask: laye-front keeps it in」
 /// 「[Opus 5.5] memory, C in its Durable Object.」
-pub fn signer(token: &str, origins: &[String], now: u64) -> Result<Claims, String> {
-    let claims = read(token).map_err(|e| crate::governance::say("the-signature-does-not-verify", &[("error", &e.to_string())]))?;
+pub fn signer(token: &str, origins: &[String], now: u64) -> Result<Claims> {
+    let claims = read(token).map_err(|e| asked_wrong(crate::governance::say("the-signature-does-not-verify", &[("error", &e.to_string())])))?;
     if claims.sub != claims.iss {
-        return Err(crate::governance::say(
+        return Err(asked_wrong(crate::governance::say(
             "not-as-itself",
             &[("signer", &claims.iss), ("other", &claims.sub)],
-        ));
+        )));
     }
     if !claims.aud.iter().any(|aud| origins.contains(aud)) {
-        return Err(crate::governance::say("the-signature-is-for-and-this-is", &[("aud", &format!("{:?}", claims.aud)), ("origins", &format!("{:?}", origins))]));
+        return Err(asked_wrong(crate::governance::say("the-signature-is-for-and-this-is", &[("aud", &format!("{:?}", claims.aud)), ("origins", &format!("{:?}", origins))])));
     }
     if claims.exp <= now {
-        return Err(crate::governance::say("the-signature-ended-at", &[("exp", &claims.exp.to_string())]));
+        return Err(asked_wrong(crate::governance::say("the-signature-ended-at", &[("exp", &claims.exp.to_string())])));
     }
     if claims.exp > now + MAX_LIFE {
-        return Err(crate::governance::say("the-signature-lasts-past-the-seconds-one", &[("max-life", &MAX_LIFE.to_string())]));
+        return Err(asked_wrong(crate::governance::say("the-signature-lasts-past-the-seconds-one", &[("max-life", &MAX_LIFE.to_string())])));
     }
     let id_ok = claims.jti.len() == 32 && claims.jti.bytes().all(|b| b.is_ascii_hexdigit());
     if !id_ok {
-        return Err(crate::governance::say("the-signatures-jti-is-not-16-bytes", &[("jti", &format!("{:?}", claims.jti))]));
+        return Err(asked_wrong(crate::governance::say("the-signatures-jti-is-not-16-bytes", &[("jti", &format!("{:?}", claims.jti))])));
     }
     Ok(claims)
 }

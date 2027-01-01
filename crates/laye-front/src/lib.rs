@@ -21,6 +21,8 @@ pub mod carried;
 // 「[Opus 5.5] signature a request carries: laye-said's, kept in etcd here and in C's」
 // 「[Opus 5.5] Durable Object there.」
 pub use laye_said::{collected, devices, jwt, names, wire};
+use laye_said::reached::Reached;
+use laye_said::{Result, broke, told};
 use laye_said::node;
 mod connectors;
 pub mod door;
@@ -164,7 +166,7 @@ impl NamesAt {
     fn etcd(
         &self,
         client: Client<HttpConnector, Full<Bytes>>,
-    ) -> Result<etcd::Etcd, Box<sacred_error::Error>> {
+    ) -> Result<etcd::Etcd> {
         let Some(user) = &self.etcd_user else {
             return Ok(etcd::Etcd::new(&self.etcd, client));
         };
@@ -228,6 +230,8 @@ struct Inner {
     key: Keypair,
     did: String,
     client: Client<HttpConnector, Full<Bytes>>,
+    /// "connectivity is state btw."
+    qntx: Reached,
     /// QNTX over HTTP/2 without TLS, for what arrived in HTTP/2: gRPC.
     h2c: Client<HttpConnector, Full<Bytes>>,
     /// Signatures presented, by id, until they expire: each is spent once.
@@ -249,14 +253,51 @@ struct Inner {
     rns: Option<asks_the_phone::Rns>,
 }
 
+impl Inner {
+    // "connectivity is state btw."
+    // "it means everything should be inspectable, the thing should not be a black box,"
+    /// 「[Opus 5.6] Whether each thing laye asks answers, since when, and the id of the Error where it does not.」
+    fn reaches(&self) -> serde_json::Value {
+        let all = [
+            Some(&self.qntx),
+            self.names.as_ref().map(|names| &names.kept.reached),
+            self.c.as_ref().map(c_first::C::reached),
+            self.carrier.as_ref().map(carried::Carrier::reached),
+            self.rns.as_ref().map(|rns| &rns.at.reached),
+        ];
+        all.into_iter().flatten().map(Reached::as_json).collect()
+    }
+
+    /// 「[Opus 5.6] QNTX, asked. While it does not answer, each ask fails with the one Error of that.」
+    pub(crate) async fn ask_qntx(
+        &self,
+        by: &Client<HttpConnector, Full<Bytes>>,
+        req: Request<Full<Bytes>>,
+    ) -> Result<Response<hyper::body::Incoming>> {
+        match by.request(req).await {
+            Ok(resp) => {
+                self.qntx.answered(now());
+                Ok(resp)
+            }
+            Err(e) => Err(self.qntx.silent(now(), broke(format!("QNTX did not answer: {}", laye_said::whole(&e))))),
+        }
+    }
+}
+
+/// 「[Opus 5.6] What was answered, as words. Words that did not arrive are told, and are none.」
+pub(crate) async fn words_of(resp: Response<hyper::body::Incoming>) -> String {
+    let status = resp.status();
+    let body = resp.into_body().collect().await;
+    laye_said::told(body.map_err(|e| broke(format!("what was answered with {status} did not arrive whole: {e}"))))
+        .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
+        .unwrap_or_default()
+}
+
 /// laye, listening in front of QNTX. The handle runs it; abort it to stop.
-pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()>), Box<Error>> {
-    let did = laye_peer::did_of(&key)
-        .ok_or_else(|| laye_peer::error("key", "laye's key is not an ed25519 key", ""))?;
+pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()>)> {
+    let did = laye_peer::did_of(&key)?;
     let held = load(&config.held_at)?;
-    let invited = invitations::Invitations::load(&config.invitations_at).map_err(|why| {
-        laye_peer::error("invitations", "the invitations laye keeps do not read", why)
-    })?;
+    let invited = invitations::Invitations::load(&config.invitations_at).map_err(|why| why.pass("the invitations laye keeps do not read"))?;
     let listener = TcpListener::bind(config.listen).await.map_err(|e| {
         laye_peer::error(
             "listen",
@@ -291,14 +332,13 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         _ => None,
     };
     let web = config.web.clone().or_else(|| {
-        std::env::current_exe()
-            .ok()
+        told(std::env::current_exe().map_err(|e| broke(format!("laye does not know where it is: {e}"))))
             .and_then(|exe| Some(exe.parent()?.parent()?.join("share/laye/web")))
     });
     let c = match config.c.as_deref() {
         Some(origin) => Some(
             c_first::C::new(origin)
-                .map_err(|why| laye_peer::error("c", "laye does not reach C", why))?,
+                .map_err(|why| why.pass("laye does not reach C"))?,
         ),
         None => None,
     };
@@ -306,14 +346,14 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         Some(at) => Some(
             carried::Carrier::new(at, &key)
                 .await
-                .map_err(|why| laye_peer::error("nats", "laye does not reach NATS", why))?,
+                .map_err(|why| why.pass("laye does not reach NATS"))?,
         ),
         None => None,
     };
     let rns = match config.rns.clone() {
         Some(at) => Some(
             asks_the_phone::Rns::new(at)
-                .map_err(|why| laye_peer::error("rns", "laye does not reach RNS", why))?,
+                .map_err(|why| why.pass("laye does not reach RNS"))?,
         ),
         None => None,
     };
@@ -331,6 +371,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         key,
         did: did.clone(),
         client,
+        qntx: Reached::new("QNTX"),
         names,
         h2c: Client::builder(TokioExecutor::new())
             .http2_only(true)
@@ -374,9 +415,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                 && let Some(keys) = &inner.passkeys
             {
                 for why in hand_to_node(&inner, &keys.etcd).await {
-                    eprintln!(
-                        "laye-front: what was released for QNTX's agent was not handed to QNTX: {why}"
-                    );
+                    lasts(why.pass("what was released for QNTX's agent was not handed to QNTX"));
                 }
             }
             if ticks.is_multiple_of(5)
@@ -408,19 +447,19 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     None => held.deliver_due(now()).await,
                 };
                 for why in undelivered {
-                    eprintln!("laye-front: what was collected and due was not delivered: {why}");
+                    lasts(why.pass("what was collected and due was not delivered"));
                 }
                 // 「[Opus 5.6] Until it was done whole, once: every row written since has its end.」
                 if !old_rows_end {
                     let (given, failed) = old_rows::end(&keys.etcd, &inner.did, now()).await;
-                    eprintln!("laye-front: {given} rows from before rows had an end were given one");
+                    println!("laye-front: {given} rows from before rows had an end were given one");
                     old_rows_end = failed.is_empty();
                     for why in failed {
-                        eprintln!("laye-front: a row from before rows had an end: {why}");
+                        lasts(why.pass("a row from before rows had an end"));
                     }
                 }
                 for why in connectors::sweep(&keys.etcd, now()).await {
-                    eprintln!("laye-front: a connector's ended code or token was not swept: {why}");
+                    lasts(why.pass("a connector's ended code or token was not swept"));
                 }
             }
         }
@@ -436,7 +475,7 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
             let stream = match listener.accept().await {
                 Ok((stream, _)) => stream,
                 Err(e) => {
-                    eprintln!("laye-front: a connection was not accepted: {e}");
+                    lasts(broke(format!("a connection was not accepted: {e}")));
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
@@ -459,7 +498,8 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
                     .serve_connection_with_upgrades(TokioIo::new(stream), service)
                     .await
                 {
-                    eprintln!("laye-front: a connection ended: {e}");
+                    // 「[Opus 5.6] Whoever connects decides how it ends: the same end over and over is one.」
+                    lasts(broke(format!("a connection ended: {e}")));
                 }
             });
         }
@@ -476,10 +516,8 @@ impl Drop for AbortOnDrop {
 }
 
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    told(SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| broke(format!("the clock is before 1970: {e}"))))
+        .map_or(0, |d| d.as_secs())
 }
 
 fn laye_of(inner: &Inner) -> issuer::Laye<'_> {
@@ -501,7 +539,7 @@ fn host_of(parts: &hyper::http::request::Parts) -> &str {
     parts
         .headers
         .get(hyper::header::HOST)
-        .and_then(|h| h.to_str().ok())
+        .and_then(in_words)
         .unwrap_or_default()
 }
 
@@ -514,20 +552,20 @@ fn named_by(origin: &str, host: &str) -> bool {
 // "laye decides who a person is, by one id"
 /// 「[Opus 5.5] Who a request's session cookie is, at this laye: their one id, and the route」
 /// 「[Opus 5.5] they came in by.」
-fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who, String> {
+fn session_asking(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who> {
     let token = parts
         .headers
         .get_all(hyper::header::COOKIE)
         .iter()
-        .filter_map(|v| v.to_str().ok())
+        .filter_map(in_words)
         .flat_map(|v| v.split(';'))
         .find_map(|c| {
             c.trim()
                 .strip_prefix(passkeys::SESSION_COOKIE)
                 .and_then(|rest| rest.strip_prefix('='))
         })
-        .ok_or(laye_said::governance::say("no-persons-session-is-presented", &[]))?;
-    laye_said::sessions::of_any(&signs_here(inner), |laye| laye_said::sessions::who(token, laye, now()))
+        .ok_or_else(|| broke(laye_said::governance::say("no-persons-session-is-presented", &[])))?;
+    laye_said::sessions::of_any(&signs_here(inner), token, |laye| laye_said::sessions::who(token, laye, now()))
 }
 
 // "and users and login"
@@ -544,27 +582,24 @@ fn cookie_of<'a>(parts: &'a hyper::http::request::Parts, name: &str) -> Option<&
         .headers
         .get_all(hyper::header::COOKIE)
         .iter()
-        .filter_map(|v| v.to_str().ok())
+        .filter_map(in_words)
         .flat_map(|v| v.split(';'))
         .find_map(|c| c.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
 /// The person what is collected is shown to and acted on for: their passkey
 /// session, or the session mycelia's door collected for them.
-fn collecting_for(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who, String> {
+fn collecting_for(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Who> {
     let bearer = parts
         .headers
         .get(hyper::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+        .and_then(in_words)
         .and_then(|v| v.strip_prefix("Bearer "));
     // A bearer is mycelia's door ticket, or the session laye's app holds and
     // its island presents (APP_SESSION).
     match bearer {
-        Some(token) => laye_said::sessions::of_any(&signs_here(inner), |laye| {
-            laye_said::sessions::door_who(token.trim(), laye, now()).or_else(|door| {
-                laye_said::sessions::who(token.trim(), laye, now())
-                    .map_err(|session| format!("{door}; {session}"))
-            })
+        Some(token) => laye_said::sessions::of_any(&signs_here(inner), token.trim(), |laye| {
+            laye_said::sessions::bears(token.trim(), laye, now())
         }),
         None => session_asking(inner, parts),
     }
@@ -617,9 +652,10 @@ async fn as_person(
         APP_SESSION if post => {
             let (_, person, level) = match laye_of(inner).proven(body) {
                 Ok(proven) => proven,
-                Err((status, _, text)) => {
+                Err(refusal) => {
+                    let (status, _, text) = refusal.said();
                     return Some(json(
-                        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                        code(status),
                         text,
                     ));
                 }
@@ -645,17 +681,13 @@ async fn as_person(
                     }),
                     session: Some(token),
                 },
-                Err(why) => passkeys::Answer {
-                    status: 500,
-                    body: serde_json::json!({ "error": laye_said::governance::say("the-session-was-not-signed", &[("error", &why.to_string())]) }),
-                    session: None,
-                },
+                Err(why) => passkeys::refused(500, why.pass("the session was not signed")),
             }
         }
         "/laye/challenge" if get => {
             let (status, _, text) = laye_of(inner).challenge();
             return Some(json(
-                StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                code(status),
                 text,
             ));
         }
@@ -678,11 +710,7 @@ async fn as_person(
                     session: None,
                 }
             }
-            Err(why) => passkeys::Answer {
-                status: 401,
-                body: serde_json::json!({ "error": why }),
-                session: None,
-            },
+            Err(why) => passkeys::refused(401, why),
         },
         // 「[Fable 5.2] Where the list and the routes of the User ground names differ, to a」
         // 「[Fable 5.2] root in their passkey session: what is to be the same before a laye's」
@@ -708,11 +736,7 @@ async fn as_person(
                 body: serde_json::json!({ "error": laye_said::governance::say("who-is-root-is-said-to-a", &[]) }),
                 session: None,
             },
-            Err(why) => passkeys::Answer {
-                status: 401,
-                body: serde_json::json!({ "error": why }),
-                session: None,
-            },
+            Err(why) => passkeys::refused(401, why),
         },
         // "it means  person would have to be unique in laye as well"
         // 「[Fable 5.2] The person signed in says the name they go by at laye, once.」
@@ -732,11 +756,7 @@ async fn as_person(
                                 session: None,
                             }
                         }
-                        Err((status, why)) => passkeys::Answer {
-                            status,
-                            body: serde_json::json!({ "error": why }),
-                            session: None,
-                        },
+                        Err((status, why)) => passkeys::refused(status, why),
                     },
                     Err(e) => passkeys::Answer {
                         status: 400,
@@ -745,20 +765,12 @@ async fn as_person(
                     },
                 }
             }
-            Err(why) => passkeys::Answer {
-                status: 401,
-                body: serde_json::json!({ "error": why }),
-                session: None,
-            },
+            Err(why) => passkeys::refused(401, why),
         },
         "/laye/passkey/enrol/begin" if post => match serde_json::from_slice::<door::Login>(body) {
             Ok(login) => match laye_of(inner).first_half(&login) {
                 Ok(first) => keys.enrol_begin(first, shown_in(body), now()),
-                Err((status, why)) => passkeys::Answer {
-                    status,
-                    body: serde_json::json!({ "error": why }),
-                    session: None,
-                },
+                Err((status, why)) => passkeys::refused(status, why),
             },
             Err(e) => passkeys::Answer {
                 status: 400,
@@ -818,12 +830,7 @@ async fn as_person(
                 ..
             } = match session_asking(inner, parts) {
                 Ok(who) => who,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
+                Err(why) => return Some(not(401, why)),
             };
             let devices = devices_of(inner, keys);
             let (status, body) = if path == "/laye/device/shown" && get {
@@ -864,12 +871,7 @@ async fn as_person(
             let door = query.get("door").map_or("", String::as_str);
             let ticket = match laye_said::door::open(&inner.key, &laye_said::door::mycelias(), door, now()) {
                 Ok(ticket) => ticket,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
+                Err(why) => return Some(not(401, why)),
             };
             let mut resp = said(StatusCode::FOUND, "");
             let headers = resp.headers_mut();
@@ -877,20 +879,13 @@ async fn as_person(
                 hyper::header::LOCATION,
                 hyper::header::HeaderValue::from_static(laye_said::door::PAGE),
             );
-            if let Ok(cookie) = hyper::header::HeaderValue::from_str(&door_cookie(Some(&ticket))) {
-                headers.insert(hyper::header::SET_COOKIE, cookie);
-            }
+            with_header(&mut resp, hyper::header::SET_COOKIE, &door_cookie(Some(&ticket)));
             return Some(resp);
         }
         "/laye/door/send" if post => {
             let who = match session_asking(inner, parts) {
                 Ok(who) => who,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
+                Err(why) => return Some(not(401, why)),
             };
             let ticket = cookie_of(parts, laye_said::door::COOKIE).unwrap_or_default();
             let (status, body) =
@@ -906,12 +901,10 @@ async fn as_person(
                 .await
                 {
                     Ok(to) => (200, serde_json::json!({ "to": to })),
-                    Err((status, why)) => (status, serde_json::json!({ "error": why })),
+                    Err((status, why)) => (status, laye_said::Words::of(status, why).json()),
                 };
             let mut resp = json(code(status), body.to_string());
-            if let Ok(cookie) = hyper::header::HeaderValue::from_str(&door_cookie(None)) {
-                resp.headers_mut().insert(hyper::header::SET_COOKIE, cookie);
-            }
+            with_header(&mut resp, hyper::header::SET_COOKIE, &door_cookie(None));
             return Some(resp);
         }
         "/laye/door/home/result" if get => {
@@ -934,7 +927,7 @@ async fn as_person(
                         }),
                     )
                 }
-                Err((status, why)) => (status, serde_json::json!({ "error": why })),
+                Err((status, why)) => (status, laye_said::Words::of(status, why).json()),
             };
             return Some(json(code(status), body.to_string()));
         }
@@ -957,12 +950,7 @@ async fn as_person(
                 .unwrap_or_default();
             let who = match collecting_for(inner, parts) {
                 Ok(who) => who,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
+                Err(why) => return Some(not(401, why)),
             };
             let held = collected::Collections {
                 kept: &keys.etcd,
@@ -981,12 +969,7 @@ async fn as_person(
         _ if get && path.starts_with(APP_ASKED) => {
             let who = match collecting_for(inner, parts) {
                 Ok(who) => who,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
+                Err(why) => return Some(not(401, why)),
             };
             let Some((did, id)) = path
                 .get(APP_ASKED.len()..)
@@ -1032,36 +1015,16 @@ async fn as_person(
             let who = match collecting_for(inner, parts) {
                 Ok(who) => who,
                 Err(why) => {
-                    let failure = made(
-                        401,
-                        "a press on the island carries no session laye admits".into(),
-                        why,
-                    );
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        answer_of(&failure).to_string(),
-                    ));
+                    let failure = why.pass("a press on the island carries no session laye admits");
+                    return Some(json(StatusCode::UNAUTHORIZED, answer_of(401, failure).to_string()));
                 }
             };
             let (surface, act, asked) = match island::action(body) {
                 Ok(read) => read,
-                Err((surface, why)) => {
-                    let failure = made(
-                        400,
-                        format!(
-                            "a press on {} is no press laye said",
-                            if surface.is_empty() {
-                                "the island"
-                            } else {
-                                &surface
-                            }
-                        ),
-                        why,
-                    );
-                    return Some(json(
-                        StatusCode::BAD_REQUEST,
-                        answer_of(&failure).to_string(),
-                    ));
+                Err(island::NoPress { surface, why }) => {
+                    let on = if surface.is_empty() { "the island" } else { &surface };
+                    let failure = why.pass(format!("a press on {on} is no press laye said"));
+                    return Some(json(StatusCode::BAD_REQUEST, answer_of(400, failure).to_string()));
                 }
             };
             let held = collected::Collections {
@@ -1094,7 +1057,7 @@ async fn as_person(
                     who.route
                 ),
             );
-            return Some(json(code(status), answer_of(&failure).to_string()));
+            return Some(json(code(status), answer_of(status, failure).to_string()));
         }
         // "only RNS is allowed to own this capability, not laye itself"
         //
@@ -1113,12 +1076,7 @@ async fn as_person(
             // no key does either.
             let who = match collecting_for(inner, parts) {
                 Ok(who) => who,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
+                Err(why) => return Some(not(401, why)),
             };
             let held = collected::Collections {
                 kept: &keys.etcd,
@@ -1138,33 +1096,24 @@ async fn as_person(
             // only with a binding that is theirs, signed by a key laye trusts.
             let Who { route: person, .. } = match session_asking(inner, parts) {
                 Ok(who) => who,
-                Err(why) => {
-                    return Some(json(
-                        StatusCode::UNAUTHORIZED,
-                        serde_json::json!({ "error": why }).to_string(),
-                    ));
-                }
+                Err(why) => return Some(not(401, why)),
             };
             let (status, words) = shown_by(inner, keys, &person, body).await;
             return Some(json(code(status), words.to_string()));
         }
         "/laye/passkey/out" if post => {
             let mut resp = json(StatusCode::OK, "{}");
-            if let Ok(cookie) = hyper::header::HeaderValue::from_str(&session_cookie(None)) {
-                resp.headers_mut().insert(hyper::header::SET_COOKIE, cookie);
-            }
+            with_header(&mut resp, hyper::header::SET_COOKIE, &session_cookie(None));
             return Some(resp);
         }
         _ => return None,
     };
     let mut resp = json(
-        StatusCode::from_u16(answered.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        code(answered.status),
         answered.body.to_string(),
     );
-    if let Some(token) = answered.session
-        && let Ok(cookie) = hyper::header::HeaderValue::from_str(&session_cookie(Some(&token)))
-    {
-        resp.headers_mut().insert(hyper::header::SET_COOKIE, cookie);
+    if let Some(token) = answered.session {
+        with_header(&mut resp, hyper::header::SET_COOKIE, &session_cookie(Some(&token)));
     }
     Some(resp)
 }
@@ -1177,13 +1126,13 @@ async fn collected_for(
 ) -> (u16, serde_json::Value) {
     let seen = match held.shown_to(person, level).await {
         Ok(seen) => seen,
-        Err(why) => return (503, serde_json::json!({ "error": why })),
+        Err(why) => return (503, laye_said::Words::of(503, why).json()),
     };
     (200, serde_json::json!({ "collected": seen }))
 }
 
 /// 「[Opus 5.5] laye's signature for one request to the node whose did:key is `did`.」
-fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
+fn signed_for(inner: &Inner, did: &str) -> Result<String> {
     let t = now();
     jwt::sign(
         &inner.key,
@@ -1199,7 +1148,7 @@ fn signed_for(inner: &Inner, did: &str) -> Result<String, String> {
         },
     )
     .map(|signed| format!("Signed {signed}"))
-    .map_err(|e| e.to_string())
+    .map_err(|e| broke(e.to_string()))
 }
 
 /// 「[Fable 5.2] What was released is handed to NATS; what NATS did not take is handed again.」
@@ -1210,11 +1159,9 @@ async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
             kept: etcd,
             laye: &inner.did,
         };
-        let passed = carrier.pass(&held, now, |what| eprintln!("laye-front: {what}")).await;
+        let passed = carrier.pass(&held, now, |what| println!("laye-front: {what}")).await;
         // 「[Opus 5.6] The log is read by nobody until something is looked for in it.」
-        for why in passed.anew {
-            sacred_error::report::shown(&made(500, laye_said::governance::say("not-carried", &[]), why));
-        }
+        drop(passed);
     }
 }
 
@@ -1224,15 +1171,19 @@ async fn carry(inner: &Inner, etcd: &etcd::Etcd) {
 /// which runs it as the agent's turn; once QNTX took it, it is gone from the
 /// news. What QNTX did not take stays, and is handed again. Why each one was
 /// not handed.
-async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
+async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<Error> {
     let all = match etcd.under(collected::NEWS).await {
         Ok(all) => all,
         Err(why) => return vec![why],
     };
     let mut failed = Vec::new();
     for (key, kv) in all {
-        let Ok(news) = serde_json::from_slice::<collected::News>(&kv.value) else {
-            continue;
+        let news: collected::News = match laye_said::kept_as(&key, &kv.value) {
+            Ok(news) => news,
+            Err(why) => {
+                failed.push(why);
+                continue;
+            }
         };
         if !news.node {
             continue;
@@ -1245,10 +1196,10 @@ async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
             match inner.config.pack_at.get(&news.node_did) {
                 Some(origin) => (origin.as_str(), news.node_did.as_str()),
                 None => {
-                    failed.push(format!(
+                    failed.push(broke(format!(
                         "{}: laye.toml says nowhere {} is reached (pack_at), so what was released for its agent stays",
                         news.to, news.node_did
-                    ));
+                    )));
                     continue;
                 }
             }
@@ -1263,46 +1214,41 @@ async fn hand_to_node(inner: &Inner, etcd: &etcd::Etcd) -> Vec<String> {
         let body = serde_json::json!({
             "did": news.did, "to": news.to, "from": news.from, "says": news.note, "tasks": news.tasks,
         });
-        let Ok(req) = Request::post(format!("{origin}{}", node::DELIVERED_TO_NODE))
+        let req = match Request::post(format!("{origin}{}", node::DELIVERED_TO_NODE))
             .header(hyper::header::AUTHORIZATION, signed)
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body.to_string())))
-        else {
-            failed.push(format!("the delivery to {} was not made", news.to));
-            continue;
-        };
-        let resp = match inner.client.request(req).await {
-            Ok(resp) => resp,
+        {
+            Ok(req) => req,
             Err(e) => {
-                failed.push(format!("{}: QNTX at {origin} did not answer: {e}", news.to));
+                failed.push(broke(format!("the delivery to {} was not made: {e}", news.to)));
+                continue;
+            }
+        };
+        let asked = if origin == inner.config.qntx {
+            inner.ask_qntx(&inner.client, req).await
+        } else {
+            let silent = |e| broke(format!("QNTX at {origin} did not answer: {}", laye_said::whole(&e)));
+            inner.client.request(req).await.map_err(silent)
+        };
+        let resp = match asked {
+            Ok(resp) => resp,
+            Err(why) => {
+                failed.push(why.pass(format!("what was released for {} stays", news.to)));
                 continue;
             }
         };
         let status = resp.status();
-        let answered = resp
-            .into_body()
-            .collect()
-            .await
-            .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
-            .unwrap_or_default();
+        let answered = words_of(resp).await;
         if !status.is_success() {
-            failed.push(format!(
-                "{}: QNTX at {origin} answered {status} {answered}",
-                news.to
-            ));
+            failed.push(HERE.receive(&format!("QNTX at {origin} {}", node::DELIVERED_TO_NODE), &answered).pass(format!("{}: QNTX at {origin} answered {status}", news.to)));
             continue;
         }
         if let Err(why) = etcd.txn(&[], vec![etcd::Op::Delete(key.clone())]).await {
-            failed.push(format!(
-                "{} was handed to QNTX and {key} stays: {why}",
-                news.to
-            ));
+            failed.push(why.pass(format!("{} was handed to QNTX and {key} stays", news.to)));
             continue;
         }
-        eprintln!(
-            "laye-front: what was released for {} is handed to QNTX: {answered}",
-            news.to
-        );
+        println!("laye-front: what was released for {} is handed to QNTX: {answered}", news.to);
     }
     failed
 }
@@ -1331,11 +1277,11 @@ async fn reach_approved(
     ids: &[String],
     person: &str,
     by: &str,
-) -> Result<(), (u16, Error)> {
+) -> laye_said::Refusable<()> {
     let all = held
         .all()
         .await
-        .map_err(|why| (502, made(502, "what waits was not read".into(), why)))?;
+        .map_err(|why| (502, why.pass("what waits was not read")))?;
     for one in all
         .into_iter()
         .filter(|c| c.did == did)
@@ -1379,34 +1325,18 @@ async fn reach_approved(
                 ..Default::default()
             },
         )
-        .map_err(|e| {
-            (
-                500,
-                made(500, "the ask was not signed".into(), e.to_string()),
-            )
-        })?;
+        .map_err(|e| (500, broke(format!("the ask was not signed: {e}"))))?;
         let req = Request::post(format!("{}{path}", inner.config.qntx))
             .header(hyper::header::AUTHORIZATION, format!("Signed {signed}"))
             .header(hyper::header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(asked.to_string())))
             .map_err(|e| (500, made(500, "the ask was not made".into(), e.to_string())))?;
-        let resp = inner.client.request(req).await.map_err(|e| {
-            (
-                502,
-                made(
-                    502,
-                    format!("QNTX did not answer laye's ask to do {line}"),
-                    e.to_string(),
-                ),
-            )
-        })?;
-        let status = resp.status();
-        let answered = resp
-            .into_body()
-            .collect()
+        let resp = inner
+            .ask_qntx(&inner.client, req)
             .await
-            .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
-            .unwrap_or_default();
+            .map_err(|why| (502, why.pass(format!("QNTX did not answer laye's ask to do {line}"))))?;
+        let status = resp.status();
+        let answered = words_of(resp).await;
         if !approved_is_done(path, status) {
             // "it means threaded through"
             // "each step in the thread should only say their thing, nothing more"
@@ -1420,7 +1350,7 @@ async fn reach_approved(
                 ),
             ));
         }
-        eprintln!("laye-front: {by} approved {line} on {peer}, and it is done");
+        println!("laye-front: {by} approved {line} on {peer}, and it is done");
         held.act(
             did,
             None,
@@ -1481,11 +1411,14 @@ fn made(status: u16, title: String, why: String) -> Error {
     HERE.make(what)
 }
 
-/// 「[Opus 5.5] The Error as the answer's body.」
-fn answer_of(failure: &Error) -> serde_json::Value {
-    serde_json::to_value(failure).unwrap_or_else(|e| {
+/// 「[Opus 5.5] The Error as the answer's body.」 「[Opus 5.6] Whole, and told: who it is answered to is known here,」
+/// 「[Opus 5.6] but at 401, where it is said to them alone.」
+fn answer_of(status: u16, failure: Error) -> serde_json::Value {
+    let whole = serde_json::to_value(&failure).unwrap_or_else(|e| {
         serde_json::json!({ "title": failure.title(), "why": format!("{} (the Error did not encode: {e})", failure.why()), "raw": format!("{failure:?}") })
-    })
+    });
+    laye_said::in_front(if status == 401 { 401 } else { 500 }, &failure);
+    whole
 }
 
 /// "it means threaded through"
@@ -1495,11 +1428,6 @@ fn answer_of(failure: &Error) -> serde_json::Value {
 #[track_caller]
 fn received_and_passed(asked: &str, answered: &str, hop: String) -> Error {
     HERE.receive(asked, answered).pass(hop)
-}
-
-/// 「[Opus 5.5] laye's own refusals, made where laye refuses.」
-fn shown(status: u16, title: String) -> (u16, serde_json::Value) {
-    (status, answer_of(&made(status, title, String::new())))
 }
 
 /// 「[Opus 5.5] Whether what the node answered an approve with means it is done. A key」
@@ -1533,27 +1461,27 @@ async fn act_on(
     // 「[Opus 5.5] Whose it is, and who approves at a node, goes by their id. What is said」
     // 「[Opus 5.5] of them names the route they came in by, as it did.」
     let (person, level, by) = (who.person.as_str(), who.level.as_str(), who.route.as_str());
-    let refused = |status: u16, why: String| shown(status, why);
+    let refused = |status: u16, why: Error| (status, answer_of(status, why));
     // 「[Opus 5.5] The press, read as C reads it (laye-said collected::press).」
     let (did, collection, act) = match collected::press(named, body) {
         Ok(pressed) => pressed,
         Err((status, why)) => return refused(status, why),
     };
     if !held.theirs(&did, person, level).await {
-        return refused(403, laye_said::governance::say("what-waits-for-is-not-s-to", &[("did", &did.to_string()), ("route", by)]));
+        return refused(403, broke(laye_said::governance::say("what-waits-for-is-not-s-to", &[("did", &did.to_string()), ("route", by)])));
     }
     // A reach line asked for is written before what waits is released: the
     // asker hears that it was written, or nothing is released.
     if let collected::Act::Release { ids, .. } = &act
         && let Err((status, failure)) = reach_approved(inner, held, &did, ids, person, by).await
     {
-        return (status, answer_of(&failure));
+        return (status, answer_of(status, failure));
     }
     // "in truth there is always the Agent name,  and yes indeed that me a person, and in this case ROOT <-- so listen to it"
     // "and if it was via a live-activity or via ag"
     let let_go = collected::By::pressed(by, level == laye_said::sessions::ROOT, from);
     let on_a_question = matches!(act, collected::Act::Choose { .. } | collected::Act::Next)
-        || held.all().await.is_ok_and(|all| {
+        || laye_said::told(held.all().await).is_some_and(|all| {
             all.iter().any(|c| {
                 c.did == did
                     && collection.as_deref().is_none_or(|id| c.id == id)
@@ -1563,18 +1491,19 @@ async fn act_on(
     let acted = held
         .act(&did, collection.as_deref(), &act, let_go, now())
         .await;
-    if acted.is_ok() && matches!(act, collected::Act::Release { .. }) {
+    let done = acted.as_ref().err().is_none();
+    if done && matches!(act, collected::Act::Release { .. }) {
         carry(inner, held.kept).await;
     }
     // 「[Opus 5.5] A press on a question is answered on the phone at once: its next option, the」
     // 「[Opus 5.5] next question, or nothing left to press.」
-    if on_a_question && acted.is_ok() {
+    if on_a_question && done {
         let at = if from.is_empty() {
             String::new()
         } else {
             format!(", from {from}")
         };
-        eprintln!("laye-front: {by} pressed on a question {did} asks{at}");
+        println!("laye-front: {by} pressed on a question {did} asks{at}");
         changed_now(inner);
     }
     match acted {
@@ -1585,10 +1514,9 @@ async fn act_on(
         // 「[Opus 5.6] 409, seven presses failed on q and nothing said so (2026-12-24 20:09:27).」
         Err(failure) => {
             let status = if failure.severity() == sacred_error::Severity::Error { 500 } else { 409 };
-            eprintln!("laye-front: what {by} asked of what waits for {did} is not done: {}: {}", failure.title(), failure.why());
             (
                 status,
-                answer_of(&failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
+                answer_of(status, failure.pass(format!("laye did what {by} asked of what waits for {did}"))),
             )
         }
     }
@@ -1615,7 +1543,7 @@ async fn shown_for(inner: &Inner, keys: &passkeys::Passkeys, person: &str) -> pa
         Ok(Some(user)) => user.routes(),
         Ok(None) => return shown,
         Err(why) => {
-            eprintln!("laye-front: no User was read for {person}: {why}");
+            why.pass(format!("no User was read for {person}")).tell();
             return shown;
         }
     };
@@ -1625,7 +1553,7 @@ async fn shown_for(inner: &Inner, keys: &passkeys::Passkeys, person: &str) -> pa
             Ok(Some(other)) => other,
             Ok(None) => continue,
             Err(why) => {
-                eprintln!("laye-front: {why}");
+                why.pass("laye goes on without it").tell();
                 continue;
             }
         };
@@ -1642,9 +1570,7 @@ async fn shown_for(inner: &Inner, keys: &passkeys::Passkeys, person: &str) -> pa
 
 /// 「[Opus 5.5] What a person is shown as by the one route that admitted them.」
 async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) -> passkeys::Shown {
-    let mut shown = passkeys::shown_of(&keys.etcd, person)
-        .await
-        .ok()
+    let mut shown = told(passkeys::shown_of(&keys.etcd, person).await)
         .flatten()
         .unwrap_or_default();
     if !shown.name.is_empty() && !shown.picture.is_empty() && !shown.account.is_empty() {
@@ -1675,7 +1601,7 @@ async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) 
         shown.name = shown.account.clone();
     }
     if shown != before
-        && let Ok(value) = serde_json::to_vec(&shown)
+        && let Some(value) = told(laye_said::written("what a person is shown as", &shown))
         && let Err(why) = keys
             .etcd
             .txn(
@@ -1688,16 +1614,16 @@ async fn shown_by_route(inner: &Inner, keys: &passkeys::Passkeys, person: &str) 
             )
             .await
     {
-        eprintln!("laye-front: what {person} is shown as was not kept: {why}");
+        why.pass(format!("what {person} is shown as was not kept")).tell();
     }
     shown
 }
 
 /// The account a person's passkey was made on, as its provider names it.
 async fn account_of(keys: &passkeys::Passkeys, person: &str) -> Option<String> {
-    let all = keys.etcd.under(passkeys::PASSKEYS).await.ok()?;
-    all.iter().find_map(|(_, kv)| {
-        let kept: passkeys::Passkey = serde_json::from_slice(&kv.value).ok()?;
+    let all = told(keys.etcd.under(passkeys::PASSKEYS).await)?;
+    all.iter().find_map(|(at, kv)| {
+        let kept: passkeys::Passkey = told(laye_said::kept_as(at, &kv.value))?;
         let binding = kept.binding.filter(|_| kept.person == person)?;
         Some(binding.claim.handle.unwrap_or(binding.claim.canonical_id))
     })
@@ -1710,10 +1636,10 @@ async fn record_of(
     keys: &passkeys::Passkeys,
     person: &str,
 ) -> Option<serde_json::Value> {
-    let theirs = keys.etcd.under(devices::KEYS).await.ok()?;
+    let theirs = told(keys.etcd.under(devices::KEYS).await)?;
     let mut key = None;
     for (at, kv) in &theirs {
-        let Ok(yes) = serde_json::from_slice::<devices::Yes>(&kv.value) else {
+        let Some(yes) = told(laye_said::kept_as::<devices::Yes>(at, &kv.value)) else {
             continue;
         };
         match laye_said::people::same(&keys.etcd, &yes.person, person).await {
@@ -1722,11 +1648,11 @@ async fn record_of(
                 break;
             }
             Ok(false) => {}
-            Err(why) => eprintln!("laye-front: whether {at} is {person}'s was not read: {why}"),
+            Err(why) => why.pass(format!("whether {at} is {person}'s was not read")).tell(),
         }
     }
     let key = key?;
-    let resp = forward(
+    let asked = forward(
         inner,
         hyper::Version::HTTP_11,
         &hyper::Method::GET,
@@ -1735,19 +1661,21 @@ async fn record_of(
         Some(&key),
         Bytes::new(),
     )
-    .await
-    .ok()?;
+    .await;
+    let resp = told(asked)?;
     if resp.status() != StatusCode::OK {
         return None;
     }
-    let body = resp.into_body().collect().await.ok()?.to_bytes();
-    serde_json::from_slice(&body).ok()
+    let body = resp.into_body().collect().await;
+    let body = told(body.map_err(|e| broke(format!("QNTX's /i/ did not arrive whole: {e}"))))?;
+    told(laye_said::kept_as("QNTX's /i/", &body.to_bytes()))
 }
 
 /// What a person is shown as, when a page sends it beside what it asks.
 fn shown_in(body: &[u8]) -> Option<passkeys::Shown> {
-    let asked: serde_json::Value = serde_json::from_slice(body).ok()?;
-    serde_json::from_value(asked.get("shown")?.clone()).ok()
+    let asked: serde_json::Value = laye_said::theirs(laye_said::kept_as("what was asked", body))?;
+    let shown = serde_json::from_value(asked.get("shown")?.clone());
+    laye_said::theirs(shown.map_err(|e| broke(format!("shown does not read: {e}"))))
 }
 
 /// Keeps what `person` is shown as, from the provider's answer to a ceremony
@@ -1763,25 +1691,28 @@ async fn shown_by(
         binding: laye_me::SignedBinding,
         shown: passkeys::Shown,
     }
-    let refused = |status: u16, why: String| (status, serde_json::json!({ "error": why }));
+    let refused = |status: u16, why: Error| (status, laye_said::Words::of(status, why).json());
     let asked: Asked = match serde_json::from_slice(body) {
         Ok(asked) => asked,
-        Err(e) => return refused(400, laye_said::governance::say("this-is-binding-shown", &[("error", &e.to_string())])),
+        Err(e) => return refused(400, broke(laye_said::governance::say("this-is-binding-shown", &[("error", &e.to_string())]))),
     };
     if asked.binding.claim.canonical_id != person {
-        return refused(403, laye_said::governance::say("the-account-proven-is-not", &[("person", person)]));
+        return refused(403, broke(laye_said::governance::say("the-account-proven-is-not", &[("person", person)])));
     }
-    if asked.binding.verify().is_err()
-        || !inner
-            .config
-            .binding_signers
-            .contains(&door::hex(&asked.binding.signer_pubkey))
+    let not_signed = laye_said::governance::say("the-binding-is-not-signed-by-a", &[]);
+    if let Err(e) = asked.binding.verify() {
+        return refused(403, broke(format!("{not_signed}: {e}")));
+    }
+    if !inner
+        .config
+        .binding_signers
+        .contains(&door::hex(&asked.binding.signer_pubkey))
     {
-        return refused(403, laye_said::governance::say("the-binding-is-not-signed-by-a", &[]));
+        return refused(403, broke(not_signed));
     }
     let value = match serde_json::to_vec(&asked.shown) {
         Ok(value) => value,
-        Err(e) => return refused(500, e.to_string()),
+        Err(e) => return refused(500, broke(format!("what {person} is shown as was not written: {e}"))),
     };
     match keys
         .etcd
@@ -1801,7 +1732,21 @@ async fn shown_by(
 }
 
 fn code(status: u16) -> StatusCode {
-    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+    told(StatusCode::from_u16(status).map_err(|e| broke(format!("{status} is no status: {e}"))))
+        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// 「[Opus 5.6] What a header says. None is one that is no text, as who sent it wrote it.」
+pub(crate) fn in_words(header: &hyper::header::HeaderValue) -> Option<&str> {
+    laye_said::theirs(header.to_str().map_err(|e| broke(format!("a header is no text: {e}"))))
+}
+
+/// 「[Opus 5.6] The value is not said where it is no header: it can be somebody's session.」
+fn with_header(resp: &mut Response<Body>, name: hyper::header::HeaderName, value: &str) {
+    let value = hyper::header::HeaderValue::from_str(value).map_err(|e| broke(format!("{name} was not sent: {e}")));
+    if let Some(value) = told(value) {
+        resp.headers_mut().insert(name, value);
+    }
 }
 
 /// The device flow, at the etcd passkeys are kept in; the person says yes at
@@ -1836,7 +1781,7 @@ async fn user_kept(
             Some(user.id)
         }
         Err(why) => {
-            eprintln!("laye-front: no User was kept for {}: {why}", kept.person);
+            why.pass(format!("no User was kept for {}", kept.person)).tell();
             None
         }
     }
@@ -1864,7 +1809,7 @@ fn going_by_user(
             passkeys::SESSION_LIFE,
         ) {
             Ok(token) => answer.session = Some(token),
-            Err(why) => eprintln!("laye-front: a session by the User {id} was not signed: {why}"),
+            Err(why) => why.pass(format!("a session by the User {id} was not signed")).tell(),
         }
     }
     saying_user(answer, user)
@@ -1888,7 +1833,7 @@ fn saying_user(mut answer: passkeys::Answer, user: Option<String>) -> passkeys::
 /// 「[Fable 5.2] null where laye keeps none. The route is said as it was, so a node that goes」
 /// 「[Fable 5.2] by it is told nothing different. An answer that is no standing token is left.」
 async fn with_user(etcd: &etcd::Etcd, (status, kind, text): issuer::Said) -> issuer::Said {
-    let Ok(mut said) = serde_json::from_str::<serde_json::Value>(&text) else {
+    let Some(mut said) = told(laye_said::kept_as::<serde_json::Value>("laye's own answer of a token", text.as_bytes())) else {
         return (status, kind, text);
     };
     let route = said
@@ -1922,9 +1867,7 @@ async fn roots_read(inner: &Inner) -> bool {
         && let Err(why) =
             users::hold_listed(&keys.etcd, administrator, inner.roots.as_listed()).await
     {
-        eprintln!(
-            "laye-front: a route listed as a root was not written onto the User {administrator}: {why}"
-        );
+        lasts(why.pass(format!("a route listed as a root was not written onto the User {administrator}")));
     }
     match users::routes_of(&keys.etcd, administrator).await {
         Ok(routes) => {
@@ -1932,9 +1875,7 @@ async fn roots_read(inner: &Inner) -> bool {
             true
         }
         Err(why) => {
-            eprintln!(
-                "laye-front: who is root by the User {administrator} was not read, and stands as it was last read: {why}"
-            );
+            lasts(why.pass(format!("who is root by the User {administrator} was not read, and stands as it was last read")));
             false
         }
     }
@@ -1948,7 +1889,7 @@ async fn user_and_name_of(etcd: &etcd::Etcd, person: &str) -> (Option<String>, S
         Ok(Some(user)) => (Some(user.id), user.name),
         Ok(None) => (None, String::new()),
         Err(why) => {
-            eprintln!("laye-front: no User was read for {person}: {why}");
+            why.pass(format!("no User was read for {person}")).tell();
             (None, String::new())
         }
     }
@@ -1960,7 +1901,7 @@ async fn user_of(etcd: &etcd::Etcd, person: &str) -> Option<String> {
     match users::reached(etcd, person).await {
         Ok(user) => user.map(|u| u.id),
         Err(why) => {
-            eprintln!("laye-front: no User was read for {person}: {why}");
+            why.pass(format!("no User was read for {person}")).tell();
             None
         }
     }
@@ -2058,7 +1999,10 @@ fn as_laye(
             // A root's own key, or a root in its passkey session at laye's page.
             let signer = match signer_of(inner, parts) {
                 Ok(Some(signer)) => Some(signer),
-                Ok(None) => session_asking(inner, parts).ok().map(|who| who.route),
+                Ok(None) => match session_asking(inner, parts) {
+                    Ok(who) => Some(who.route),
+                    Err(why) => return Some(answered(issuer::refused(401, "invalid_request", why))),
+                },
                 Err(why) => return Some(said(StatusCode::UNAUTHORIZED, why)),
             };
             match (parts.uri.path(), get, post) {
@@ -2093,7 +2037,7 @@ fn at_laye(inner: &Inner, parts: &hyper::http::request::Parts) -> bool {
     let host = parts
         .headers
         .get(hyper::header::HOST)
-        .and_then(|h| h.to_str().ok())
+        .and_then(in_words)
         .unwrap_or_default();
     inner
         .config
@@ -2104,14 +2048,37 @@ fn at_laye(inner: &Inner, parts: &hyper::http::request::Parts) -> bool {
 
 /// An issuer's answer, as a response.
 fn answered((status, kind, text): issuer::Said) -> Response<Body> {
+    let id = id_in(code(status), text.as_bytes());
     let mut resp = said(
-        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        code(status),
         text,
     );
-    if let Ok(kind) = hyper::header::HeaderValue::from_str(kind) {
-        resp.headers_mut().insert(hyper::header::CONTENT_TYPE, kind);
-    }
+    with_header(&mut resp, hyper::header::CONTENT_TYPE, kind);
+    under(&mut resp, id);
     resp
+}
+
+/// 「[Opus 5.6] The id an answer of laye's own failure says it is found under: it was told as that, and is not told」
+/// 「[Opus 5.6] again as having been answered (`reported`).」
+fn id_in(status: StatusCode, body: &[u8]) -> Option<String> {
+    if !status.is_server_error() {
+        return None;
+    }
+    let said: serde_json::Value = laye_said::theirs(laye_said::kept_as("an answer", body))?;
+    said.get("error_id")?.as_str().map(str::to_string)
+}
+
+fn under(resp: &mut Response<Body>, id: Option<String>) {
+    let Some(id) = id else { return };
+    let id = hyper::header::HeaderValue::from_str(&id).map_err(|e| broke(format!("an Error's id is no header: {e}")));
+    if let Some(id) = told(id) {
+        resp.headers_mut().insert(ERROR_ID, id);
+    }
+}
+
+/// 「[Opus 5.6] The Error of what laye made that is so each time it looks: told as it begins.」
+fn lasts(why: Error) {
+    laye_said::lasting::lasts(why, now());
 }
 
 /// 「[Fable 5.2] Where laye's page asks whether a connector came, by the hash of the code」
@@ -2136,7 +2103,7 @@ async fn as_connectors(
     let etcd = &keys.etcd;
     let get = parts.method == hyper::Method::GET;
     let post = parts.method == hyper::Method::POST;
-    let known = |found: Result<Option<connectors::Client>, String>| match found {
+    let known = |found: Result<Option<connectors::Client>>| match found {
         Ok(found) => found.map(Ok),
         Err(why) => Some(Err(said(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -2158,7 +2125,7 @@ async fn as_connectors(
             struct Journey {
                 authorize: String,
             }
-            let journey = serde_json::from_slice::<Journey>(body).ok()?;
+            let journey = laye_said::theirs(laye_said::kept_as::<Journey>("the login", body))?;
             let asked = issuer::form(&journey.authorize);
             let id = asked.get("client_id").cloned().unwrap_or_default();
             match known(connectors::client(&laye, etcd, &id).await)? {
@@ -2178,7 +2145,7 @@ async fn as_connectors(
             let authorization = parts
                 .headers
                 .get(hyper::header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok());
+                .and_then(in_words);
             let (id, secret) = connectors::presented(authorization, &asked);
             let client = match known(connectors::client(&laye, etcd, &id).await)? {
                 Ok(client) => client,
@@ -2222,11 +2189,11 @@ async fn as_connectors(
 
 /// The key a request is signed by, when it carries a signature: checked as a
 /// session's is. None is a request that carries none.
-fn signer_of(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Option<String>, String> {
+fn signer_of(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Option<String>> {
     match parts
         .headers
         .get(hyper::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+        .and_then(in_words)
         .and_then(|v| v.strip_prefix(SIGNED))
     {
         Some(token) => who_signed(inner, token.trim()).map(Some),
@@ -2239,7 +2206,7 @@ fn signer_of(inner: &Inner, parts: &hyper::http::request::Parts) -> Result<Optio
 /// 「[Opus 5.5] One that carries X-QNTX-Error-Id is the node's answer passed on, and the node keeps it.」
 fn reported(method: &hyper::Method, path: &str, answered: &Response<Body>) {
     let status = answered.status();
-    if !status.is_server_error() || answered.headers().contains_key("x-qntx-error-id") {
+    if !status.is_server_error() || answered.headers().contains_key(ERROR_ID) {
         return;
     }
     let surface = path
@@ -2248,17 +2215,87 @@ fn reported(method: &hyper::Method, path: &str, answered: &Response<Body>) {
         .next()
         .filter(|first| !first.is_empty())
         .unwrap_or("laye");
-    sacred_error::report::shown(&HERE.make(sacred_error::What::new(
+    HERE.make(sacred_error::What::new(
         sacred_error::Severity::Error,
         surface,
         format!("laye answered {status}"),
-        format!("{method} {path}"),
-    )));
+        format!("{method} {}", laye_said::route_of(path)),
+    ))
+    .tell();
 }
 
-fn said(status: StatusCode, words: impl Into<String>) -> Response<Body> {
-    let mut resp = Response::new(whole(words.into()));
+/// 「[Opus 5.6] The id of the Error an answer is, for who asked to look it up by.」
+pub(crate) const ERROR_ID: &str = "x-qntx-error-id";
+
+/// 「[Opus 5.6] What is said to who asked: words, or the Error of why not.」
+pub(crate) enum Says {
+    Words(String),
+    Why(Error),
+    /// 「[Opus 5.6] laye's own words for it, and the Error they are of.」
+    So(String, Error),
+}
+
+impl From<(String, Error)> for Says {
+    fn from((says, why): (String, Error)) -> Self {
+        Self::So(says, why)
+    }
+}
+
+impl From<String> for Says {
+    fn from(words: String) -> Self {
+        Self::Words(words)
+    }
+}
+
+impl From<&str> for Says {
+    fn from(words: &str) -> Self {
+        Self::Words(words.into())
+    }
+}
+
+impl From<Error> for Says {
+    fn from(why: Error) -> Self {
+        Self::Why(why)
+    }
+}
+
+impl Says {
+    pub(crate) fn under(self, status: u16) -> laye_said::Words {
+        match self {
+            Self::Words(says) => laye_said::Words { says, id: None },
+            Self::Why(why) => laye_said::Words::of(status, why),
+            Self::So(says, why) => laye_said::Words::so(status, says, why),
+        }
+    }
+}
+
+fn said(status: StatusCode, words: impl Into<Says>) -> Response<Body> {
+    let said = words.into().under(status.as_u16());
+    let (words, id) = match said.id {
+        Some(id) => (format!("{} ({id})", said.says), Some(id)),
+        None => (said.says, None),
+    };
+    let mut resp = Response::new(whole(words));
     *resp.status_mut() = status;
+    under_its_id(&mut resp, id);
+    resp
+}
+
+pub(crate) fn under_its_id(resp: &mut Response<Body>, id: Option<String>) {
+    let Some(id) = id else {
+        return;
+    };
+    let id = hyper::header::HeaderValue::from_str(&id).map_err(|e| broke(format!("{id:?} is no header: {e}")));
+    if let Some(id) = laye_said::told(id) {
+        resp.headers_mut().insert(ERROR_ID, id);
+    }
+}
+
+/// 「[Opus 5.6] The same, as JSON.」
+fn not(status: u16, why: Error) -> Response<Body> {
+    let said = laye_said::Words::of(status, why);
+    let mut resp = json(code(status), said.json().to_string());
+    under_its_id(&mut resp, said.id);
     resp
 }
 
@@ -2278,10 +2315,7 @@ fn watch_collected(
     let Who { person, level, .. } = match collecting_for(inner, parts) {
         Ok(who) => who,
         Err(why) => {
-            return Some(json(
-                StatusCode::UNAUTHORIZED,
-                serde_json::json!({ "error": why }).to_string(),
-            ));
+            return Some(not(401, why));
         }
     };
     let mut resp = Response::new(watched::watch(inner.clone(), person, level).boxed());
@@ -2389,6 +2423,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
             &inner.did,
             &inner.key,
             in_front_of,
+            inner.reaches(),
         ) {
             Ok(card) => json(StatusCode::OK, card),
             Err(why) => said(
@@ -2415,7 +2450,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
     let presented = parts
         .headers
         .get(hyper::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+        .and_then(in_words)
         .and_then(|v| v.strip_prefix(SIGNED))
         .map(str::trim);
     let subject = match presented {
@@ -2534,7 +2569,7 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
                             .insert(hyper::header::WWW_AUTHENTICATE, told);
                     }
                     Err(e) => {
-                        eprintln!("laye-front: {told} is no header, and the node's own stands: {e}")
+                        broke(format!("{told} is no header, and the node's own stands: {e}")).tell()
                     }
                 }
             }
@@ -2546,11 +2581,11 @@ async fn answer(inner: &Arc<Inner>, mut req: Request<hyper::body::Incoming>) -> 
                 .flatten();
             match (subject, send) {
                 (Some(subject), Some(send)) => keep(inner, path, headers, subject, &body, &send),
-                _ if is_grpc(&parts) => unavailable_over_grpc(&why),
-                _ => said(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", &why.to_string())]),
-                ),
+                _ if is_grpc(&parts) => unavailable_over_grpc(why),
+                _ => {
+                    let says = laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", why.title())]);
+                    said(StatusCode::SERVICE_UNAVAILABLE, (says, why))
+                }
             }
         }
     }
@@ -2581,7 +2616,7 @@ async fn at_names(
         Err(why) => return said(StatusCode::UNAUTHORIZED, why),
     };
     let path = parts.uri.path();
-    let (status, words) = if path == ADMIT_PATH {
+    let answer = if path == ADMIT_PATH {
         let asked = issuer::form(&String::from_utf8_lossy(&body));
         let field = |name: &str| asked.get(name).map_or("", |v| v.trim());
         names
@@ -2600,12 +2635,13 @@ async fn at_names(
                     .name(&signer, &asked.name, asked.given.as_deref(), now())
                     .await
             }
-            Err(e) => (
+            Err(e) => Err((
                 400,
-                laye_said::governance::say("a-name-is-asked-for-as-name", &[("error", &e.to_string())]),
-            ),
+                broke(laye_said::governance::say("a-name-is-asked-for-as-name", &[("error", &e.to_string())])),
+            )),
         }
     };
+    let status = answer.as_ref().map_or_else(|(status, _)| *status, |_| 200);
     // An admission laye already holds (409) is told too: it may have been made
     // at another laye on the same etcd, and this QNTX not told of it.
     if status == 200 || (status == 409 && path == ADMIT_PATH) {
@@ -2616,14 +2652,12 @@ async fn at_names(
             subject: signer,
         };
         if let Err(why) = hold(inner, told) {
-            eprintln!("laye-front: QNTX will not be told of {path}: {why}");
+            why.pass(format!("QNTX will not be told of {path}")).tell();
         }
     }
-    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    if status == StatusCode::OK {
-        json(status, words)
-    } else {
-        said(status, words)
+    match answer {
+        Ok(words) => json(StatusCode::OK, words),
+        Err((status, why)) => said(code(status), why),
     }
 }
 
@@ -2640,7 +2674,7 @@ async fn asked_of_c(
     let signed = parts
         .headers
         .get(hyper::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+        .and_then(in_words)
         .is_some_and(|v| v.starts_with(SIGNED));
     if !signed
         || !c_first::asked_of_c(&parts.method, path)
@@ -2656,7 +2690,7 @@ async fn asked_of_c(
         Ok(Some(answered)) => answered,
         Ok(None) => return None,
         Err(why) => {
-            eprintln!("laye-front: C was not asked {path}, laye answers it: {why}");
+            why.pass(format!("C was not asked {path}, laye answers it")).tell();
             return None;
         }
     };
@@ -2670,19 +2704,17 @@ async fn asked_of_c(
                     subject,
                 };
                 if let Err(why) = hold(inner, told) {
-                    eprintln!("laye-front: QNTX will not be told of {path}: {why}");
+                    why.pass(format!("QNTX will not be told of {path}")).tell();
                 }
             }
             Ok(None) => {}
-            Err(why) => eprintln!("laye-front: QNTX will not be told of {path}: {why}"),
+            Err(why) => why.pass(format!("QNTX will not be told of {path}")).tell(),
         }
     }
     let mut resp = Response::new(whole(answered.body));
     *resp.status_mut() = answered.status;
-    if let Some(kind) = answered.content_type
-        && let Ok(kind) = hyper::header::HeaderValue::from_str(&kind)
-    {
-        resp.headers_mut().insert(hyper::header::CONTENT_TYPE, kind);
+    if let Some(kind) = answered.content_type {
+        with_header(&mut resp, hyper::header::CONTENT_TYPE, &kind);
     }
     Some(resp)
 }
@@ -2770,7 +2802,7 @@ async fn reach_lacked(
     // 「[Opus 5.5] humans looked on k (2026-12-19).」
     let asker = match who_asks(&held, &lacked.asker_did, &lacked.asker).await {
         Ok(asker) => asker,
-        Err(refused) => return refused,
+        Err((status, why)) => return said(code(status), why),
     };
     let reach = collected::Ask::Reach(collected::Reach {
         peer: lacked.node_did,
@@ -2804,14 +2836,14 @@ pub const KEY_UNKNOWN: &str = "/laye/pack/admit";
 /// 「[Opus 5.5] The name a key to admit is put before a person by: what laye calls it, else」
 /// 「[Opus 5.5] what the node handed. A key that has given no name is put before nobody, and」
 /// 「[Opus 5.5] the node is told why, to say where the key's refusal is said.」
-fn asked_by(called: &str, did: &str, handed: &str) -> Result<String, String> {
+fn asked_by(called: &str, did: &str, handed: &str) -> Result<String> {
     if called != did && !called.trim().is_empty() {
         return Ok(called.to_string());
     }
     if !handed.trim().is_empty() {
         return Ok(handed.trim().to_string());
     }
-    Err(laye_said::governance::say("gave-no-name", &[("did", did)]))
+    Err(broke(laye_said::governance::say("gave-no-name", &[("did", did)])))
 }
 
 /// 「[Opus 5.5] Who asks, by the name a person is shown (asked_by), or the answer to a node that」
@@ -2820,12 +2852,9 @@ async fn who_asks(
     held: &collected::Collections<'_, etcd::Etcd>,
     did: &str,
     handed: &str,
-) -> Result<String, Response<Body>> {
-    let called = held
-        .called(did)
-        .await
-        .map_err(|why| said(StatusCode::SERVICE_UNAVAILABLE, why))?;
-    asked_by(&called, did, handed).map_err(|why| said(StatusCode::UNPROCESSABLE_ENTITY, why))
+) -> laye_said::Refusable<String> {
+    let called = held.called(did).await.map_err(|why| (503, why))?;
+    asked_by(&called, did, handed).map_err(|why| (422, why))
 }
 
 /// A key a node holds nothing for, as the node says.
@@ -2878,7 +2907,7 @@ async fn key_unknown(
     // 「[Opus 5.5] stands only where laye holds no name.」
     let label = match who_asks(&held, &unknown.did, &unknown.label).await {
         Ok(label) => label,
-        Err(refused) => return refused,
+        Err((status, why)) => return said(code(status), why),
     };
     let asker = label.clone();
     let admit = collected::Ask::Admit(collected::Admit {
@@ -2915,7 +2944,7 @@ async fn bring_to_c(inner: &Inner, these: &[&str]) {
             Ok(kvs) if kvs.is_empty() => continue,
             Ok(kvs) => kvs,
             Err(why) => {
-                eprintln!("laye-front: {under} was not read to bring to C: {why}");
+                lasts(why.pass(format!("{under} was not read to bring to C")));
                 continue;
             }
         };
@@ -2923,15 +2952,15 @@ async fn bring_to_c(inner: &Inner, these: &[&str]) {
             .into_iter()
             .filter_map(|(key, kv)| match String::from_utf8(kv.value) {
                 Ok(value) => Some((key, value)),
-                Err(why) => {
-                    eprintln!("laye-front: {key} does not read, and is not brought to C: {why}");
+                Err(e) => {
+                    lasts(broke(format!("{key} does not read, and is not brought to C: {e}")));
                     None
                 }
             })
             .collect();
         match c.bring(&inner.key, &inner.did, &brought, now()).await {
-            Ok(said) => eprintln!("laye-front: {under} brought to C: {said}"),
-            Err(why) => eprintln!("laye-front: {under} was not brought to C: {why}"),
+            Ok(said) => println!("laye-front: {under} brought to C: {said}"),
+            Err(why) => lasts(why.pass(format!("{under} was not brought to C"))),
         }
     }
 }
@@ -2952,7 +2981,7 @@ async fn say_who_signs_in(inner: &Inner, tick: u64) {
         Ok(these) if these.is_empty() => return,
         Ok(these) => these,
         Err(why) => {
-            eprintln!("laye-front: who signs in at C was not read: {why}");
+            lasts(why.pass("who signs in at C was not read"));
             return;
         }
     };
@@ -2961,7 +2990,7 @@ async fn say_who_signs_in(inner: &Inner, tick: u64) {
         let mut shown = match passkeys::shown_of(&keys.etcd, &kept.person).await {
             Ok(shown) => shown.unwrap_or_default(),
             Err(why) => {
-                eprintln!("laye-front: who signs in at C was not read: {why}");
+                lasts(why.pass("who signs in at C was not read"));
                 return;
             }
         };
@@ -2970,8 +2999,8 @@ async fn say_who_signs_in(inner: &Inner, tick: u64) {
     }
     let said = match serde_json::to_vec(&these) {
         Ok(said) => said,
-        Err(why) => {
-            eprintln!("laye-front: who signs in at C was not written: {why}");
+        Err(e) => {
+            lasts(broke(format!("who signs in at C was not written: {e}")));
             return;
         }
     };
@@ -2980,11 +3009,11 @@ async fn say_who_signs_in(inner: &Inner, tick: u64) {
     }
     match c.let_in(&inner.key, &inner.did, &said, now()).await {
         Ok(signs) => {
-            eprintln!("laye-front: C signs in {} passkeys, as {signs}", these.len());
+            println!("laye-front: C signs in {} passkeys, as {signs}", these.len());
             let mut at_c = inner.signs_at_c.lock().unwrap_or_else(|p| p.into_inner());
             *at_c = SignsAtC { signs: Some(signs), told: said, again: tick + SAID_AGAIN };
         }
-        Err(why) => eprintln!("laye-front: C was not told who signs in: {why}"),
+        Err(why) => lasts(why.pass("C was not told who signs in")),
     }
 }
 
@@ -2999,18 +3028,16 @@ async fn keep_what_c_admitted(inner: &Inner) -> bool {
     match c.admitted(&inner.key, &inner.did, now()).await {
         Ok(handed) => {
             match names.as_c_holds(&handed).await {
-                Ok((kept, already)) => eprintln!(
-                    "laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"
-                ),
+                Ok((kept, already)) => println!("laye-front: what C admitted is kept here: {{\"already\":{already},\"kept\":{kept}}}"),
                 Err(why) => {
-                    eprintln!("laye-front: what C admitted was not kept: {why}");
+                    lasts(why.pass("what C admitted was not kept"));
                     return false;
                 }
             }
             true
         }
         Err(why) => {
-            eprintln!("laye-front: what C admitted was not taken: {why}");
+            lasts(why.pass("what C admitted was not taken"));
             false
         }
     }
@@ -3044,7 +3071,7 @@ async fn asked(
     let phone = service.as_ref().map(|service| rns::phone(inner, &keys.etcd, service));
     let became = laye_rns::answered(&held, phone.as_ref(), subject, method.as_str(), rest, body, now()).await;
     if let Some(line) = became.changed {
-        eprintln!("laye-front: {line}");
+        println!("laye-front: {line}");
         changed_now(inner);
     }
     match became.answer {
@@ -3154,7 +3181,7 @@ async fn as_collections(
     let path = parts.uri.path();
     let get = parts.method == hyper::Method::GET;
     let post = parts.method == hyper::Method::POST;
-    let failed = |why: String| Some(said(StatusCode::SERVICE_UNAVAILABLE, why));
+    let failed = |why: Error| Some(said(StatusCode::SERVICE_UNAVAILABLE, why));
 
     if let Some((name, rest)) = at_a_name(path) {
         if post && rest == "message:send" {
@@ -3177,9 +3204,7 @@ async fn as_collections(
                 Ok(false) => return None,
                 Err(why) => return failed(why),
             }
-            let Ok(send) = serde_json::from_slice::<a2a::SendMessageRequest>(body) else {
-                return None;
-            };
+            let send = laye_said::theirs(laye_said::kept_as::<a2a::SendMessageRequest>("what was sent", body))?;
             let says: Vec<&str> = send
                 .message
                 .parts
@@ -3243,7 +3268,7 @@ async fn as_collections(
                     Some(json(StatusCode::OK, task_json(&task).to_string()))
                 }
                 Ok(Some(collected::TakenBack::No(status, why))) => {
-                    Some(said(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), why))
+                    Some(said(code(status), why))
                 }
                 Ok(None) => None,
                 Err(why) => failed(why),
@@ -3253,7 +3278,7 @@ async fn as_collections(
     }
 
     if get && let Some(id) = path.strip_prefix("/am/statusline/") {
-        let person = held.person_of_key(subject).await.ok().flatten();
+        let person = told(held.person_of_key(subject).await).flatten();
         return match held.detail(id, subject, person.as_deref()).await {
             Ok(Some(detail)) => Some(json(StatusCode::OK, detail.to_string())),
             Ok(None) => None,
@@ -3294,9 +3319,14 @@ async fn as_collections(
         .await
         {
             Ok(resp) if resp.status() == StatusCode::OK => {
-                resp.into_body().collect().await.ok().map(|b| b.to_bytes())
+                let body = resp.into_body().collect().await;
+                told(body.map_err(|e| broke(format!("QNTX's row did not arrive whole: {e}")))).map(|b| b.to_bytes())
             }
-            _ => None,
+            Ok(_) => None,
+            Err(why) => {
+                why.tell();
+                None
+            }
         };
         return Some(row_with(&format, qntx, &items));
     }
@@ -3308,7 +3338,7 @@ async fn as_collections(
 fn row_with(format: &str, qntx: Option<Bytes>, items: &[serde_json::Value]) -> Response<Body> {
     if format == "json" {
         let mut row = qntx
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|b| told(laye_said::kept_as::<serde_json::Value>("QNTX's row", &b)))
             .unwrap_or_else(|| serde_json::json!({ "items": [], "deploys": [] }));
         if let Some(all) = row.get_mut("items").and_then(|i| i.as_array_mut()) {
             all.extend(items.iter().cloned());
@@ -3355,9 +3385,9 @@ fn passed_on(parts: &hyper::http::request::Parts) -> Vec<(String, String)> {
         .iter()
         .filter(|(name, value)| {
             *name != hyper::header::AUTHORIZATION
-                || !value.to_str().is_ok_and(|v| v.starts_with(SIGNED))
+                || !value.as_bytes().starts_with(SIGNED.as_bytes())
         })
-        .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_string())))
+        .filter_map(|(name, value)| Some((name.to_string(), in_words(value)?.to_string())))
         .collect()
 }
 
@@ -3365,13 +3395,13 @@ fn is_grpc(parts: &hyper::http::request::Parts) -> bool {
     parts
         .headers
         .get(hyper::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
+        .and_then(in_words)
         .is_some_and(|v| v.starts_with("application/grpc"))
 }
 
 /// QNTX not answering, as gRPC says it: UNAVAILABLE, in a response of
 /// headers only (gRPC over HTTP/2, "Trailers-Only").
-fn unavailable_over_grpc(why: &str) -> Response<Body> {
+fn unavailable_over_grpc(why: Error) -> Response<Body> {
     let mut resp = Response::new(whole(Bytes::new()));
     let headers = resp.headers_mut();
     headers.insert(
@@ -3380,16 +3410,20 @@ fn unavailable_over_grpc(why: &str) -> Response<Body> {
     );
     headers.insert("grpc-status", hyper::header::HeaderValue::from_static("14"));
     // Percent-encoded as gRPC says: what is not printable ASCII, and %.
-    let message: String = laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", why)])
+    let says = laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", why.title())]);
+    let under = laye_said::Words::so(503, says, why);
+    let message: String = format!("{} ({})", under.says, under.id.as_deref().unwrap_or_default())
         .bytes()
         .map(|b| match b {
             b' '..=b'~' if b != b'%' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
         .collect();
-    if let Ok(message) = hyper::header::HeaderValue::from_str(&message) {
+    let message = hyper::header::HeaderValue::from_str(&message).map_err(|e| broke(format!("{message:?} is no header: {e}")));
+    if let Some(message) = laye_said::told(message) {
         headers.insert("grpc-message", message);
     }
+    under_its_id(&mut resp, under.id);
     resp
 }
 
@@ -3398,26 +3432,25 @@ fn unavailable_over_grpc(why: &str) -> Response<Body> {
 const NODE_CARD_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The card of the node behind laye, as it serves it to anyone.
-async fn node_card(inner: &Inner) -> Result<serde_json::Value, String> {
+async fn node_card(inner: &Inner) -> Result<serde_json::Value> {
     let at = format!("{}{}", inner.config.qntx, a2a_spoken::CARD_PATH);
     let req = Request::get(&at)
         .body(Full::new(Bytes::new()))
-        .map_err(|e| e.to_string())?;
-    let resp = tokio::time::timeout(NODE_CARD_WITHIN, inner.client.request(req))
+        .map_err(|e| broke(e.to_string()))?;
+    let resp = tokio::time::timeout(NODE_CARD_WITHIN, inner.ask_qntx(&inner.client, req))
         .await
-        .map_err(|elapsed| laye_said::governance::say("did-not-answer", &[("at", &at.to_string()), ("elapsed", &elapsed.to_string())]))?
-        .map_err(|e| laye_said::governance::say("did-not-answer", &[("at", &at.to_string()), ("elapsed", &e.to_string())]))?;
+        .map_err(|elapsed| inner.qntx.silent(now(), broke(laye_said::governance::say("did-not-answer", &[("at", &at.to_string()), ("elapsed", &elapsed.to_string())]))))??;
     let status = resp.status();
     let body = resp
         .into_body()
         .collect()
         .await
-        .map_err(|e| laye_said::governance::say("answered-and-its-body-was-not-read", &[("at", &at.to_string()), ("status", &status.to_string()), ("error", &e.to_string())]))?
+        .map_err(|e| broke(laye_said::governance::say("answered-and-its-body-was-not-read", &[("at", &at.to_string()), ("status", &status.to_string()), ("error", &e.to_string())])))?
         .to_bytes();
     if !status.is_success() {
-        return Err(laye_said::governance::say("answered", &[("at", &at.to_string()), ("status", &status.to_string()), ("body", (String::from_utf8_lossy(&body)).as_ref())]));
+        return Err(broke(laye_said::governance::say("answered", &[("at", &at.to_string()), ("status", &status.to_string()), ("body", (String::from_utf8_lossy(&body)).as_ref())])));
     }
-    serde_json::from_slice(&body).map_err(|e| laye_said::governance::say("answered-what-is-not-a-card", &[("at", &at.to_string()), ("error", &e.to_string())]))
+    serde_json::from_slice(&body).map_err(|e| broke(laye_said::governance::say("answered-what-is-not-a-card", &[("at", &at.to_string()), ("error", &e.to_string())])))
 }
 
 fn is_the_card(parts: &hyper::http::request::Parts) -> bool {
@@ -3430,7 +3463,7 @@ fn origin_of<'a>(inner: &'a Inner, parts: &hyper::http::request::Parts) -> &'a s
     let host = parts
         .headers
         .get(hyper::header::HOST)
-        .and_then(|h| h.to_str().ok())
+        .and_then(in_words)
         .or_else(|| parts.uri.authority().map(|a| a.as_str()))
         .unwrap_or_default();
     let origins = &inner.config.public_origins;
@@ -3446,7 +3479,10 @@ fn origin_of<'a>(inner: &'a Inner, parts: &hyper::http::request::Parts) -> &'a s
 }
 
 fn json(status: StatusCode, body: impl Into<Bytes>) -> Response<Body> {
+    let body = body.into();
+    let id = id_in(status, &body);
     let mut resp = Response::new(whole(body));
+    under(&mut resp, id);
     *resp.status_mut() = status;
     resp.headers_mut().insert(
         hyper::header::CONTENT_TYPE,
@@ -3481,34 +3517,31 @@ async fn carry_upgrade(
         Ok(out) => out,
         Err(e) => return said(StatusCode::BAD_REQUEST, e.to_string()),
     };
-    let mut resp = match inner.client.request(out).await {
+    let mut resp = match inner.ask_qntx(&inner.client, out).await {
         Ok(resp) => resp,
-        Err(e) => {
-            return said(
-                StatusCode::SERVICE_UNAVAILABLE,
-                laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", &e.to_string())]),
-            );
+        Err(why) => {
+            let says = laye_said::governance::say("qntx-did-not-answer-and-laye-is", &[("error", why.title())]);
+            return said(StatusCode::SERVICE_UNAVAILABLE, (says, why));
         }
     };
     if resp.status() != StatusCode::SWITCHING_PROTOCOLS {
         let (parts, body) = resp.into_parts();
-        let body = body
-            .collect()
-            .await
-            .map(|b| b.to_bytes())
-            .unwrap_or_default();
-        return Response::from_parts(parts, whole(body));
+        return match body.collect().await {
+            Ok(body) => Response::from_parts(parts, whole(body.to_bytes())),
+            Err(e) => said(StatusCode::BAD_GATEWAY, broke(format!("QNTX answered {}, and not whole: {e}", parts.status))),
+        };
     }
     let switched = hyper::upgrade::on(&mut resp);
     tokio::spawn(async move {
-        match tokio::try_join!(upgrading, switched) {
+        let both = async { Ok::<_, hyper::Error>((upgrading.await?, switched.await?)) };
+        match both.await {
             Ok((page, qntx)) => {
                 let (mut page, mut qntx) = (TokioIo::new(page), TokioIo::new(qntx));
                 if let Err(e) = tokio::io::copy_bidirectional(&mut page, &mut qntx).await {
-                    eprintln!("laye-front: a carried socket ended: {e}");
+                    lasts(broke(format!("a carried socket ended: {e}")));
                 }
             }
-            Err(e) => eprintln!("laye-front: a socket did not switch: {e}"),
+            Err(e) => lasts(broke(format!("a socket did not switch: {e}"))),
         }
     });
     let mut switching = Response::new(whole(Bytes::new()));
@@ -3519,13 +3552,13 @@ async fn carry_upgrade(
 
 /// The session a signature is: its own key, for this origin, short-lived, and
 /// presented once. Else why not.
-fn who_signed(inner: &Inner, token: &str) -> Result<String, String> {
+fn who_signed(inner: &Inner, token: &str) -> Result<String> {
     let now = now();
     let claims = jwt::signer(token, &inner.config.public_origins, now)?;
     let mut seen = inner.seen.lock().unwrap_or_else(|p| p.into_inner());
     seen.retain(|_, until| *until > now);
     if seen.insert(claims.jti.clone(), claims.exp).is_some() {
-        return Err(laye_said::governance::say("the-signature-was-already-presented", &[("jti", &claims.jti.to_string())]));
+        return Err(broke(laye_said::governance::say("the-signature-was-already-presented", &[("jti", &claims.jti.to_string())])));
     }
     Ok(claims.iss)
 }
@@ -3538,20 +3571,25 @@ async fn mailed(inner: &Inner, answered: Response<Body>) -> Response<Body> {
         Ok(b) => b.to_bytes(),
         Err(e) => return said(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    let Ok(inv) = serde_json::from_slice::<invitations::Invitation>(&made) else {
-        return json(StatusCode::OK, made);
-    };
     // 「[Fable 5.2] The answer as laye made it, with its link when it is one.」
-    let mut told = serde_json::from_slice::<serde_json::Value>(&made)
-        .unwrap_or_else(|_| serde_json::json!(inv));
+    let read = laye_said::kept_as::<invitations::Invitation>("the invitation laye just made", &made)
+        .and_then(|inv| Ok((inv, laye_said::kept_as::<serde_json::Value>("the invitation laye just made", &made)?)));
+    let (inv, mut told) = match read {
+        Ok(read) => read,
+        Err(why) => {
+            why.pass("it is made, and is not mailed").tell();
+            return json(StatusCode::OK, made);
+        }
+    };
     if let Some(asked) = mail::invited(&inv, &inner.config.issuer)
         && let Some(fields) = told.as_object_mut()
     {
         match mail::send(inner, asked).await {
             Ok(()) => fields.insert("mailed".into(), serde_json::json!(inv.email)),
             Err(why) => {
-                eprintln!("laye-front: invitation {} was not mailed: {why}", inv.id);
-                fields.insert("mail_error".into(), serde_json::json!(why))
+                let said = laye_said::Words::of(500, why.pass(format!("invitation {} was not mailed", inv.id)));
+                fields.insert("mail_error_id".into(), serde_json::json!(said.id));
+                fields.insert("mail_error".into(), said.says.into())
             }
         };
     }
@@ -3559,7 +3597,7 @@ async fn mailed(inner: &Inner, answered: Response<Body>) -> Response<Body> {
 }
 
 /// laye's own signature, naming the session, for QNTX alone and one request.
-fn carried(inner: &Inner, subject: &str) -> Result<String, String> {
+fn carried(inner: &Inner, subject: &str) -> Result<String> {
     let now = now();
     jwt::sign(
         &inner.key,
@@ -3575,7 +3613,7 @@ fn carried(inner: &Inner, subject: &str) -> Result<String, String> {
         },
     )
     .map(|signed| format!("{SIGNED}{signed}"))
-    .map_err(|e| e.to_string())
+    .map_err(|e| broke(e.to_string()))
 }
 
 /// The request, handed to QNTX. Err is QNTX not answering at all.
@@ -3587,7 +3625,7 @@ async fn forward(
     headers: &[(String, String)],
     subject: Option<&str>,
     body: Bytes,
-) -> Result<Response<Body>, String> {
+) -> Result<Response<Body>> {
     let mut out = Request::builder()
         .method(method)
         .uri(format!("{}{path}", inner.config.qntx));
@@ -3598,7 +3636,7 @@ async fn forward(
         let signed = carried(inner, subject)?;
         out = out.header(hyper::header::AUTHORIZATION, signed);
     }
-    let out = out.body(Full::new(body)).map_err(|e| e.to_string())?;
+    let out = out.body(Full::new(body)).map_err(|e| broke(e.to_string()))?;
     // gRPC is HTTP/2, however it reached laye: a front door that ended TLS
     // hands it on in HTTP/1.1 (Caddy's reverse_proxy does), and QNTX's gRPC
     // refuses that ("gRPC requires HTTP/2").
@@ -3610,7 +3648,7 @@ async fn forward(
     } else {
         &inner.client
     };
-    let resp = client.request(out).await.map_err(|e| e.to_string())?;
+    let resp = inner.ask_qntx(client, out).await?;
     // QNTX's answer goes on as it comes: a stream of live output is not held
     // back until it ends.
     Ok(resp.map(BodyExt::boxed))
@@ -3646,15 +3684,15 @@ fn keep(
             let id = format!("laye-held-{}-{kept}", now());
             json(StatusCode::OK, a2a_spoken::submitted(send, &id))
         }
-        Err(why) => said(
-            StatusCode::SERVICE_UNAVAILABLE,
-            laye_said::governance::say("qntx-did-not-answer-and-laye-could", &[("error", &why.to_string())]),
-        ),
+        Err(why) => {
+            let says = laye_said::governance::say("qntx-did-not-answer-and-laye-could", &[("error", why.title())]);
+            said(StatusCode::SERVICE_UNAVAILABLE, (says, why))
+        }
     }
 }
 
 /// `held`, kept until QNTX is handed it; how many are kept with it.
-fn hold(inner: &Inner, held: Held) -> Result<usize, String> {
+fn hold(inner: &Inner, held: Held) -> Result<usize> {
     let mut all = inner.held.lock().unwrap_or_else(|p| p.into_inner());
     all.push(held);
     if let Err(why) = save(&inner.config.held_at, &all) {
@@ -3675,10 +3713,13 @@ async fn hand_over(inner: &Inner) {
                 None => return,
             }
         };
-        let Ok(body) = B64.decode(&first.body) else {
-            eprintln!("laye-front: a kept request's body does not read; it is dropped");
-            drop_first(inner);
-            continue;
+        let body = match B64.decode(&first.body) {
+            Ok(body) => body,
+            Err(e) => {
+                broke(format!("{} of {}, kept for QNTX, does not read and will not reach it: {e}", first.path, first.subject)).tell();
+                drop_first(inner);
+                continue;
+            }
         };
         let handed = forward(
             inner,
@@ -3692,15 +3733,15 @@ async fn hand_over(inner: &Inner) {
         .await;
         match handed {
             Ok(resp) => {
-                eprintln!(
-                    "laye-front: handed over {} for {}: QNTX answered {}",
-                    first.path,
+                println!("laye-front: handed over {} for {}: QNTX answered {}", first.path,
                     first.subject,
-                    resp.status()
-                );
+                    resp.status());
                 drop_first(inner);
             }
-            Err(_) => return,
+            Err(why) => {
+                lasts(why);
+                return;
+            }
         }
     }
 }
@@ -3711,11 +3752,11 @@ fn drop_first(inner: &Inner) {
         all.remove(0);
     }
     if let Err(why) = save(&inner.config.held_at, &all) {
-        eprintln!("laye-front: what is kept was not written: {why}");
+        why.pass("what is kept was not written").tell();
     }
 }
 
-fn load(path: &std::path::Path) -> Result<Vec<Held>, Box<Error>> {
+fn load(path: &std::path::Path) -> Result<Vec<Held>> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -3742,26 +3783,43 @@ fn load(path: &std::path::Path) -> Result<Vec<Held>, Box<Error>> {
 }
 
 /// All that is kept, written whole beside the file and moved over it.
-fn save(path: &std::path::Path, all: &[Held]) -> Result<(), String> {
+fn save(path: &std::path::Path, all: &[Held]) -> Result<()> {
     let mut text = String::new();
     for held in all {
-        text.push_str(&serde_json::to_string(held).map_err(|e| e.to_string())?);
+        text.push_str(&serde_json::to_string(held).map_err(|e| broke(e.to_string()))?);
         text.push('\n');
     }
     write_whole(path, text.as_bytes())
 }
 
 /// `bytes`, written beside `path` and moved over it.
-fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     let mut beside = path.as_os_str().to_owned();
     beside.push(".new");
-    std::fs::write(&beside, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    std::fs::rename(&beside, path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::write(&beside, bytes).map_err(|e| broke(format!("{}: {e}", path.display())))?;
+    std::fs::rename(&beside, path).map_err(|e| broke(format!("{}: {e}", path.display())))
 }
 
 #[cfg(test)]
 mod tests {
+    /// 「[Opus 5.6] As `answer_of` writes it, where the test goes on with the Error.」
+    fn whole_of(failure: &sacred_error::Error) -> serde_json::Value {
+        super::answer_of(500, failure.clone())
+    }
+
     use super::*;
+
+    // "so it could be an id we later look up in QNTX Errors and sentry."
+    // 「[Opus 5.6] Told as itself, an Error is not told a second time as the answer it was.」
+    #[test]
+    fn an_answer_says_the_id_it_is_found_under_wherever_it_was_made() {
+        let of = |resp: Response<Body>| resp.headers().get(ERROR_ID).map(|id| id.to_str().unwrap().to_string());
+        let why = broke("etcd did not answer");
+        let id = why.id().to_string();
+        assert_eq!(of(answered(issuer::refused(503, "server_error", why))), Some(id));
+        assert_eq!(of(json(StatusCode::SERVICE_UNAVAILABLE, r#"{"error":"x","error_id":"laye-1"}"#)), Some("laye-1".into()));
+        assert_eq!(of(json(StatusCode::BAD_REQUEST, r#"{"error":"x","error_id":"laye-1"}"#)), None);
+    }
 
     // "raw did sessions should be demanded to have a name before they can even think of spamming me"
     // 「[Opus 5.6] Somebody let in no longer is said to C at once, and what does not change is not said」
@@ -3794,7 +3852,7 @@ mod tests {
             "laye's name first"
         );
         assert!(
-            matches!(asked_by(did, did, ""), Err(why) if why.contains("gave no name")),
+            matches!(asked_by(did, did, ""), Err(why) if why.title().contains("gave no name")),
             "a key that gave no name was put before a person"
         );
     }
@@ -3820,12 +3878,12 @@ mod tests {
         .pass("carried the reach line to kapteyn");
         let out = received_and_passed(
             "QNTX /auth/laye/reach",
-            &answer_of(&came).to_string(),
+            &whole_of(&came).to_string(),
             "laye asked QNTX to do what google:1 approved".into(),
         );
         // 「[Claude] In the shape of error.proto a hop's line says where it was passed: laye's is」
         // 「[Claude] its own, the last, and the rest is what QNTX answered, unchanged.」
-        let mut out = answer_of(&out);
+        let mut out = whole_of(&out);
         let layes = out["passed"].as_array_mut().and_then(Vec::pop);
         assert_eq!(
             layes.as_ref().map(|line| &line["message"]),
@@ -3833,7 +3891,7 @@ mod tests {
                 "laye asked QNTX to do what google:1 approved"
             ))
         );
-        assert_eq!(out, answer_of(&came), "laye changed more than its own line");
+        assert_eq!(out, whole_of(&came), "laye changed more than its own line");
     }
 
     // "i want A2UI typed sacred error throught the call chain from where it starts to whre it ends"
@@ -3849,7 +3907,7 @@ mod tests {
         let act_on = broke.pass("laye did what google:1 asked of what waits for did:key:zA");
         let out = received_and_passed(
             "laye's act on what waits",
-            &answer_of(&act_on).to_string(),
+            &whole_of(&act_on).to_string(),
             "laye took google:1's cancel on laye/waits from the island".into(),
         );
         assert_eq!(out.title(), "nothing waits for did:key:zA at this laye");

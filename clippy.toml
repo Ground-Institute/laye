@@ -1,0 +1,22 @@
+# "make it structurally impossible, to drop this shit."
+# "they should be typed"
+# 「[Opus 5.6] What loses an Error, or fails with something that is none, does not build.」
+# 「[Opus 5.6] A failure that is a text, and a pattern that looks at the success alone, are found by」
+# 「[Opus 5.6] crates/laye-refuses, which reads the source as Rust.」
+# 「[Opus 5.6] What is not seen here, an Error let go of, reports itself (sacred-error, src/end.rs).」
+
+disallowed-methods = [
+    { path = "core::result::Result::ok", reason = "it drops why it failed" },
+    { path = "core::result::Result::unwrap_or", reason = "it drops why it failed" },
+    { path = "core::result::Result::unwrap_or_default", reason = "it drops why it failed" },
+    { path = "core::result::Result::map_or", reason = "it drops why it failed" },
+    { path = "core::result::Result::is_ok", reason = "it drops why it failed" },
+    { path = "core::result::Result::is_ok_and", reason = "it drops why it failed" },
+    { path = "core::result::Result::is_err", reason = "it drops why it failed" },
+]
+
+disallowed-macros = [
+    { path = "std::eprintln", reason = "a line is found under no id: an Error is made, and told" },
+    { path = "worker::console_error", reason = "a line is found under no id: an Error is made, and told", allow-invalid = true },
+    { path = "std::eprint", reason = "a line is found under no id: an Error is made, and told" },
+]

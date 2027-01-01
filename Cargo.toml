@@ -7,6 +7,7 @@ members = [
     "crates/laye-p2p",
     "crates/laye-peer",
     "crates/laye-protocol",
+    "crates/laye-refuses",
     "crates/laye-rns",
     "crates/laye-said",
 ]
@@ -22,6 +23,8 @@ unwrap_used = "deny"
 expect_used = "deny"
 let_underscore_must_use = "deny"
 map_err_ignore = "deny"
+disallowed_methods = "deny"
+disallowed_macros = "deny"
 unwrap_in_result = "deny"
 panic = "deny"
 todo = "deny"
@@ -30,5 +33,5 @@ indexing_slicing = "deny"
 string_slice = "deny"
 
 [workspace.dependencies]
-sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "31c70931befdb6bb888b269b04fbd3f22979c254" }
+sacred-error = { git = "https://github.com/teranos/sacred-error", rev = "acef0ae0f2c4bc95019894ad8e8e4ee01ff39ca5" }
 thiserror = "2"

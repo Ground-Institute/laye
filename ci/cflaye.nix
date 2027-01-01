@@ -46,10 +46,14 @@ in
         (bun "linux-x64")
         (inCflaye "what it hands on is what it should" "bun test src/front.test.ts")
         (inCflaye "its dependencies" "npm ci")
+        # "make it structurally impossible, to drop this shit."
+        (inCflaye "what stands beside the Rust loses no error" "bun test src/loses-no-error.test.ts")
         (inCflaye "its TypeScript is typed" "npx tsc -p .")
         (inCflaye "the whole Worker is one Cloudflare takes" "npx --yes wrangler@4.156.0 deploy --dry-run")
         # "something that just works for them"
         (inCflaye "with nothing behind it, it holds what is said" "timeout 600 bun ci/alone.ts")
+        # "so it could be an id we later look up in QNTX Errors and sentry."
+        (inCflaye "an Error nobody takes waits, and arrives under the id it was shown by" "timeout 300 bun ci/told.ts")
         # "LGI would be getting its own CFLaye"
         (inCflaye "one in front of another, each keeps its own" "timeout 300 bun ci/between.ts")
         # "AWS could technically go down and i am fine for laye's A2a"

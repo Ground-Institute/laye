@@ -12,25 +12,22 @@
 // in. A person's session is laye's signature, made by a passkey and nothing
 // else: no key opens one (ADR-060).
 
+use laye_said::{Refusable, Result, broke};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
-use ciborium::Value;
 use laye_me::{Keypair, SignedBinding};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use crate::etcd::{Etcd, Op, Stays};
 pub use laye_said::passkeys::{
-    Answer, PASSKEYS, Passkey, PasskeysAt, SESSION_COOKIE, SESSION_LIFE, Shown, session_of,
+    Answer, PASSKEYS, Passkey, PasskeysAt, SESSION_COOKIE, SESSION_LIFE, Shown, refused, session_of,
 };
 use laye_said::passkeys::{
-    ATTESTED, CEREMONY_LIFE, EDDSA, ES256, auth_data, client_data, field, for_us, owner_of,
-    refused, session_for,
+    CEREMONY_LIFE, session_for,
 };
 
 /// What a person is shown as: `/people/<person>`.
@@ -147,7 +144,7 @@ impl Passkeys {
             Ok(b) => b,
             Err(e) => {
                 return (
-                    refused(400, format!("the response does not read: {e}")),
+                    refused(400, broke(format!("the response does not read: {e}"))),
                     None,
                 );
             }
@@ -163,7 +160,7 @@ impl Passkeys {
         body: &serde_json::Value,
         laye: &str,
         now: u64,
-    ) -> Result<Passkey, (u16, String)> {
+    ) -> Refusable<Passkey> {
         let made = laye_said::made::read(body, &self.at)?;
         let Some(Asked::Enrol {
             person,
@@ -172,7 +169,7 @@ impl Passkeys {
             shown,
         }) = self.finish(&made.challenge, now)
         else {
-            return Err((401, "laye began no such enrolment, or it is over".into()));
+            return Err((401, broke("laye began no such enrolment, or it is over")));
         };
         let kept = Passkey {
             person,
@@ -188,15 +185,15 @@ impl Passkeys {
             shown: None,
         };
         let at = format!("{PASSKEYS}{}", made.id);
-        let value = serde_json::to_vec(&kept).map_err(|e| (500, e.to_string()))?;
+        let value = serde_json::to_vec(&kept).map_err(|e| (500, broke(format!("the passkey was not written: {e}"))))?;
         let mut ops = vec![Op::Put(at.clone(), value, Stays::UntilTakenOut)];
         if let Some(shown) = shown {
-            let shown = serde_json::to_vec(&*shown).map_err(|e| (500, e.to_string()))?;
+            let shown = serde_json::to_vec(&*shown).map_err(|e| (500, broke(format!("the passkey was not written: {e}"))))?;
             ops.push(Op::Put(format!("{PEOPLE}{}", kept.person), shown, Stays::UntilTakenOut));
         }
         match self.etcd.txn(&[(&at, 0)], ops).await {
             Ok(true) => Ok(kept),
-            Ok(false) => Err((409, "laye already keeps this passkey".into())),
+            Ok(false) => Err((409, broke("laye already keeps this passkey"))),
             Err(why) => Err((503, why)),
         }
     }
@@ -210,12 +207,13 @@ impl Passkeys {
     /// 「[Opus 5.6] admitted them, which is asked here and nowhere else.」
     pub async fn let_in(
         &self,
-        still: impl Fn(&Passkey) -> Result<(), String>,
-    ) -> Result<std::collections::BTreeMap<String, Passkey>, String> {
+        still: impl Fn(&Passkey) -> Result<()>,
+    ) -> Result<std::collections::BTreeMap<String, Passkey>> {
         let mut these = std::collections::BTreeMap::new();
         for (key, kv) in self.etcd.under(PASSKEYS).await? {
-            let mut kept: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
-            if still(&kept).is_ok() {
+            let mut kept: Passkey = serde_json::from_slice(&kv.value).map_err(|e| broke(format!("{key} does not read: {e}")))?;
+            // 「[Opus 5.6] Who is no longer let in is that, and no failure.」
+            if laye_said::theirs(still(&kept)).is_some() {
                 kept.binding = None;
                 these.insert(key.strip_prefix(PASSKEYS).unwrap_or(&key).to_string(), kept);
             }
@@ -228,7 +226,7 @@ impl Passkeys {
     pub async fn sign_in_finish(
         &self,
         body: &[u8],
-        still: impl Fn(&Passkey) -> Result<(), String>,
+        still: impl Fn(&Passkey) -> Result<()>,
         begun_by: &[String],
         laye: &str,
         key: &Keypair,
@@ -242,17 +240,17 @@ impl Passkeys {
 }
 
 /// What a person is shown as, when laye was told.
-pub async fn shown_of(etcd: &Etcd, person: &str) -> Result<Option<Shown>, String> {
+pub async fn shown_of(etcd: &Etcd, person: &str) -> Result<Option<Shown>> {
     match etcd.get(&format!("{PEOPLE}{person}")).await? {
         Some(kv) => serde_json::from_slice(&kv.value)
             .map(Some)
-            .map_err(|e| format!("{PEOPLE}{person} does not read: {e}")),
+            .map_err(|e| broke(format!("{PEOPLE}{person} does not read: {e}"))),
         None => Ok(None),
     }
 }
 
 /// The person a session is, when it is this laye's and still lasts: who,
 /// their level, and until when.
-pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String, u64), String> {
+pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String, u64)> {
     laye_said::sessions::person_of(token, laye, now)
 }

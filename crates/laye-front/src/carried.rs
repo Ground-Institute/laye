@@ -8,6 +8,8 @@
 //! 「[Fable 5.2] From 2026-12-08 to 2026-12-17 what was released reached no window on l, and nothing」
 //! 「[Fable 5.2] said so: it was looked up by name on the machine it came to.」
 
+use laye_said::{Result, broke};
+use sacred_error::Error;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -15,6 +17,7 @@ use laye_me::Keypair;
 use laye_said::Store;
 use laye_said::collected::{Collections, NEWS, News};
 use laye_said::governance::say;
+use laye_said::lasting::{Lasting, known_by, words};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -66,8 +69,7 @@ pub fn as_nats_writes_it(public: &[u8; 32]) -> String {
 }
 
 fn letter(five: u32) -> char {
-    let five = u8::try_from(five & 31).unwrap_or_default();
-    char::from(if five < 26 { b'A' + five } else { b'2' + five - 26 })
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".chars().nth((five & 31) as usize).unwrap_or('A')
 }
 
 /// 「[Fable 5.2] laye's link to its NATS.」
@@ -79,11 +81,15 @@ pub struct Carrier {
     /// 「[Opus 5.6] Why each that is with its session could not be marked so, at the last pass.」
     unmarked: Mutex<HashMap<String, String>>,
     /// 「[Opus 5.6] What was reported, and when it was last so.」
-    reported: Mutex<HashMap<String, u64>>,
+    reported: Lasting,
 }
 
-/// 「[Opus 5.6] Seconds after which what was reported is over: the same after that is reported again.」
-const OVER_AFTER: u64 = 600;
+impl Carrier {
+    pub(crate) fn reached(&self) -> &laye_said::reached::Reached {
+        &self.handing.reached
+    }
+}
+
 
 /// 「[Opus 5.6] What NATS says beside what is asked of it. The library gives it here or to nobody: until」
 /// 「[Opus 5.6] 2026-12-25 it was given to nobody. The same said over and over is logged once.」
@@ -100,22 +106,22 @@ fn hears_of_nats(event: &async_nats::Event, refusals: &Refusals, away: &Away, la
         refusals
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(says.clone());
+            .push(broke(says.clone()));
     }
     let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
     if *last != says {
-        eprintln!("laye-front: NATS: {says}");
+        println!("laye-front: NATS: {says}");
         *last = says;
     }
 }
 
 impl Carrier {
     /// 「[Fable 5.2] NATS is dialed beside what laye answers, again until it answers.」
-    pub async fn new(at: &NatsAt, key: &Keypair) -> Result<Self, String> {
+    pub async fn new(at: &NatsAt, key: &Keypair) -> Result<Self> {
         let public = key
             .public()
             .try_into_ed25519()
-            .map_err(|e| format!("laye's key is not an ed25519 key: {e}"))?
+            .map_err(|e| broke(format!("laye's key is not an ed25519 key: {e}")))?
             .to_bytes();
         let named = as_nats_writes_it(&public);
         let key = key.clone();
@@ -138,14 +144,14 @@ impl Carrier {
         .retry_on_initial_connect()
         .connect(&at.at)
         .await
-        .map_err(|e| format!("{} is nowhere to reach NATS at: {e}", at.at))?;
+        .map_err(|e| broke(format!("{} is nowhere to reach NATS at: {e}", at.at)))?;
         let handing = Handing::new(client.clone(), refusals, away).await?;
         Ok(Self {
             handing,
             client,
             found: Mutex::new(HashMap::new()),
             unmarked: Mutex::new(HashMap::new()),
-            reported: Mutex::new(HashMap::new()),
+            reported: Lasting::new(),
         })
     }
 
@@ -154,7 +160,7 @@ impl Carrier {
     }
 
     /// 「[Opus 5.6] Each release on the person's row is asked for, whichever laye let it go. Why any was not.」
-    pub async fn carry<S: Store>(&self, kept: &S, now: u64) -> Vec<String> {
+    pub async fn carry<S: Store>(&self, kept: &S, now: u64) -> Vec<Error> {
         let all = match kept.under(NEWS).await {
             Ok(all) => all,
             Err(why) => return vec![why],
@@ -170,7 +176,7 @@ impl Carrier {
                     }
                 }
                 // 「[Opus 5.6] It is there and is handed to nobody: said, not taken for no release.」
-                Err(e) => failed.push(format!("{key} does not read: {e}")),
+                Err(e) => failed.push(broke(format!("{key} does not read: {e}"))),
             }
         }
         failed.extend(self.handing.ask(&news, &stands, now).await);
@@ -193,22 +199,22 @@ impl Carrier {
     ) -> Passed {
         let mut passed = Passed::default();
         for why in self.carry(held.kept, now()).await {
-            log(&why);
+            log(why.title());
             passed.failed.push(why);
         }
         let mut unmarked = HashMap::new();
         passed.failed.extend(marks(held, &self.landed(), &mut unmarked, &log).await);
         *self.unmarked.lock().unwrap_or_else(PoisonError::into_inner) = unmarked;
-        let two = self.on_two_machines();
+        let two: Vec<Error> = self.on_two_machines().into_iter().map(broke).collect();
         for what in &two {
-            log(what);
+            log(what.title());
         }
         // 「[Opus 5.6] What is not with its session a minute after its release says why, on its person's」
         // 「[Opus 5.6] row and to who said it.」
         for news in self.handing.asked_since(now()) {
             if let Err(e) = held.not_so(&news, now()).await {
-                let why = format!("{} for {} was asked for again, and that is not kept: {e}", news.id, news.to);
-                log(&why);
+                let why = e.pass(format!("{} for {} was asked for again, and that is not kept", news.id, news.to));
+                log(&words(&why));
                 passed.failed.push(why);
             }
         }
@@ -221,8 +227,8 @@ impl Carrier {
                 }
                 Ok(false) => {}
                 Err(e) => {
-                    let why = format!("{} for {} is not handed on: {why}; that is not kept: {e}", news.id, news.to);
-                    log(&why);
+                    let why = e.pass(format!("{} for {} is not handed on: {why}; that is not kept", news.id, news.to));
+                    log(&words(&why));
                     passed.failed.push(why);
                 }
             }
@@ -231,19 +237,15 @@ impl Carrier {
         passed
     }
 
-    /// 「[Opus 5.6] Which of `failed` were not so already.」
-    fn anew<'a>(&self, failed: impl Iterator<Item = &'a String>, now: u64) -> Vec<String> {
-        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
-        let anew = failed
-            .filter(|why| reported.insert((*why).clone(), now).is_none())
-            .cloned()
-            .collect();
-        reported.retain(|_, last| now < *last + OVER_AFTER);
+    /// 「[Opus 5.6] Which of `failed` were not so already, each told. What was is the one told before.」
+    fn anew<'a>(&self, failed: impl Iterator<Item = &'a Error>, now: u64) -> Vec<Error> {
+        let anew = failed.filter(|why| self.reported.so(known_by(why), (*why).clone(), now)).cloned().collect();
+        self.reported.looked(now);
         anew
     }
 
     /// 「[Opus 5.6] The person's row, with what this laye alone knows of an item on it.」
-    pub async fn row<S: Store>(&self, held: &Collections<'_, S>, person: &str, now: u64) -> Result<Vec<Value>, String> {
+    pub async fn row<S: Store>(&self, held: &Collections<'_, S>, person: &str, now: u64) -> Result<Vec<Value>> {
         let mut items = held.row(person, now, true).await?;
         let unmarked = self.unmarked.lock().unwrap_or_else(PoisonError::into_inner);
         for item in items.iter_mut().filter_map(Value::as_object_mut) {
@@ -259,7 +261,7 @@ impl Carrier {
     /// 「[Opus 5.6] What is due is delivered, and what its agent did not take in its day waits for its person」
     /// 「[Opus 5.6] again, as laye-front does it every minute. Not what laye knows is with its session: the next」
     /// 「[Opus 5.6] pass marks that.」
-    pub async fn deliver_due<S: Store>(&self, held: &Collections<'_, S>, now: u64) -> Vec<String> {
+    pub async fn deliver_due<S: Store>(&self, held: &Collections<'_, S>, now: u64) -> Vec<Error> {
         let has = |id: &str| self.handing.has(id);
         held.deliver_due_but(now, &has).await
     }
@@ -295,9 +297,9 @@ impl Carrier {
 #[derive(Debug, Default)]
 pub struct Passed {
     pub wrote: usize,
-    pub failed: Vec<String>,
+    pub failed: Vec<Error>,
     /// 「[Opus 5.6] What of it is reported: each once, and not at each pass while it lasts.」
-    pub anew: Vec<String>,
+    pub anew: Vec<Error>,
 }
 
 /// 「[Opus 5.6] Each of `ids` is with its session: off the row, and said to who sent it. Why any is not」
@@ -307,16 +309,16 @@ async fn marks<S: Store>(
     ids: &[String],
     unmarked: &mut HashMap<String, String>,
     log: &(impl Fn(&str) + Send + Sync),
-) -> Vec<String> {
+) -> Vec<Error> {
     let mut failed = Vec::new();
     for id in ids {
         match held.received(id).await {
             Ok(true) => log(&format!("{id} is with its session")),
             Ok(false) => {}
             Err(why) => {
-                unmarked.insert(id.clone(), why.clone());
-                let why = format!("{id} is received, and is not marked so: {why}");
-                log(&why);
+                unmarked.insert(id.clone(), format!("{} ({})", why.title(), why.id()));
+                let why = why.pass(format!("{id} is received, and is not marked so"));
+                log(&words(&why));
                 failed.push(why);
             }
         }

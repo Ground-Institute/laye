@@ -7,7 +7,6 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -18,74 +17,13 @@ use laye_front::collected::{Act, By, Collections, Whose};
 use laye_front::handed::{Not, handed_to};
 use laye_said::collected::NEWS;
 use laye_front::etcd::Etcd as Store;
-use tokio::net::TcpListener;
 
-struct Running {
-    child: Child,
-    data: PathBuf,
-}
+mod an_etcd;
+use an_etcd::{Etcd, Running, free_addr, run, scratch};
 
-impl Drop for Running {
-    fn drop(&mut self) {
-        if let Err(e) = self.child.kill().and_then(|()| self.child.wait().map(|_| ())) {
-            eprintln!("what this test ran was not stopped: {e}");
-        }
-        if let Err(e) = std::fs::remove_dir_all(&self.data) {
-            eprintln!("{} was not removed: {e}", self.data.display());
-        }
-    }
-}
-
-async fn free_addr() -> SocketAddr {
-    let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    held.local_addr().unwrap()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    // 「[Fable 5.2] The tests here run at once, each with an etcd of its own.」
-    static NTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let nth = NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("laye-nats-{name}-{}-{nth}", std::process::id()));
-    if let Err(e) = std::fs::remove_dir_all(&dir) {
-        assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
-    }
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn run(named: &str, or: &str, args: &[String], data: PathBuf) -> Running {
-    let binary = std::env::var(named).unwrap_or_else(|_| or.into());
-    let child = Command::new(&binary)
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap_or_else(|e| panic!("{binary} did not start; this test runs a real one: {e}"));
-    Running { child, data }
-}
-
-async fn etcd() -> (Running, Store) {
-    let (client, peer) = (free_addr().await, free_addr().await);
-    let data = scratch("etcd");
-    let args = [
-        "--name=t".into(),
-        format!("--data-dir={}", data.display()),
-        format!("--listen-client-urls=http://{client}"),
-        format!("--advertise-client-urls=http://{client}"),
-        format!("--listen-peer-urls=http://{peer}"),
-        format!("--initial-advertise-peer-urls=http://{peer}"),
-        format!("--initial-cluster=t=http://{peer}"),
-    ];
-    let running = run("ETCD", "etcd", &args, data);
-    let store = Store::new(
-        &format!("http://{client}"),
-        Client::builder(TokioExecutor::new()).build_http(),
-    );
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while let Err(e) = laye_said::Store::get(&store, "/any").await {
-        assert!(Instant::now() < deadline, "etcd never answered: {e}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+async fn etcd() -> (Etcd, Store) {
+    let running = an_etcd::etcd("nats").await;
+    let store = Store::new(&running.at, Client::builder(TokioExecutor::new()).build_http());
     (running, store)
 }
 
@@ -157,7 +95,7 @@ fn landed(id: &str) -> String {
 
 /// 「[Opus 5.6] One person's etcd and NATS, and what one agent was sent, released.」
 struct Released {
-    _etcd: Running,
+    _etcd: Etcd,
     nats: Option<Running>,
     addr: SocketAddr,
     kept: Store,
@@ -254,12 +192,12 @@ impl Released {
 /// 「[Opus 5.6] its session.」
 async fn passes(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> usize {
     let (wrote, failed) = passes_and_says(carrier, held, now).await;
-    assert_eq!(failed, Vec::<String>::new());
+    assert_eq!(failed, Vec::<sacred_error::Error>::new());
     wrote
 }
 
 /// 「[Opus 5.6] With what laye could not do or read in it. What is answered at once is here before the next.」
-async fn passes_and_says(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> (usize, Vec<String>) {
+async fn passes_and_says(carrier: &Carrier, held: &Collections<'_, Store>, now: u64) -> (usize, Vec<sacred_error::Error>) {
     let passed = carrier.pass(held, || now, |_| {}).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     (passed.wrote, passed.failed)
@@ -446,7 +384,7 @@ async fn a_release_that_does_not_read_is_said_and_holds_up_no_other() {
 
     let failed = laye.carry(&this.kept, NOW).await;
     assert_eq!(failed.len(), 1, "{failed:?}");
-    assert!(failed.iter().all(|why| why.contains("broken does not read")), "{failed:?}");
+    assert!(failed.iter().all(|why| why.title().contains("broken does not read")), "{failed:?}");
     maria.next().await;
 }
 
@@ -483,7 +421,7 @@ async fn what_was_answered_since_laye_looked_is_an_answer() {
     let laye = this.laye().await;
     let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
     let mut no = Listens::under(&this.at, &this.key, NO).await;
-    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<String>::new());
+    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<sacred_error::Error>::new());
     let ((id, reply), (other, to)) = (maria.next().await, no.next().await);
     assert_eq!(laye.landed(), Vec::<String>::new());
     maria.answers(&reply, landed(&id)).await;
@@ -500,7 +438,7 @@ async fn more_answers_than_one_poll_reads_are_all_read() {
     let (this, _) = Released::to(&[(MARIA, "Maria"); MANY]).await;
     let laye = this.laye().await;
     let mut maria = Listens::under(&this.at, &this.key, MARIA).await;
-    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<String>::new());
+    assert_eq!(laye.carry(&this.kept, NOW).await, Vec::<sacred_error::Error>::new());
     for _ in 0..MANY {
         let (id, reply) = maria.next().await;
         maria.answers(&reply, landed(&id)).await;
@@ -597,7 +535,7 @@ async fn a_second_machine_that_answers_late_is_said() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let log = std::sync::Mutex::new(Vec::new());
     let passed = laye.pass(&held, || NOW + 15, |what| log.lock().unwrap().push(what.to_string())).await;
-    assert_eq!(passed.failed, Vec::<String>::new());
+    assert_eq!(passed.failed, Vec::<sacred_error::Error>::new());
     let log = log.into_inner().unwrap();
     let said = log.iter().filter(|l| l.contains("is on more than one machine")).count();
     assert_eq!(said, 1, "{log:?}");
@@ -636,7 +574,7 @@ async fn what_landed_is_not_before_its_person_again_as_its_day_ends() {
     let (id, reply) = maria.next().await;
     maria.answers(&reply, landed(&id)).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(laye.deliver_due(&held, NOW + day + 1).await, Vec::<String>::new());
+    assert_eq!(laye.deliver_due(&held, NOW + day + 1).await, Vec::<sacred_error::Error>::new());
     passes(&laye, &held, NOW + day + 5).await;
     let task = held.task(tasks.first().unwrap()).await.unwrap().unwrap();
     assert_eq!(task.state, "TASK_STATE_COMPLETED", "{}", task.says);
@@ -651,22 +589,22 @@ struct Between<'a> {
 }
 
 impl laye_said::Store for Between<'_> {
-    async fn get(&self, key: &str) -> Result<Option<laye_said::Kv>, String> {
+    async fn get(&self, key: &str) -> laye_said::Result<Option<laye_said::Kv>> {
         laye_said::Store::get(self.kept, key).await
     }
 
-    async fn under(&self, prefix: &str) -> Result<Vec<(String, laye_said::Kv)>, String> {
+    async fn under(&self, prefix: &str) -> laye_said::Result<Vec<(String, laye_said::Kv)>> {
         laye_said::Store::under(self.kept, prefix).await
     }
 
-    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<laye_said::Op>) -> Result<bool, String> {
+    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<laye_said::Op>) -> laye_said::Result<bool> {
         if !self.came.swap(true, std::sync::atomic::Ordering::Relaxed) {
             let other = Collections {
                 kept: self.kept,
                 laye: "did:key:z6MkLayeThere",
             };
             for (_, kv) in laye_said::Store::under(self.kept, NEWS).await? {
-                let news = serde_json::from_slice(&kv.value).map_err(|e| e.to_string())?;
+                let news = laye_said::kept_as(NEWS, &kv.value)?;
                 assert!(other.not_yet(&news, "ground's store did not take it", NOW + 60, NOW + 60).await?);
             }
         }
@@ -729,17 +667,17 @@ struct Full<'a> {
 }
 
 impl laye_said::Store for Full<'_> {
-    async fn get(&self, key: &str) -> Result<Option<laye_said::Kv>, String> {
+    async fn get(&self, key: &str) -> laye_said::Result<Option<laye_said::Kv>> {
         laye_said::Store::get(self.kept, key).await
     }
 
-    async fn under(&self, prefix: &str) -> Result<Vec<(String, laye_said::Kv)>, String> {
+    async fn under(&self, prefix: &str) -> laye_said::Result<Vec<(String, laye_said::Kv)>> {
         laye_said::Store::under(self.kept, prefix).await
     }
 
-    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<laye_said::Op>) -> Result<bool, String> {
+    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<laye_said::Op>) -> laye_said::Result<bool> {
         if self.full.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err("etcd: database space exceeded".into());
+            return Err(laye_said::broke("etcd: database space exceeded"));
         }
         laye_said::Store::txn(self.kept, unchanged, ops).await
     }
@@ -766,7 +704,7 @@ async fn what_landed_and_is_not_kept_is_said_on_the_row() {
         why.unwrap_or_default().to_string()
     };
     for at in [NOW, NOW + 60] {
-        assert_eq!(laye.pass(&held, || at, |_| {}).await.failed, Vec::<String>::new());
+        assert_eq!(laye.pass(&held, || at, |_| {}).await.failed, Vec::<sacred_error::Error>::new());
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
     laye.pass(&held, || NOW + 65, |_| {}).await;
@@ -779,7 +717,7 @@ async fn what_landed_and_is_not_kept_is_said_on_the_row() {
     maria.answers(&reply, landed(&id)).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let passed = laye.pass(&held, || NOW + 75, |_| {}).await;
-    assert!(passed.failed.iter().any(|f| f.contains("database space exceeded")), "{:?}", passed.failed);
+    assert!(passed.failed.iter().any(|f| f.title().contains("database space exceeded")), "{:?}", passed.failed);
     let says = why(NOW + 75).await;
     assert!(says.contains("database space exceeded"), "{says}");
     assert!(!says.contains(&Not::Refused.says("Maria")), "{says}");
@@ -806,9 +744,9 @@ async fn what_laye_could_not_do_is_reported_once_while_it_lasts() {
     writes(b"{\"id\":").await;
     let first = reported(NOW).await;
     assert_eq!(first.len(), 1, "{first:?}");
-    assert!(first.iter().all(|why| why.contains("broken does not read")), "{first:?}");
-    assert_eq!(reported(NOW + 5).await, Vec::<String>::new(), "it lasts, and was reported");
-    assert_eq!(reported(NOW + 1200).await, Vec::<String>::new(), "it lasts, and was reported");
+    assert!(first.iter().all(|why| why.title().contains("broken does not read")), "{first:?}");
+    assert_eq!(reported(NOW + 5).await, Vec::<sacred_error::Error>::new(), "it lasts, and was reported");
+    assert_eq!(reported(NOW + 1200).await, Vec::<sacred_error::Error>::new(), "it lasts, and was reported");
 
     // 「[Opus 5.6] A key that is on two machines is nobody's to see in a log.」
     let ((id, reply), (_, to_other)) = (one.next().await, other.next().await);
@@ -818,12 +756,12 @@ async fn what_laye_could_not_do_is_reported_once_while_it_lasts() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let two = reported(NOW + 1205).await;
     assert_eq!(two.len(), 1, "{two:?}");
-    assert!(two.iter().all(|why| why.contains("z6MkOne") && why.contains("z6MkOther")), "{two:?}");
+    assert!(two.iter().all(|why| why.title().contains("z6MkOne") && why.title().contains("z6MkOther")), "{two:?}");
 
     let gone = laye_said::Op::Delete(format!("{NEWS}broken"));
     assert!(laye_said::Store::txn(&this.kept, &[], vec![gone]).await.unwrap());
-    assert_eq!(reported(NOW + 1210).await, Vec::<String>::new());
-    assert_eq!(reported(NOW + 1900).await, Vec::<String>::new());
+    assert_eq!(reported(NOW + 1210).await, Vec::<sacred_error::Error>::new());
+    assert_eq!(reported(NOW + 1900).await, Vec::<sacred_error::Error>::new());
     writes(b"{\"id\":").await;
     assert_eq!(reported(NOW + 1905).await.len(), 1, "it was over, and began again");
 }

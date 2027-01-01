@@ -6,6 +6,8 @@
 
 // "BUT I WANT LAYE TO OWN IT, LAYE IS SUPPOSED TO FALL DOWN LESS EASILY THAN QNTX"
 
+use laye_said::{Result, broke, theirs, told};
+use sacred_error::Error;
 use std::collections::HashMap;
 
 use base64::Engine;
@@ -190,7 +192,7 @@ pub enum Answered {
 
 /// 「[Fable 5.2] The connector a client id names, when laye issues for it: one kept, or」
 /// 「[Fable 5.2] laye's own.」
-pub async fn client(laye: &Laye<'_>, etcd: &Etcd, did: &str) -> Result<Option<Client>, String> {
+pub async fn client(laye: &Laye<'_>, etcd: &Etcd, did: &str) -> Result<Option<Client>> {
     if did.is_empty() {
         return Ok(None);
     }
@@ -198,7 +200,7 @@ pub async fn client(laye: &Laye<'_>, etcd: &Etcd, did: &str) -> Result<Option<Cl
     match etcd.get(&key).await? {
         Some(kv) => serde_json::from_slice(&kv.value)
             .map(Some)
-            .map_err(|e| laye_said::governance::say("the-client-kept-at-does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())])),
+            .map_err(|e| broke(laye_said::governance::say("the-client-kept-at-does-not-read", &[("key", &key.to_string()), ("error", &e.to_string())]))),
         None => Ok(layes_own(laye, did)),
     }
 }
@@ -206,9 +208,12 @@ pub async fn client(laye: &Laye<'_>, etcd: &Etcd, did: &str) -> Result<Option<Cl
 /// The client id and secret a token request presents: as Basic
 /// (RFC 6749 §2.3.1, each form-encoded), or in the form.
 pub fn presented(authorization: Option<&str>, asked: &HashMap<String, String>) -> (String, String) {
-    if let Some(basic) = authorization.and_then(|a| a.strip_prefix("Basic "))
-        && let Ok(decoded) = B64.decode(basic.trim())
-        && let Ok(pair) = String::from_utf8(decoded)
+    let basic = |presented: &str| {
+        let decoded = B64.decode(presented.trim()).map_err(|e| broke(format!("Basic is not base64: {e}")))?;
+        String::from_utf8(decoded).map_err(|e| broke(format!("Basic is not text: {e}")))
+    };
+    if let Some(presented) = authorization.and_then(|a| a.strip_prefix("Basic "))
+        && let Some(pair) = theirs(basic(presented))
         && let Some((id, secret)) = pair.split_once(':')
     {
         return (issuer::decode(id), issuer::decode(secret));
@@ -229,7 +234,8 @@ pub fn presented(authorization: Option<&str>, asked: &HashMap<String, String>) -
 /// 「[Fable 5.2] its code being held to the verifier.」
 fn asserted_as(asked: &HashMap<String, String>) -> Option<String> {
     let payload = asked.get("client_assertion")?.split('.').nth(1)?;
-    let claims: serde_json::Value = serde_json::from_slice(&B64URL.decode(payload).ok()?).ok()?;
+    let read = B64URL.decode(payload).map_err(|e| broke(format!("the assertion is not base64url: {e}")));
+    let claims: serde_json::Value = theirs(read.and_then(|claims| laye_said::kept_as("the assertion", &claims)))?;
     claims.get("sub")?.as_str().map(str::to_string)
 }
 
@@ -246,7 +252,7 @@ fn for_its_node(
     laye: &Laye<'_>,
     client: &Client,
     asked: &HashMap<String, String>,
-) -> Result<(), String> {
+) -> Result<()> {
     let Some(named) = asked.get("resource") else {
         return Ok(());
     };
@@ -257,7 +263,7 @@ fn for_its_node(
     if at.is_some() && (at == origin(&client.resource) || at_laye) {
         Ok(())
     } else {
-        Err(laye_said::governance::say("s-tokens-are-for-not", &[("label", &client.label.to_string()), ("resource", &client.resource.to_string()), ("named", &named.to_string())]))
+        Err(broke(laye_said::governance::say("s-tokens-are-for-not", &[("label", &client.label.to_string()), ("resource", &client.resource.to_string()), ("named", &named.to_string())])))
     }
 }
 
@@ -307,7 +313,7 @@ pub async fn login(
 ) -> Said {
     let (_, person, level) = match laye.proven(body) {
         Ok(proven) => proven,
-        Err(refusal) => return refusal,
+        Err(refusal) => return refusal.said(),
     };
     let asked = form(journey);
     if asked.get("redirect_uri") != Some(&client.back) {
@@ -333,8 +339,9 @@ pub async fn login(
         level: level.to_string(),
         until: laye.now + CODE_LIFE,
     };
-    let Ok(value) = serde_json::to_vec(&held) else {
-        return refused(500, "server_error", laye_said::governance::say("the-code-was-not-written", &[]));
+    let value = match laye_said::written("the code", &held) {
+        Ok(value) => value,
+        Err(why) => return refused(500, "server_error", why),
     };
     match etcd
         .txn(&[], vec![Op::Put(format!("{CODES}{}", hash(&code)), value, Stays::For(CODE_LIFE))])
@@ -344,10 +351,7 @@ pub async fn login(
         Ok(false) => return refused(500, "server_error", laye_said::governance::say("etcd-did-not-keep-the-code", &[])),
         Err(why) => return refused(503, "temporarily_unavailable", why),
     }
-    eprintln!(
-        "laye-front: {person} signed in at laye for {} ({}), and it is sent a code",
-        client.label, client.did
-    );
+    println!("laye-front: {person} signed in at laye for {} ({}), and it is sent a code", client.label, client.did);
     let state = asked.get("state").cloned().unwrap_or_default();
     let joined = if client.back.contains('?') { '&' } else { '?' };
     json(
@@ -411,8 +415,9 @@ pub async fn came(etcd: &Etcd, now: u64, sent: &str) -> Said {
         Ok(None) => {}
         Err(why) => return refused(503, "temporarily_unavailable", why),
     }
-    match etcd.get(&format!("{CODES}{sent}")).await {
-        Ok(Some(kv)) if serde_json::from_slice::<Until>(&kv.value).is_ok_and(|u| u.until > now) => {
+    let at = format!("{CODES}{sent}");
+    match etcd.get(&at).await {
+        Ok(Some(kv)) if told(laye_said::kept_as::<Until>(&at, &kv.value)).is_some_and(|u| u.until > now) => {
             json(200, serde_json::json!({ "connected": false }))
         }
         Ok(_) => none(),
@@ -479,12 +484,9 @@ async fn by_code(
         }
         Err(why) => return refused(503, "temporarily_unavailable", why),
     };
-    let Ok(held) = serde_json::from_slice::<Code>(&kv.value) else {
-        return refused(
-            500,
-            "server_error",
-            laye_said::governance::say("the-code-kept-at-does-not-read", &[("key", &key.to_string())]),
-        );
+    let held = match laye_said::kept_as::<Code>(&key, &kv.value) {
+        Ok(held) => held,
+        Err(why) => return refused(500, "server_error", why),
     };
     let verifier = asked
         .get("code_verifier")
@@ -502,23 +504,24 @@ async fn by_code(
             laye_said::governance::say("the-code-is-not-this-clients-not", &[]),
         );
     }
-    let (answer, mut ops, _) = issue(laye.now, client, &held.person, &held.level);
+    let (answer, mut ops, _) = match issue(laye.now, client, &held.person, &held.level) {
+        Ok(issued) => issued,
+        Err(why) => return refused(500, "server_error", why),
+    };
     ops.push(Op::Delete(key.clone()));
     // 「[Fable 5.2] Written with the token or not at all: the page is told of a connector」
     // 「[Fable 5.2] that holds one.」
-    if let Ok(came) = serde_json::to_vec(&Came {
+    let came = Came {
         label: client.label.clone(),
         person: held.person.clone(),
         until: laye.now + CAME_LIFE,
-    }) {
+    };
+    if let Some(came) = told(laye_said::written("who came for a token", &came)) {
         ops.push(Op::Put(format!("{CAME}{}", hash(code)), came, Stays::For(CAME_LIFE)));
     }
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
-            eprintln!(
-                "laye-front: a code was exchanged for a token, client={} person={}",
-                client.did, held.person
-            );
+            println!("laye-front: a code was exchanged for a token, client={} person={}", client.did, held.person);
             json(200, answer)
         }
         Ok(false) => refused(
@@ -548,12 +551,9 @@ async fn by_refresh(
         Ok(None) => return Answered::NotLayes,
         Err(why) => return Answered::Said(refused(503, "temporarily_unavailable", why)),
     };
-    let Ok(mut held) = serde_json::from_slice::<Refresh>(&kv.value) else {
-        return Answered::Said(refused(
-            500,
-            "server_error",
-            laye_said::governance::say("the-refresh-token-kept-at-does-not", &[("key", &key.to_string())]),
-        ));
+    let mut held = match laye_said::kept_as::<Refresh>(&key, &kv.value) {
+        Ok(held) => held,
+        Err(why) => return Answered::Said(refused(500, "server_error", why)),
     };
     if held.client != client.did {
         return Answered::Said(refused(
@@ -565,10 +565,7 @@ async fn by_refresh(
     // "A refresh token presented twice is still treated as stolen, as qq does now."
     if held.spent.is_some() {
         let revoked = revoke_after(etcd, held.next.clone(), laye.now).await;
-        eprintln!(
-            "laye-front: a spent refresh token was presented again, client={} person={}; {revoked} issued after it revoked",
-            client.did, held.person
-        );
+        println!("laye-front: a spent refresh token was presented again, client={} person={}; {revoked} issued after it revoked", client.did, held.person);
         return Answered::Said(refused(
             400,
             "invalid_grant",
@@ -585,23 +582,20 @@ async fn by_refresh(
             laye_said::governance::say("is-no-longer-a-root-or-let", &[("person", &held.person.to_string())]),
         ));
     }
-    let (answer, mut ops, next) = issue(laye.now, client, &held.person, &held.level);
+    let (answer, mut ops, next) = match issue(laye.now, client, &held.person, &held.level) {
+        Ok(issued) => issued,
+        Err(why) => return Answered::Said(refused(500, "server_error", why)),
+    };
     held.spent = Some(laye.now);
     held.next = Some(next);
-    let Ok(value) = serde_json::to_vec(&held) else {
-        return Answered::Said(refused(
-            500,
-            "server_error",
-            laye_said::governance::say("the-spent-refresh-token-was-not-written", &[]),
-        ));
+    let value = match laye_said::written("the spent refresh token", &held) {
+        Ok(value) => value,
+        Err(why) => return Answered::Said(refused(500, "server_error", why)),
     };
     ops.push(Op::Put(key.clone(), value, Stays::until(held.until, laye.now)));
     match etcd.txn(&[(&key, kv.mod_revision)], ops).await {
         Ok(true) => {
-            eprintln!(
-                "laye-front: a refresh token was exchanged for the next, client={} person={}",
-                client.did, held.person
-            );
+            println!("laye-front: a refresh token was exchanged for the next, client={} person={}", client.did, held.person);
             Answered::Said(json(200, answer))
         }
         Ok(false) => Answered::Said(refused(
@@ -620,7 +614,7 @@ fn issue(
     client: &Client,
     person: &str,
     level: &str,
-) -> (serde_json::Value, Vec<Op>, String) {
+) -> Result<(serde_json::Value, Vec<Op>, String)> {
     let seed: [u8; 32] = rand::random();
     let token = format!(
         "{}{}",
@@ -645,18 +639,18 @@ fn issue(
         next: None,
     };
     let refresh_hash = hash(&refresh);
-    let mut ops = Vec::new();
-    if let (Ok(a), Ok(r)) = (serde_json::to_vec(&access), serde_json::to_vec(&renewed)) {
-        ops.push(Op::Put(format!("{TOKENS}{}", hash(&token)), a, Stays::For(TOKEN_LIFE)));
-        ops.push(Op::Put(format!("{REFRESH}{refresh_hash}"), r, Stays::For(REFRESH_LIFE)));
-    }
+    let (a, r) = (laye_said::written("a token", &access)?, laye_said::written("a refresh token", &renewed)?);
+    let ops = vec![
+        Op::Put(format!("{TOKENS}{}", hash(&token)), a, Stays::For(TOKEN_LIFE)),
+        Op::Put(format!("{REFRESH}{refresh_hash}"), r, Stays::For(REFRESH_LIFE)),
+    ];
     let answer = serde_json::json!({
         "access_token": token,
         "token_type": "bearer",
         "expires_in": TOKEN_LIFE,
         "refresh_token": refresh,
     });
-    (answer, ops, refresh_hash)
+    Ok((answer, ops, refresh_hash))
 }
 
 /// The did:key an ed25519 seed names (QNTX internal/access MintToken).
@@ -666,7 +660,10 @@ fn did_of_seed(mut seed: [u8; 32]) -> String {
             let pair = libp2p_identity::ed25519::Keypair::from(secret);
             laye_me::didkey::encode(&pair.public().to_bytes())
         }
-        Err(_) => String::new(),
+        Err(e) => {
+            broke(format!("a connector has no key of its own: {e}")).tell();
+            String::new()
+        }
     }
 }
 
@@ -678,15 +675,21 @@ async fn revoke_after(etcd: &Etcd, mut next: Option<String>, now: u64) -> usize 
     for _ in 0..CHAIN {
         let Some(at) = next.take() else { break };
         let key = format!("{REFRESH}{at}");
-        let Ok(Some(kv)) = etcd.get(&key).await else {
-            break;
+        let kept = match etcd.get(&key).await {
+            Ok(Some(kv)) => laye_said::kept_as::<Refresh>(&key, &kv.value),
+            Ok(None) => break,
+            Err(why) => Err(why),
         };
-        let Ok(mut held) = serde_json::from_slice::<Refresh>(&kv.value) else {
-            break;
+        let mut held = match kept {
+            Ok(held) => held,
+            Err(why) => {
+                why.pass("what came after a stolen refresh token may still stand").tell();
+                break;
+            }
         };
         next = held.next.take();
         held.spent.get_or_insert(now);
-        let Ok(value) = serde_json::to_vec(&held) else {
+        let Some(value) = told(laye_said::written("the spent refresh token", &held)) else {
             break;
         };
         let ops = vec![
@@ -694,9 +697,7 @@ async fn revoke_after(etcd: &Etcd, mut next: Option<String>, now: u64) -> usize 
             Op::Delete(format!("{TOKENS}{}", held.access)),
         ];
         if let Err(why) = etcd.txn(&[], ops).await {
-            eprintln!(
-                "laye-front: a refresh token issued after a stolen one was not revoked: {why}"
-            );
+            why.pass("a refresh token issued after a stolen one was not revoked").tell();
             break;
         }
         revoked += 1;
@@ -718,9 +719,9 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
     }
     let inactive = json(200, serde_json::json!({ "active": false }));
     let held = match etcd.get(&format!("{TOKENS}{}", hash(token))).await {
-        Ok(Some(kv)) => match serde_json::from_slice::<Access>(&kv.value) {
+        Ok(Some(kv)) => match laye_said::kept_as::<Access>(&format!("{TOKENS}{}", hash(token)), &kv.value) {
             Ok(held) => held,
-            Err(_) => return inactive,
+            Err(why) => return refused(500, "server_error", why),
         },
         Ok(None) => return inactive,
         // Not an answer: the node asks again, rather than holding it inactive.
@@ -758,7 +759,7 @@ pub async fn introspect(laye: &Laye<'_>, etcd: &Etcd, body: &[u8]) -> Said {
 }
 
 /// 「[Fable 5.2] Codes, tokens, refresh tokens and who came for one, past their end, deleted. Why any was not.」
-pub async fn sweep(etcd: &Etcd, now: u64) -> Vec<String> {
+pub async fn sweep(etcd: &Etcd, now: u64) -> Vec<Error> {
     let mut why = Vec::new();
     for prefix in [CODES, TOKENS, REFRESH, CAME] {
         let held = match etcd.under(prefix).await {
@@ -769,7 +770,13 @@ pub async fn sweep(etcd: &Etcd, now: u64) -> Vec<String> {
             }
         };
         for (key, kv) in held {
-            let ended = serde_json::from_slice::<Until>(&kv.value).is_ok_and(|u| u.until <= now);
+            let ended = match laye_said::kept_as::<Until>(&key, &kv.value) {
+                Ok(kept) => kept.until <= now,
+                Err(e) => {
+                    why.push(e);
+                    continue;
+                }
+            };
             if ended
                 && let Err(e) = etcd
                     .txn(&[(&key, kv.mod_revision)], vec![Op::Delete(key.clone())])

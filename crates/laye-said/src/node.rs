@@ -5,6 +5,8 @@
 //! 「[Opus 5.6] agent, how the turn it became ended, what became of it, and what waits for a person the node admitted.」
 //! 「[Opus 5.6] laye-front and C answer it alike.」
 
+use crate::{Refusable, broke};
+use crate::Result;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -59,7 +61,7 @@ pub fn hands<'a>(method: &str, path: &'a str) -> Option<Hands<'a>> {
 }
 
 /// 「[Opus 5.6] What a node is answered: a body, or the status it is refused with and why.」
-pub type Answered = Result<Value, (u16, String)>;
+pub type Answered = Refusable<Value>;
 
 /// 「[Fable 5.2] What QNTX hands laye of a turn: the Tasks of the says it was, the state it」
 /// 「[Fable 5.2] is in as A2A 1.0 names it, and what the agent answered.」
@@ -75,8 +77,8 @@ struct Turned {
 pub async fn turned<S: Store>(held: &Collections<'_, S>, body: &[u8], now: u64) -> Answered {
     let asked = match serde_json::from_slice::<Turned>(body) {
         Ok(t) if !t.tasks.is_empty() && t.state.starts_with("TASK_STATE_") => t,
-        Ok(_) => return Err((400, say("tasks-and-a-state-as-a2a-names", &[]))),
-        Err(e) => return Err((400, say("not-how-a-turn-ended", &[("error", &e.to_string())]))),
+        Ok(_) => return Err((400, broke(say("tasks-and-a-state-as-a2a-names", &[])))),
+        Err(e) => return Err((400, broke(say("not-how-a-turn-ended", &[("error", &e.to_string())])))),
     };
     let mut kept = 0;
     for id in &asked.tasks {
@@ -122,7 +124,7 @@ struct ConnectorSaid {
 }
 
 /// 「[Opus 5.6] Who holds a name here: their key, and the name as they wrote it.」
-pub async fn named<S: Store>(kept: &S, name: &str) -> Result<Option<(String, String)>, String> {
+pub async fn named<S: Store>(kept: &S, name: &str) -> Result<Option<(String, String)>> {
     let name = name.replace("%20", " ");
     let Some(kv) = kept
         .get(&format!("/names/{}", name.to_ascii_lowercase()))
@@ -131,7 +133,7 @@ pub async fn named<S: Store>(kept: &S, name: &str) -> Result<Option<(String, Str
         return Ok(None);
     };
     let held: Value = serde_json::from_slice(&kv.value).map_err(|e| {
-        say("the-name-does-not-read", &[("name", &name), ("error", &e.to_string())])
+        broke(say("the-name-does-not-read", &[("name", &name), ("error", &e.to_string())]))
     })?;
     Ok(held.get("did").and_then(Value::as_str).map(|did| {
         let called = held
@@ -156,14 +158,14 @@ pub async fn said<S: Store>(
 ) -> Answered {
     let asked = match serde_json::from_slice::<ConnectorSaid>(body) {
         Ok(s) if !s.says.trim().is_empty() && !s.from_did.is_empty() => s,
-        Ok(_) => return Err((400, say("to-from-did-and-says-are-each", &[]))),
-        Err(e) => return Err((400, say("not-what-a-connector-said", &[("error", &e.to_string())]))),
+        Ok(_) => return Err((400, broke(say("to-from-did-and-says-are-each", &[])))),
+        Err(e) => return Err((400, broke(say("not-what-a-connector-said", &[("error", &e.to_string())])))),
     };
     let (did, called) = if asked.to_did.is_empty() {
         named(held.kept, &asked.to)
             .await
             .map_err(|why| (503, why))?
-            .ok_or_else(|| (404, say("nobody-holds-the-name", &[("to", &asked.to)])))?
+            .ok_or_else(|| (404, broke(say("nobody-holds-the-name", &[("to", &asked.to)]))))?
     } else {
         (asked.to_did.clone(), asked.to.clone())
     };
@@ -210,14 +212,14 @@ struct TaskAsked {
 pub async fn task<S: Store>(held: &Collections<'_, S>, body: &[u8]) -> Answered {
     let asked = match serde_json::from_slice::<TaskAsked>(body) {
         Ok(a) if !a.id.is_empty() && !a.to.is_empty() => a,
-        Ok(_) => return Err((400, say("id-and-to-are-each-named", &[]))),
-        Err(e) => return Err((400, say("not-a-task-asked-after", &[("error", &e.to_string())]))),
+        Ok(_) => return Err((400, broke(say("id-and-to-are-each-named", &[])))),
+        Err(e) => return Err((400, broke(say("not-a-task-asked-after", &[("error", &e.to_string())])))),
     };
     match held.task(&asked.id).await {
         Ok(Some(task)) if task.to.eq_ignore_ascii_case(&asked.to) => Ok(task.a2a()),
         Ok(_) => Err((
             404,
-            say("laye-keeps-no-task-of-what-was", &[("id", &asked.id), ("to", &asked.to)]),
+            broke(say("laye-keeps-no-task-of-what-was", &[("id", &asked.id), ("to", &asked.to)])),
         )),
         Err(why) => Err((503, why)),
     }
@@ -239,11 +241,11 @@ struct ForAPerson {
 const PRESSED_FROM_MOST: usize = 40;
 
 /// 「[Opus 5.6] The route of the person a node asks for, and where they pressed at it: one short line, or nothing.」
-pub fn for_whom(body: &[u8]) -> Result<(String, String), (u16, String)> {
+pub fn for_whom(body: &[u8]) -> Refusable<(String, String)> {
     let asked = match serde_json::from_slice::<ForAPerson>(body) {
         Ok(asked) if !asked.person.is_empty() => asked,
-        Ok(_) => return Err((400, say("person-names-whom-it-is-asked-for", &[]))),
-        Err(e) => return Err((400, say("not-what-is-asked-for-a-person", &[("error", &e.to_string())]))),
+        Ok(_) => return Err((400, broke(say("person-names-whom-it-is-asked-for", &[])))),
+        Err(e) => return Err((400, broke(say("not-what-is-asked-for-a-person", &[("error", &e.to_string())])))),
     };
     let from = asked.from.trim();
     let from = if from.contains(['\r', '\n']) || from.chars().count() > PRESSED_FROM_MOST {

@@ -5,7 +5,7 @@
 
 fn main() -> std::process::ExitCode {
     let Some(name) = std::env::args().nth(1) else {
-        eprintln!("c-routes <name>: the name whose routes to C are printed");
+        laye_said::broke("c-routes <name>: the name whose routes to C are printed").tell();
         return std::process::ExitCode::FAILURE;
     };
     for route in laye_said::at_c::routes(&name) {

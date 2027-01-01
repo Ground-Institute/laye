@@ -31,6 +31,14 @@
           "run": "curl -fsSLO https://github.com/nats-io/nats-server/releases/download/v2.14.6/nats-server-v2.14.6-linux-amd64.tar.gz\necho \"61c3d55f69f61ec616b75782250936445f2819e9e5f2ae6159b10a31abd2200c  nats-server-v2.14.6-linux-amd64.tar.gz\" | sha256sum --check\ntar -xzf nats-server-v2.14.6-linux-amd64.tar.gz\necho \"$PWD/nats-server-v2.14.6-linux-amd64\" >> \"$GITHUB_PATH\"\n"
         },
         {
+          "name": "No error is lost",
+          "run": "cargo clippy --locked --workspace"
+        },
+        {
+          "name": "No error is lost in the browser",
+          "run": "cargo clippy --locked -p laye-p2p --target wasm32-unknown-unknown"
+        },
+        {
           "name": "Every crate's tests",
           "run": "cargo test --workspace"
         },

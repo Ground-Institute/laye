@@ -8,6 +8,7 @@
 // 「[Opus 5.6] they sign in there and come back to this laye's own door with a ticket, as to mycelia's (door.rs).」
 // 「[Opus 5.6] That is asked once. The passkey made, no other laye shows anyone here again.」
 
+use crate::{Refusable, broke};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use laye_me::Keypair;
@@ -33,8 +34,6 @@ pub fn door_of(name: &str) -> String {
     format!("https://{name}/door")
 }
 
-type Refused = (u16, String);
-
 impl Own<'_> {
     fn what(&self, person: &str) -> String {
         format!("passkey at {} for {person}", self.at.rp_id)
@@ -44,11 +43,11 @@ impl Own<'_> {
         format!("{OWN}{}", self.at.rp_id)
     }
 
-    async fn is_the_operator<K: Store>(&self, kept: &K, person: &str) -> Result<(), Refused> {
+    async fn is_the_operator<K: Store>(&self, kept: &K, person: &str) -> Refusable<()> {
         if people::same(kept, self.operator, person).await.map_err(|why| (503, why))? {
             return Ok(());
         }
-        Err((403, format!("{person} does not operate {}", self.at.rp_id)))
+        Err((403, broke(format!("{person} does not operate {}", self.at.rp_id))))
     }
 
     /// 「[Opus 5.6] The operator came back with `ticket`: what their browser is asked, to make the passkey.」
@@ -56,9 +55,9 @@ impl Own<'_> {
         self.begun(kept, ticket, now).await.unwrap_or_else(|(status, why)| refused(status, why))
     }
 
-    async fn begun<K: Store>(&self, kept: &K, ticket: &str, now: u64) -> Result<Answer, Refused> {
+    async fn begun<K: Store>(&self, kept: &K, ticket: &str, now: u64) -> Refusable<Answer> {
         if kept.get(&self.mark()).await.map_err(|why| (503, why))?.is_some() {
-            return Err((409, format!("{} has its passkey: sign in with that", self.at.rp_id)));
+            return Err((409, broke(format!("{} has its passkey: sign in with that", self.at.rp_id))));
         }
         let (to, by) = ([door_of(&self.at.rp_id)], [self.laye.to_string()]);
         let doors = Doors { to: &to, begun_by: &by };
@@ -78,9 +77,9 @@ impl Own<'_> {
     }
 
     /// 「[Opus 5.6] The passkey as made, kept: once, for who it was begun for.」
-    pub async fn finish<K: Store>(&self, kept: &K, body: &[u8], now: u64) -> Result<Passkey, Refused> {
+    pub async fn finish<K: Store>(&self, kept: &K, body: &[u8], now: u64) -> Refusable<Passkey> {
         let body: serde_json::Value =
-            serde_json::from_slice(body).map_err(|e| (400, format!("the response does not read: {e}")))?;
+            serde_json::from_slice(body).map_err(|e| (400, broke(format!("the response does not read: {e}"))))?;
         let person = body.get("person").and_then(|p| p.as_str()).unwrap_or_default();
         let made = made::read(&body, self.at)?;
         let by = [self.laye.to_string()];
@@ -99,7 +98,7 @@ impl Own<'_> {
             at: now,
             shown: Some(shown_by_passkey(kept, person).await.map_err(|why| (503, why))?),
         };
-        let value = serde_json::to_vec(&passkey).map_err(|e| (500, e.to_string()))?;
+        let value = serde_json::to_vec(&passkey).map_err(|e| (500, broke(e.to_string())))?;
         let (at, mark, answered) = (format!("{PASSKEYS}{}", made.id), self.mark(), format!("{ANSWERED}{}", begun.nonce));
         let ops = vec![
             Op::Put(at.clone(), value, Stays::UntilTakenOut),
@@ -108,7 +107,7 @@ impl Own<'_> {
         ];
         match kept.txn(&[(&at, 0), (&mark, 0), (&answered, 0)], ops).await {
             Ok(true) => Ok(passkey),
-            Ok(false) => Err((409, format!("{} has its passkey: sign in with that", self.at.rp_id))),
+            Ok(false) => Err((409, broke(format!("{} has its passkey: sign in with that", self.at.rp_id)))),
             Err(why) => Err((503, why)),
         }
     }

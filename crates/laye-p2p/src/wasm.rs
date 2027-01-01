@@ -8,7 +8,7 @@
 // emit straight through.
 #![allow(clippy::result_large_err)]
 
-use crate::error::{self as errpipe, build, build_panic};
+use crate::error::{self as errpipe, Result, build, build_panic};
 use crate::store::{IdentityStore, InMemoryStore, load_or_generate};
 use futures::channel::oneshot;
 use laye_me::{Keypair, SignedBinding};
@@ -40,10 +40,20 @@ struct BootConfig {
     binding_signers: Vec<String>,
 }
 
-/// Parse the configured signers, dropping anything that is not 32 hex bytes.
-/// A malformed entry is a host misconfiguration, not a reason to refuse init.
+/// Parse the configured signers. A malformed entry is a host misconfiguration,
+/// not a reason to refuse init: it is told, and trusts nobody.
 fn parse_binding_signers(hexes: &[String]) -> Vec<[u8; 32]> {
-    hexes.iter().filter_map(|entry| hex_to_key(entry)).collect()
+    let mut keys = Vec::new();
+    for entry in hexes {
+        match hex_to_key(entry) {
+            Some(key) => keys.push(key),
+            None => {
+                let why = format!("{entry:?} is not 64 hex characters");
+                build(Severity::Error, SURFACE, "binding-signers", "a binding signer is no key", why).tell();
+            }
+        }
+    }
+    keys
 }
 
 fn default_identify() -> String {
@@ -79,6 +89,7 @@ thread_local! {
 /// A panic is a typed Panic error in the same buffer as everything else.
 #[wasm_bindgen(start)]
 pub fn __start() {
+    errpipe::keeps();
     std::panic::set_hook(Box::new(|info| {
         let location = info
             .location()
@@ -91,7 +102,7 @@ pub fn __start() {
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "<non-string panic payload>".to_string());
         let err = build_panic(location, format!("panic: {msg}"), None);
-        errpipe::emit(err);
+        err.tell();
     }));
 }
 
@@ -100,7 +111,7 @@ pub fn __start() {
 #[wasm_bindgen]
 pub async fn init(config_json: String) {
     if let Err(err) = init_inner(config_json).await {
-        errpipe::emit(err);
+        err.tell();
     }
 }
 
@@ -126,8 +137,11 @@ pub fn did() -> String {
 #[wasm_bindgen]
 pub fn owner_did(seed: Vec<u8>) -> String {
     match crate::didkey::keypair_from_seed(&seed) {
-        Some(kp) => crate::didkey::encode(&kp.public().to_bytes()),
-        None => String::new(),
+        Ok(kp) => crate::didkey::encode(&kp.public().to_bytes()),
+        Err(err) => {
+            err.tell();
+            String::new()
+        }
     }
 }
 
@@ -136,8 +150,11 @@ pub fn owner_did(seed: Vec<u8>) -> String {
 #[wasm_bindgen]
 pub fn owner_sign(seed: Vec<u8>, message: Vec<u8>) -> Vec<u8> {
     match crate::didkey::keypair_from_seed(&seed) {
-        Some(kp) => kp.sign(&message),
-        None => Vec::new(),
+        Ok(kp) => kp.sign(&message),
+        Err(err) => {
+            err.tell();
+            Vec::new()
+        }
     }
 }
 
@@ -147,7 +164,7 @@ pub fn sign(bytes: Vec<u8>) -> Vec<u8> {
     match sign_inner(&bytes) {
         Ok(sig) => sig,
         Err(err) => {
-            errpipe::emit(err);
+            err.tell();
             Vec::new()
         }
     }
@@ -157,7 +174,10 @@ pub fn sign(bytes: Vec<u8>) -> Vec<u8> {
 #[wasm_bindgen]
 pub fn bindings() -> String {
     STATE.with(|s| {
-        serde_json::to_string(&s.borrow().self_bindings).unwrap_or_else(|_| "[]".to_string())
+        serde_json::to_string(&s.borrow().self_bindings).unwrap_or_else(|e| {
+            build(Severity::Error, SURFACE, "bindings", "the bindings did not write", e.to_string()).tell();
+            "[]".to_string()
+        })
     })
 }
 
@@ -167,17 +187,18 @@ pub fn bindings() -> String {
 pub fn accept_binding(binding_json: String) {
     let envelope = format!("{{\"type\":\"laye/identity/link\",\"signed\":{binding_json}}}");
     if let Err(err) = handle_login_message(&envelope) {
-        errpipe::emit(err);
+        err.tell();
     }
 }
 
 /// The buffered typed errors, for a host that renders its own surface.
 #[wasm_bindgen]
 pub fn errors() -> String {
-    serde_json::to_string(&errpipe::peek_all()).unwrap_or_else(|_| "[]".to_string())
+    let whole = errpipe::peek_all();
+    serde_json::to_string(&whole).unwrap_or_else(|e| format!("{:?}", format!("the Errors did not write: {e}: {whole:?}")))
 }
 
-fn sign_inner(bytes: &[u8]) -> Result<Vec<u8>, SacredError> {
+fn sign_inner(bytes: &[u8]) -> Result<Vec<u8>> {
     STATE.with(|s| {
         let st = s.borrow();
         let net = st.net.as_ref().ok_or_else(|| {
@@ -201,7 +222,7 @@ fn sign_inner(bytes: &[u8]) -> Result<Vec<u8>, SacredError> {
     })
 }
 
-async fn init_inner(config_json: String) -> Result<(), SacredError> {
+async fn init_inner(config_json: String) -> Result<()> {
     let config: BootConfig = serde_json::from_str(&config_json).map_err(|e| {
         build(
             Severity::Error,
@@ -212,25 +233,9 @@ async fn init_inner(config_json: String) -> Result<(), SacredError> {
         )
     })?;
 
-    let db = idb_open().await.map_err(|why| {
-        build(
-            Severity::Error,
-            SURFACE,
-            "idb-open",
-            "IndexedDB open failed",
-            why,
-        )
-    })?;
+    let db = idb_open().await.map_err(|why| why.pass("IndexedDB open failed"))?;
 
-    let existing_bytes = idb_load_bytes(&db).await.map_err(|why| {
-        build(
-            Severity::Error,
-            SURFACE,
-            "idb-load-identity",
-            "IndexedDB load identity failed",
-            why,
-        )
-    })?;
+    let existing_bytes = idb_load_bytes(&db).await.map_err(|why| why.pass("IndexedDB load identity failed"))?;
 
     let store = InMemoryStore::from_option(existing_bytes.clone());
     let keypair = load_or_generate(&store).map_err(|e| {
@@ -263,15 +268,7 @@ async fn init_inner(config_json: String) -> Result<(), SacredError> {
                     "load returned None after fresh()",
                 )
             })?;
-        idb_save_bytes(&db, &fresh_bytes).await.map_err(|why| {
-            build(
-                Severity::Error,
-                SURFACE,
-                "idb-save-identity",
-                "IndexedDB save identity failed",
-                why,
-            )
-        })?;
+        idb_save_bytes(&db, &fresh_bytes).await.map_err(|why| why.pass("IndexedDB save identity failed"))?;
     }
 
     let self_pubkey = self_ed25519_pubkey(&keypair)?;
@@ -283,13 +280,7 @@ async fn init_inner(config_json: String) -> Result<(), SacredError> {
     let self_bindings = match idb_load_bindings(&db).await {
         Ok(loaded) => loaded,
         Err(why) => {
-            errpipe::emit(build(
-                Severity::Warn,
-                SURFACE,
-                "idb-load-bindings",
-                "IndexedDB load bindings failed, continuing with none",
-                why,
-            ));
+            why.pass("IndexedDB load bindings failed, continuing with none").tell();
             Vec::new()
         }
     };
@@ -318,16 +309,24 @@ async fn init_inner(config_json: String) -> Result<(), SacredError> {
     let dropped = self_bindings.len();
     let self_bindings: Vec<SignedBinding> = self_bindings
         .into_iter()
-        .filter(|b| binding_signers.contains(&b.signer_pubkey) && b.verify().is_ok())
+        .filter(|b| binding_signers.contains(&b.signer_pubkey))
+        .filter(|b| match b.verify() {
+            Ok(()) => true,
+            Err(e) => {
+                build(Severity::Warn, SURFACE, "idb-unverified-binding", "a stored binding does not verify", format!("{e:?}")).tell();
+                false
+            }
+        })
         .collect();
     if dropped > self_bindings.len() {
-        errpipe::emit(build(
+        build(
             Severity::Warn,
             SURFACE,
             "idb-untrusted-binding",
             "stored bindings dropped: signer is not in auth.binding_signers",
             format!("{} of {dropped} kept", self_bindings.len()),
-        ));
+        )
+        .tell();
     }
 
     STATE.with(|s| {
@@ -348,7 +347,7 @@ async fn drive_forever(drive: NetDrive) {
     drive.await;
 }
 
-fn handle_login_message(json_str: &str) -> Result<(), SacredError> {
+fn handle_login_message(json_str: &str) -> Result<()> {
     let msg: BrokerMessageWire = serde_json::from_str(json_str).map_err(|e| {
         build(
             Severity::Warn,
@@ -419,27 +418,9 @@ fn handle_login_message(json_str: &str) -> Result<(), SacredError> {
 
     let bindings_snap = STATE.with(|s| s.borrow().self_bindings.clone());
     spawn_local(async move {
-        match idb_open().await {
-            Ok(db) => {
-                if let Err(why) = idb_save_bindings(&db, &bindings_snap).await {
-                    errpipe::emit(build(
-                        Severity::Warn,
-                        SURFACE,
-                        "idb-save-bindings",
-                        "IndexedDB save bindings failed",
-                        why,
-                    ));
-                }
-            }
-            Err(why) => {
-                errpipe::emit(build(
-                    Severity::Warn,
-                    SURFACE,
-                    "idb-open",
-                    "IndexedDB open failed in login persist",
-                    why,
-                ));
-            }
+        let saved = async { idb_save_bindings(&idb_open().await?, &bindings_snap).await };
+        if let Err(why) = saved.await {
+            why.pass("the binding is not kept past this page").tell();
         }
     });
     Ok(())
@@ -447,7 +428,7 @@ fn handle_login_message(json_str: &str) -> Result<(), SacredError> {
 
 /// The 32 raw bytes behind this keypair's public half. did:key, the peer hex
 /// and a binding claim are all this value in another encoding.
-fn self_ed25519_pubkey(kp: &Keypair) -> Result<[u8; 32], SacredError> {
+fn self_ed25519_pubkey(kp: &Keypair) -> Result<[u8; 32]> {
     let ed = kp.public().try_into_ed25519().map_err(|e| {
         build(
             Severity::Error,
@@ -468,10 +449,10 @@ fn hex_to_key(s: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0u8; 32];
-    for (i, slot) in out.iter_mut().enumerate() {
-        let hi = nibble(chars[i * 2])?;
-        let lo = nibble(chars[i * 2 + 1])?;
-        *slot = (hi << 4) | lo;
+    for (slot, pair) in out.iter_mut().zip(chars.chunks_exact(2)) {
+        for c in pair {
+            *slot = (*slot << 4) | nibble(*c)?;
+        }
     }
     Some(out)
 }
@@ -486,33 +467,34 @@ fn nibble(c: u8) -> Option<u8> {
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-async fn idb_open() -> Result<web_sys::IdbDatabase, String> {
+#[track_caller]
+fn idb(why: impl Into<String>) -> SacredError {
+    build(Severity::Error, SURFACE, "idb", "IndexedDB did not do what it was asked", why)
+}
+
+async fn idb_open() -> Result<web_sys::IdbDatabase> {
     let factory = web_sys::window()
-        .ok_or_else(|| "no window".to_string())?
+        .ok_or_else(|| idb("no window"))?
         .indexed_db()
-        .map_err(|e| format!("indexed_db(): {e:?}"))?
-        .ok_or_else(|| "indexedDB unavailable".to_string())?;
+        .map_err(|e| idb(format!("indexed_db(): {e:?}")))?
+        .ok_or_else(|| idb("indexedDB unavailable"))?;
     let req = factory
         .open_with_u32(IDB_NAME, 1)
-        .map_err(|e| format!("open(): {e:?}"))?;
+        .map_err(|e| idb(format!("open(): {e:?}")))?;
 
     let upgrade_req = req.clone();
     let onupgrade = Closure::<dyn FnMut(web_sys::IdbVersionChangeEvent)>::new(
         move |_ev: web_sys::IdbVersionChangeEvent| {
-            let Ok(val) = upgrade_req.result() else {
-                return;
-            };
-            let Ok(db) = val.dyn_into::<web_sys::IdbDatabase>() else {
-                return;
+            let db = upgrade_req
+                .result()
+                .and_then(|val| val.dyn_into::<web_sys::IdbDatabase>())
+                .map_err(|e| idb(format!("the store was not made: {e:?}")));
+            let db = match db {
+                Ok(db) => db,
+                Err(err) => return err.tell(),
             };
             let names = db.object_store_names();
             let mut has_store = false;
@@ -522,8 +504,10 @@ async fn idb_open() -> Result<web_sys::IdbDatabase, String> {
                     break;
                 }
             }
-            if !has_store {
-                let _ = db.create_object_store(IDB_STORE);
+            if !has_store
+                && let Err(e) = db.create_object_store(IDB_STORE)
+            {
+                idb(format!("the store was not made: {e:?}")).tell();
             }
         },
     );
@@ -532,89 +516,89 @@ async fn idb_open() -> Result<web_sys::IdbDatabase, String> {
 
     let val = idb_request_promise(req.unchecked_ref::<web_sys::IdbRequest>()).await?;
     val.dyn_into::<web_sys::IdbDatabase>()
-        .map_err(|_| "IdbOpenDbRequest result was not an IdbDatabase".to_string())
+        .map_err(|got| idb(format!("IdbOpenDbRequest result was not an IdbDatabase: {got:?}")))
 }
 
-async fn idb_load_bytes(db: &web_sys::IdbDatabase) -> Result<Option<Vec<u8>>, String> {
+async fn idb_load_bytes(db: &web_sys::IdbDatabase) -> Result<Option<Vec<u8>>> {
     let tx = db
         .transaction_with_str(IDB_STORE)
-        .map_err(|e| format!("transaction(readonly): {e:?}"))?;
+        .map_err(|e| idb(format!("transaction(readonly): {e:?}")))?;
     let store = tx
         .object_store(IDB_STORE)
-        .map_err(|e| format!("object_store: {e:?}"))?;
+        .map_err(|e| idb(format!("object_store: {e:?}")))?;
     let req = store
         .get(&JsValue::from_str(IDB_KEY))
-        .map_err(|e| format!("get: {e:?}"))?;
+        .map_err(|e| idb(format!("get: {e:?}")))?;
     let val = idb_request_promise(&req).await?;
     if val.is_null() || val.is_undefined() {
         return Ok(None);
     }
     let arr = val
         .dyn_into::<js_sys::Uint8Array>()
-        .map_err(|_| "stored identity is not a Uint8Array".to_string())?;
+        .map_err(|got| idb(format!("stored identity is not a Uint8Array: {got:?}")))?;
     let mut bytes = vec![0u8; arr.length() as usize];
     arr.copy_to(&mut bytes);
     Ok(Some(bytes))
 }
 
-async fn idb_save_bytes(db: &web_sys::IdbDatabase, bytes: &[u8]) -> Result<(), String> {
+async fn idb_save_bytes(db: &web_sys::IdbDatabase, bytes: &[u8]) -> Result<()> {
     let tx = db
         .transaction_with_str_and_mode(IDB_STORE, web_sys::IdbTransactionMode::Readwrite)
-        .map_err(|e| format!("transaction(readwrite): {e:?}"))?;
+        .map_err(|e| idb(format!("transaction(readwrite): {e:?}")))?;
     let store = tx
         .object_store(IDB_STORE)
-        .map_err(|e| format!("object_store: {e:?}"))?;
+        .map_err(|e| idb(format!("object_store: {e:?}")))?;
     let arr = js_sys::Uint8Array::from(bytes);
     let req = store
         .put_with_key(&arr.into(), &JsValue::from_str(IDB_KEY))
-        .map_err(|e| format!("put_with_key: {e:?}"))?;
+        .map_err(|e| idb(format!("put_with_key: {e:?}")))?;
     idb_request_promise(&req).await?;
     Ok(())
 }
 
-async fn idb_load_bindings(db: &web_sys::IdbDatabase) -> Result<Vec<SignedBinding>, String> {
+async fn idb_load_bindings(db: &web_sys::IdbDatabase) -> Result<Vec<SignedBinding>> {
     let tx = db
         .transaction_with_str(IDB_STORE)
-        .map_err(|e| format!("transaction(readonly): {e:?}"))?;
+        .map_err(|e| idb(format!("transaction(readonly): {e:?}")))?;
     let store = tx
         .object_store(IDB_STORE)
-        .map_err(|e| format!("object_store: {e:?}"))?;
+        .map_err(|e| idb(format!("object_store: {e:?}")))?;
     let req = store
         .get(&JsValue::from_str(IDB_KEY_BINDINGS))
-        .map_err(|e| format!("get: {e:?}"))?;
+        .map_err(|e| idb(format!("get: {e:?}")))?;
     let val = idb_request_promise(&req).await?;
     if val.is_null() || val.is_undefined() {
         return Ok(Vec::new());
     }
     let arr = val
         .dyn_into::<js_sys::Uint8Array>()
-        .map_err(|_| "stored bindings not a Uint8Array".to_string())?;
+        .map_err(|got| idb(format!("stored bindings not a Uint8Array: {got:?}")))?;
     let mut bytes = vec![0u8; arr.length() as usize];
     arr.copy_to(&mut bytes);
-    serde_json::from_slice(&bytes).map_err(|e| format!("bindings decode: {e}"))
+    serde_json::from_slice(&bytes).map_err(|e| idb(format!("bindings decode: {e}")))
 }
 
 async fn idb_save_bindings(
     db: &web_sys::IdbDatabase,
     bindings: &[SignedBinding],
-) -> Result<(), String> {
+) -> Result<()> {
     let tx = db
         .transaction_with_str_and_mode(IDB_STORE, web_sys::IdbTransactionMode::Readwrite)
-        .map_err(|e| format!("transaction(readwrite): {e:?}"))?;
+        .map_err(|e| idb(format!("transaction(readwrite): {e:?}")))?;
     let store = tx
         .object_store(IDB_STORE)
-        .map_err(|e| format!("object_store: {e:?}"))?;
-    let json = serde_json::to_vec(bindings).map_err(|e| format!("bindings encode: {e}"))?;
+        .map_err(|e| idb(format!("object_store: {e:?}")))?;
+    let json = serde_json::to_vec(bindings).map_err(|e| idb(format!("bindings encode: {e}")))?;
     let arr = js_sys::Uint8Array::from(json.as_slice());
     let req = store
         .put_with_key(&arr.into(), &JsValue::from_str(IDB_KEY_BINDINGS))
-        .map_err(|e| format!("put_with_key: {e:?}"))?;
+        .map_err(|e| idb(format!("put_with_key: {e:?}")))?;
     idb_request_promise(&req).await?;
     Ok(())
 }
 
-async fn idb_request_promise(req: &web_sys::IdbRequest) -> Result<JsValue, String> {
-    let (tx, rx) = oneshot::channel::<Result<JsValue, String>>();
+async fn idb_request_promise(req: &web_sys::IdbRequest) -> Result<JsValue> {
+    let (tx, rx) = oneshot::channel::<Result<JsValue>>();
     let sender = Rc::new(RefCell::new(Some(tx)));
 
     let success_req = req.clone();
@@ -625,8 +609,10 @@ async fn idb_request_promise(req: &web_sys::IdbRequest) -> Result<JsValue, Strin
         };
         let result = success_req
             .result()
-            .map_err(|e| format!("IdbRequest.result: {e:?}"));
-        let _ = tx.send(result);
+            .map_err(|e| idb(format!("IdbRequest.result: {e:?}")));
+        if let Err(unheard) = tx.send(result) {
+            drop(unheard);
+        }
     });
     req.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
     onsuccess.forget();
@@ -637,16 +623,17 @@ async fn idb_request_promise(req: &web_sys::IdbRequest) -> Result<JsValue, Strin
         let Some(tx) = sender_error.borrow_mut().take() else {
             return;
         };
-        let msg = error_req
-            .error()
-            .ok()
-            .flatten()
-            .map(|e| e.message())
-            .unwrap_or_else(|| "unknown IDB error".to_string());
-        let _ = tx.send(Err(msg));
+        let why = match error_req.error() {
+            Ok(Some(e)) => e.message(),
+            Ok(None) => "the request failed, and says no more".to_string(),
+            Err(e) => format!("the request failed, and why was not read: {e:?}"),
+        };
+        if let Err(unheard) = tx.send(Err(idb(why))) {
+            drop(unheard);
+        }
     });
     req.set_onerror(Some(onerror.as_ref().unchecked_ref()));
     onerror.forget();
 
-    rx.await.map_err(|_| "IDB oneshot canceled".to_string())?
+    rx.await.map_err(|e| idb(format!("the request was let go of: {e}")))?
 }

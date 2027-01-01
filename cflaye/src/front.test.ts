@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { administers, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, ownFailure, remembersNotHeld, rowAsJson, onTheWatch, keeps } from "./front";
+import { administers, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, ALONE, atItsName, inTurn, whoIsAsked, own, HANDS_ON, KEPT, KEPT_FOR, Kept, whoAsks, NOT_HELD_FOR, NotHeld, cAnswered, events, handedOn, handedOnByC, halves, merged, notAnswered, refused, BEHIND, Watched, inTime, onTheRow, remembersNotHeld, routeOf, rowAsJson, onTheWatch, keeps } from "./front";
 
 const LAYE = "laye.ground.institute";
 const at = (href) => new URL(href);
@@ -135,14 +135,15 @@ test("a C that is told no name for laye hands nothing on", () => {
   assert.equal(handedOn(at("https://laye.ground.institute/laye/me"), ""), false);
 });
 
-// "how are we treating error's ? is any of it in line with the recent sacred-error work ?"
-test("what C answers from 500 is C's own, to report; under it, the asker's", async () => {
-  const error = JSON.stringify({ id: "c-1", severity: "error", context: { surface: "c" }, title: "C could not read or write what it keeps", why: "Exceeded allowed rows written.", at: "" });
-  const refused = new Response(error, { status: 503 });
-  assert.equal(await ownFailure(refused), error);
-  assert.equal(await refused.text(), error, "the asker is still answered the Error whole");
-  assert.equal(await ownFailure(new Response("{}", { status: 401 })), null);
-  assert.equal(await ownFailure(new Response("{}", { status: 200 })), null);
+// "connectivity is state btw."
+test("the laye behind not answering is heard, and answered under the id it is found by", async () => {
+  const heard = [];
+  const hears = async (why) => (heard.push(why), why === null ? undefined : "c-1");
+  const asked = new Request("https://laye.ground.institute/laye/me");
+  const gone = saysWhy(LAYE, async () => { throw new Error("no route"); }, hears);
+  assert.equal((await (await gone(asked)).json()).error_id, "c-1");
+  await saysWhy(LAYE, async () => Response.json({ error: "no session" }, { status: 503 }), hears)(asked);
+  assert.deepEqual(heard, ["did not answer: Error: no route", null], "what it answers itself is an answer");
 });
 
 // "you would think C being down, should bring the entire A2A down, how do you plan on making us more resilient still?"
@@ -406,4 +407,11 @@ test("a person's own laye says itself who administers it, to whoever asks", () =
   assert.deepEqual(asks("https://c.example/laye/administrator/two"), { administers: false, administrator: "two" });
   assert.equal(asks("https://laye.example/laye/administrator/one"), null, "the laye behind says it of itself");
   assert.equal(asks("https://c.example/laye/administrator/one", ""), null);
+});
+
+test("an Error names a route, and nothing of what somebody put in the path", () => {
+  assert.equal(routeOf("/laye/passkey/signin/begin"), "/laye/passkey/signin/begin");
+  assert.equal(routeOf("/laye/device/pressed/5f0c9ab1"), "/laye/device/pressed/…");
+  assert.equal(routeOf("/laye/device/pressed/onlylettersyetfartoolongforaroute"), "/laye/device/pressed/…");
+  assert.equal(routeOf("/laye/collected/Lighthouse/x%2Fy"), "/laye/collected/…/…");
 });

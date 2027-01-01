@@ -5,7 +5,7 @@
 //! 「[Opus 5.5] the revision each was last written at, as etcd keeps them for laye-front. So」
 //! 「[Opus 5.5] laye-said's collections run here as they run there (laye PLAN P2P2A2A_006).」
 
-use laye_said::{Kv, Op, Stays, Store};
+use laye_said::{Kv, Op, Result, Stays, Store, broke};
 
 /// 「[Opus 5.6] One row: its value, the revision it was last written at, and when it is over, in」
 /// 「[Opus 5.6] seconds since 1970. None is until something takes it out.」
@@ -29,18 +29,18 @@ impl Row {
 #[allow(async_fn_in_trait)]
 pub trait Rows {
     /// 「[Opus 5.6] The key's row, over or not.」
-    async fn row(&self, key: &str) -> Result<Option<Row>, String>;
+    async fn row(&self, key: &str) -> Result<Option<Row>>;
     /// 「[Opus 5.5] Every row whose key starts with `prefix`, in key order.」
-    async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>, String>;
+    async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>>;
     /// 「[Opus 5.6] The first `most` rows whose key comes after `after`, in key order.」
-    async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>, String>;
-    async fn put(&self, key: &str, row: Row) -> Result<(), String>;
-    async fn delete(&self, key: &str) -> Result<(), String>;
+    async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>>;
+    async fn put(&self, key: &str, row: Row) -> Result<()>;
+    async fn delete(&self, key: &str) -> Result<()>;
     /// 「[Opus 5.6] Deletes every key of `keys` in one call: no more than AT_ONCE.」
-    async fn delete_together(&self, keys: &[String]) -> Result<(), String>;
+    async fn delete_together(&self, keys: &[String]) -> Result<()>;
     /// 「[Opus 5.5] The revision the store was last written at; 0 before anything was.」
-    async fn revision(&self) -> Result<i64, String>;
-    async fn set_revision(&self, revision: i64) -> Result<(), String>;
+    async fn revision(&self) -> Result<i64>;
+    async fn set_revision(&self, revision: i64) -> Result<()>;
 }
 
 /// 「[Opus 5.5] Rows kept as etcd keeps keys: each write of a transaction at one revision,」
@@ -58,7 +58,7 @@ fn now_ms() -> u64 {
 }
 
 impl<R: Rows> Store for Kept<R> {
-    async fn get(&self, key: &str) -> Result<Option<Kv>, String> {
+    async fn get(&self, key: &str) -> Result<Option<Kv>> {
         let now = now();
         let row = self.0.row(key).await?.filter(|row| !row.over(now));
         Ok(row.map(|row| Kv {
@@ -67,7 +67,7 @@ impl<R: Rows> Store for Kept<R> {
         }))
     }
 
-    async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>, String> {
+    async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>> {
         let now = now();
         Ok(self
             .0
@@ -87,7 +87,7 @@ impl<R: Rows> Store for Kept<R> {
             .collect())
     }
 
-    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool, String> {
+    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool> {
         // 「[Opus 5.5] A Durable Object takes no other request while its storage is asked:」
         // 「[Opus 5.5] the comparing and the writing are one.」
         let now = now();
@@ -123,15 +123,15 @@ impl<R: Rows> Store for Kept<R> {
 /// 「[Opus 5.5] The same store, lent: names and what is said are kept in one, and each is」
 /// 「[Opus 5.5] handed it.」
 impl<R: Rows> Store for &Kept<R> {
-    async fn get(&self, key: &str) -> Result<Option<Kv>, String> {
+    async fn get(&self, key: &str) -> Result<Option<Kv>> {
         (**self).get(key).await
     }
 
-    async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>, String> {
+    async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>> {
         (**self).under(prefix).await
     }
 
-    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool, String> {
+    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool> {
         (**self).txn(unchanged, ops).await
     }
 }
@@ -154,7 +154,7 @@ struct Held {
 }
 
 impl Held {
-    fn row(self, key: &str) -> Result<Row, String> {
+    fn row(self, key: &str) -> Result<Row> {
         Ok(Row {
             value: unbase64(&self.value, key)?,
             revision: self.revision,
@@ -206,7 +206,7 @@ impl Pass {
 pub struct InStorage(pub worker::Storage);
 
 /// 「[Opus 5.6] Reads the next page of the pass, and deletes each row of it that is over.」
-async fn without_over<R: Rows>(rows: &R, so_far: Pass, now: u64) -> Result<Pass, String> {
+async fn without_over<R: Rows>(rows: &R, so_far: Pass, now: u64) -> Result<Pass> {
     let mut pass = if so_far.is_whole() { Pass::default() } else { so_far };
     let page = rows.page(&pass.after, A_PAGE).await?;
     let last = page.len() < A_PAGE;
@@ -234,7 +234,7 @@ impl InStorage {
     /// 「[Opus 5.6] Takes out what is over of the next page, and says how far the pass is. It is asked for」
     /// 「[Opus 5.6] again until the pass is whole, and while a row is left that ends, so a C nothing is said」
     /// 「[Opus 5.6] to sleeps.」
-    pub async fn take_out_over(&self) -> Result<Pass, String> {
+    pub async fn take_out_over(&self) -> Result<Pass> {
         let so_far = self.pass().await?;
         let rests = so_far.rests(now_ms());
         if rests > 0 {
@@ -246,7 +246,7 @@ impl InStorage {
         self.0
             .put(PASS, &pass)
             .await
-            .map_err(|e| format!("how far C is in taking out what is over was not kept: {e}"))?;
+            .map_err(|e| broke(format!("how far C is in taking out what is over was not kept: {e}")))?;
         if pass.ends || !pass.is_whole() {
             self.ask_for_alarm().await?;
         }
@@ -254,49 +254,49 @@ impl InStorage {
     }
 
     /// 「[Opus 5.6] The pass C is in, or the last one when that is whole.」
-    pub async fn pass(&self) -> Result<Pass, String> {
+    pub async fn pass(&self) -> Result<Pass> {
         let pass: Option<Pass> = self
             .0
             .get(PASS)
             .await
-            .map_err(|e| format!("how far C is in taking out what is over was not read: {e}"))?;
+            .map_err(|e| broke(format!("how far C is in taking out what is over was not read: {e}")))?;
         Ok(pass.unwrap_or_default())
     }
 
-    async fn ask_for_alarm(&self) -> Result<(), String> {
+    async fn ask_for_alarm(&self) -> Result<()> {
         self.wakes_by(now_ms() + TAKEN_OUT_EVERY).await
     }
 
     /// 「[Opus 5.6] C wakes at `at`, in milliseconds since 1970, or sooner where it already does: a Durable」
     /// 「[Opus 5.6] Object has one alarm, for all that C wakes for.」
-    pub async fn wakes_by(&self, at: u64) -> Result<(), String> {
+    pub async fn wakes_by(&self, at: u64) -> Result<()> {
         let asked = self.0.get_alarm().await;
-        let asked = asked.map_err(|e| format!("when C wakes was not read: {e}"))?;
-        if asked.is_some_and(|sooner| u64::try_from(sooner).is_ok_and(|sooner| sooner <= at)) {
+        let asked = asked.map_err(|e| broke(format!("when C wakes was not read: {e}")))?;
+        if asked.is_some_and(|sooner| sooner <= 0 || sooner.unsigned_abs() <= at) {
             return Ok(());
         }
-        let from_now = i64::try_from(at.saturating_sub(now_ms())).unwrap_or(i64::MAX);
+        let from_now = at.saturating_sub(now_ms()).min(i64::MAX.unsigned_abs()).cast_signed();
         self.0
             .set_alarm(from_now)
             .await
-            .map_err(|e| format!("C was not asked to wake: {e}"))
+            .map_err(|e| broke(format!("C was not asked to wake: {e}")))
     }
 
     /// 「[Opus 5.6] What storage lists, as rows.」
-    async fn listed(&self, options: worker::ListOptions<'_>, what: &str) -> Result<Vec<(String, Row)>, String> {
+    async fn listed(&self, options: worker::ListOptions<'_>, what: &str) -> Result<Vec<(String, Row)>> {
         let listed = self
             .0
             .list_with_options(options)
             .await
-            .map_err(|e| format!("{what} was not read: {e}"))?;
+            .map_err(|e| broke(format!("{what} was not read: {e}")))?;
         let mut rows = Vec::new();
         for entry in listed.entries() {
             let pair: js_sys::Array = entry
-                .map_err(|e| format!("{what} was not read: {e:?}"))?
+                .map_err(|e| broke(format!("{what} was not read: {e:?}")))?
                 .into();
-            let key = pair.get(0).as_string().unwrap_or_default();
+            let key = pair.get(0).as_string().ok_or_else(|| broke(format!("{what} has a key that is no text: {:?}", pair.get(0))))?;
             let held: Held = serde_wasm_bindgen::from_value(pair.get(1))
-                .map_err(|e| format!("{key} does not read: {e}"))?;
+                .map_err(|e| broke(format!("{key} does not read: {e}")))?;
             let key = key.strip_prefix(KEY).unwrap_or(&key).to_string();
             let row = held.row(&key)?;
             rows.push((key, row));
@@ -306,22 +306,22 @@ impl InStorage {
 }
 
 impl Rows for InStorage {
-    async fn row(&self, key: &str) -> Result<Option<Row>, String> {
+    async fn row(&self, key: &str) -> Result<Option<Row>> {
         let held: Option<Held> = self
             .0
             .get(&format!("{KEY}{key}"))
             .await
-            .map_err(|e| format!("{key} was not read: {e}"))?;
+            .map_err(|e| broke(format!("{key} was not read: {e}")))?;
         held.map(|held| held.row(key)).transpose()
     }
 
-    async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>, String> {
+    async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>> {
         let at = format!("{KEY}{prefix}");
         self.listed(worker::ListOptions::new().prefix(&at), &format!("what is under {prefix}"))
             .await
     }
 
-    async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>, String> {
+    async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>> {
         // 「[Opus 5.6] Storage starts at a key and not after it: the first key after it is it and a NUL.」
         let start = if after.is_empty() { KEY.to_string() } else { format!("{KEY}{after}\0") };
         self.listed(
@@ -331,7 +331,7 @@ impl Rows for InStorage {
         .await
     }
 
-    async fn put(&self, key: &str, row: Row) -> Result<(), String> {
+    async fn put(&self, key: &str, row: Row) -> Result<()> {
         use base64::Engine;
         if row.until.is_some() {
             self.ask_for_alarm().await?;
@@ -344,48 +344,48 @@ impl Rows for InStorage {
         self.0
             .put(&format!("{KEY}{key}"), held)
             .await
-            .map_err(|e| format!("{key} was not kept: {e}"))
+            .map_err(|e| broke(format!("{key} was not kept: {e}")))
     }
 
-    async fn delete(&self, key: &str) -> Result<(), String> {
+    async fn delete(&self, key: &str) -> Result<()> {
         self.0
             .delete(&format!("{KEY}{key}"))
             .await
             .map(|_| ())
-            .map_err(|e| format!("{key} was not let go of: {e}"))
+            .map_err(|e| broke(format!("{key} was not let go of: {e}")))
     }
 
-    async fn delete_together(&self, keys: &[String]) -> Result<(), String> {
+    async fn delete_together(&self, keys: &[String]) -> Result<()> {
         let at: Vec<String> = keys.iter().map(|key| format!("{KEY}{key}")).collect();
         self.0
             .delete_multiple(at)
             .await
             .map(|_| ())
-            .map_err(|e| format!("{} keys were not let go of: {e}", keys.len()))
+            .map_err(|e| broke(format!("{} keys were not let go of: {e}", keys.len())))
     }
 
-    async fn revision(&self) -> Result<i64, String> {
+    async fn revision(&self) -> Result<i64> {
         let at: Option<i64> = self
             .0
             .get(REVISION)
             .await
-            .map_err(|e| format!("C's revision was not read: {e}"))?;
+            .map_err(|e| broke(format!("C's revision was not read: {e}")))?;
         Ok(at.unwrap_or(0))
     }
 
-    async fn set_revision(&self, revision: i64) -> Result<(), String> {
+    async fn set_revision(&self, revision: i64) -> Result<()> {
         self.0
             .put(REVISION, revision)
             .await
-            .map_err(|e| format!("C's revision was not kept: {e}"))
+            .map_err(|e| broke(format!("C's revision was not kept: {e}")))
     }
 }
 
-fn unbase64(value: &str, key: &str) -> Result<Vec<u8>, String> {
+fn unbase64(value: &str, key: &str) -> Result<Vec<u8>> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD
         .decode(value)
-        .map_err(|e| format!("{key} is not kept as base64: {e}"))
+        .map_err(|e| broke(format!("{key} is not kept as base64: {e}")))
 }
 
 #[cfg(test)]
@@ -393,7 +393,7 @@ pub(crate) mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
-    use laye_said::{Op, Stays, Store};
+    use laye_said::{Op, Result, Stays, Store};
     use wasm_bindgen_test::wasm_bindgen_test;
 
     use super::{A_PAGE, AT_ONCE, Kept, Pass, Row, Rows, now, without_over};
@@ -409,10 +409,10 @@ pub(crate) mod tests {
     }
 
     impl Rows for Held {
-        async fn row(&self, key: &str) -> Result<Option<Row>, String> {
+        async fn row(&self, key: &str) -> Result<Option<Row>> {
             Ok(self.rows.borrow().get(key).cloned())
         }
-        async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>, String> {
+        async fn rows(&self, prefix: &str) -> Result<Vec<(String, Row)>> {
             Ok(self
                 .rows
                 .borrow()
@@ -421,7 +421,7 @@ pub(crate) mod tests {
                 .map(|(k, row)| (k.clone(), row.clone()))
                 .collect())
         }
-        async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>, String> {
+        async fn page(&self, after: &str, most: usize) -> Result<Vec<(String, Row)>> {
             Ok(self
                 .rows
                 .borrow()
@@ -431,25 +431,25 @@ pub(crate) mod tests {
                 .map(|(k, row)| (k.clone(), row.clone()))
                 .collect())
         }
-        async fn put(&self, key: &str, row: Row) -> Result<(), String> {
+        async fn put(&self, key: &str, row: Row) -> Result<()> {
             self.rows.borrow_mut().insert(key.to_string(), row);
             Ok(())
         }
-        async fn delete(&self, key: &str) -> Result<(), String> {
+        async fn delete(&self, key: &str) -> Result<()> {
             self.rows.borrow_mut().remove(key);
             Ok(())
         }
-        async fn delete_together(&self, keys: &[String]) -> Result<(), String> {
+        async fn delete_together(&self, keys: &[String]) -> Result<()> {
             self.together.borrow_mut().push(keys.len());
             for key in keys {
                 self.rows.borrow_mut().remove(key);
             }
             Ok(())
         }
-        async fn revision(&self) -> Result<i64, String> {
+        async fn revision(&self) -> Result<i64> {
             Ok(*self.revision.borrow())
         }
-        async fn set_revision(&self, revision: i64) -> Result<(), String> {
+        async fn set_revision(&self, revision: i64) -> Result<()> {
             *self.revision.borrow_mut() = revision;
             Ok(())
         }
