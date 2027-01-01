@@ -70,7 +70,7 @@ struct Held {
     at: u64,
 }
 
-/// What laye answers: its words, or the status it is refused with and the Error of why.
+/// 「[Opus 5.6] What laye answers: its words, or the status it is refused with and the Error of why.」
 pub type Answer = Refusable<String>;
 
 impl<K: Store> Names<K> {
