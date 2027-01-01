@@ -38,6 +38,20 @@ pub enum NetError {
     ProviderInternal { reason: String },
 }
 
+impl NetError {
+    /// 「[Opus 5.6] Which failure it is, whoever met it.」
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::PublishFailed { .. } => "publish failed",
+            Self::SubscribeFailed { .. } => "subscribe failed",
+            Self::NotConnected { .. } => "not connected",
+            Self::NotListening { .. } => "not listening",
+            Self::InvalidTopic { .. } => "invalid topic",
+            Self::ProviderInternal { .. } => "provider internal",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NetEvent {
     PeerUp {
@@ -102,9 +116,10 @@ pub fn new(config: NetConfig) -> Result<(Net, NetDrive), NetError> {
     let self_keypair = config.keypair.clone();
 
     let listening = !config.listen_addrs.is_empty();
-    let swarm = swarm::build_swarm(config.keypair, config.identify_protocol, listening)?;
+    let (swarm, amiss) = swarm::build_swarm(config.keypair, config.identify_protocol, listening)?;
     Ok(driven(
         swarm,
+        amiss,
         self_peer_id,
         self_keypair,
         config.bootstrap_addrs,
@@ -127,6 +142,7 @@ pub fn new_accepting(
     let swarm = swarm::build_accepting_swarm(keypair.clone(), identify_protocol, taken)?;
     let (net, drive) = driven(
         swarm,
+        None,
         self_peer_id,
         keypair,
         Vec::new(),
@@ -138,6 +154,7 @@ pub fn new_accepting(
 
 fn driven(
     swarm: libp2p::Swarm<swarm::LayeBehaviour>,
+    amiss: Option<NetError>,
     self_peer_id: PeerId,
     self_keypair: Keypair,
     bootstrap_addrs: Vec<String>,
@@ -145,7 +162,7 @@ fn driven(
     topics: Vec<Topic>,
 ) -> (Net, NetDrive) {
     let (cmd_tx, cmd_rx) = mpsc::unbounded::<swarm::Cmd>();
-    let events: Arc<Mutex<Vec<NetEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<NetEvent>>> = Arc::new(Mutex::new(amiss.into_iter().map(NetEvent::Error).collect()));
 
     let drive = Box::pin(swarm::drive_swarm(
         swarm,

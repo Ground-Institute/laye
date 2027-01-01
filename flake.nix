@@ -25,7 +25,7 @@
           src = self;
           cargoLock = {
             lockFile = ./Cargo.lock;
-            outputHashes."sacred-error-0.1.0" = "sha256-3YDjrHjHaD5+8OjWacDa+wRWHGLC8NplG6sC0e7xqlk=";
+            outputHashes."sacred-error-0.1.0" = "sha256-ifTHn4SxtxcMqmFmUMdZoO3mmuZNqIMuZHDru6bKCM8=";
           };
           cargoBuildFlags = [ "-p" "laye-peer" ];
           cargoTestFlags = [ "-p" "laye-peer" ];
@@ -37,7 +37,7 @@
           src = self;
           cargoLock = {
             lockFile = ./Cargo.lock;
-            outputHashes."sacred-error-0.1.0" = "sha256-3YDjrHjHaD5+8OjWacDa+wRWHGLC8NplG6sC0e7xqlk=";
+            outputHashes."sacred-error-0.1.0" = "sha256-ifTHn4SxtxcMqmFmUMdZoO3mmuZNqIMuZHDru6bKCM8=";
           };
           cargoBuildFlags = [ "-p" "laye-front" ];
           cargoTestFlags = [ "-p" "laye-front" ];
@@ -58,7 +58,7 @@
           src = self;
           cargoLock = {
             lockFile = ./Cargo.lock;
-            outputHashes."sacred-error-0.1.0" = "sha256-3YDjrHjHaD5+8OjWacDa+wRWHGLC8NplG6sC0e7xqlk=";
+            outputHashes."sacred-error-0.1.0" = "sha256-ifTHn4SxtxcMqmFmUMdZoO3mmuZNqIMuZHDru6bKCM8=";
           };
           nativeBuildInputs = [ pkgs.wasm-bindgen-cli_0_2_121 pkgs.lld ];
           buildPhase = ''

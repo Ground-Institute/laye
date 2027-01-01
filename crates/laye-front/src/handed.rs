@@ -8,6 +8,9 @@
 //! 「[Opus 5.6] Nothing here waits: each pass asks for all of them at once and reads what has come」
 //! 「[Opus 5.6] since, so a machine that went dark holds up nobody, nor does a press.」
 
+use laye_said::reached::Reached;
+use laye_said::{Result, broke, whole};
+use sacred_error::Error;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -37,7 +40,7 @@ pub fn handed_to(did: &str) -> Option<String> {
 }
 
 /// 「[Opus 5.6] Why it is not with its session. Each is another thing, and is said as itself.」
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Not {
     /// 「[Opus 5.6] NATS refused it: nobody listens under the agent's key.」
     Refused,
@@ -46,7 +49,7 @@ pub enum Not {
     /// 「[Opus 5.6] It was answered, and not that it landed: what was said.」
     AnsweredNo(String),
     /// 「[Opus 5.6] laye did not ask: why.」
-    NotAsked(String),
+    NotAsked(Error),
 }
 
 impl Not {
@@ -57,7 +60,25 @@ impl Not {
             Self::AnsweredNo(why) => {
                 say("handed-answered-no", &[("agent", agent), ("why", why)])
             }
-            Self::NotAsked(why) => say("handed-not-asked", &[("agent", agent), ("why", why)]),
+            Self::NotAsked(why) => {
+                // "so it could be an id we later look up in QNTX Errors and sentry."
+                let why = format!("{} ({})", why.title(), why.id());
+                say("handed-not-asked", &[("agent", agent), ("why", &why)])
+            }
+        }
+    }
+
+    /// 「[Opus 5.6] laye did not ask, `why`. Where `was` says the same it is that Error still.」
+    fn not_asked(was: Option<Self>, why: Error) -> Self {
+        match was {
+            Some(Self::NotAsked(was)) if was.title() == why.title() => {
+                why.repeats(was.id());
+                Self::NotAsked(was)
+            }
+            _ => {
+                why.tell();
+                Self::NotAsked(why)
+            }
         }
     }
 }
@@ -87,11 +108,16 @@ fn word_of(id: &str, message: &Message) -> Option<Not> {
             Some(Not::AnsweredNo(answer.why))
         }
         // 「[Opus 5.6] Anything else is no receipt, and is said as it came.」
-        _ => Some(Not::AnsweredNo(match std::str::from_utf8(&message.payload) {
-            Ok("") => "the answer is empty".into(),
-            Ok(says) => says.into(),
-            Err(_) => message.payload.escape_ascii().to_string(),
-        })),
+        Ok(_) => Some(Not::AnsweredNo(as_it_came(&message.payload))),
+        Err(e) if e.is_eof() && message.payload.is_empty() => Some(Not::AnsweredNo("the answer is empty".into())),
+        Err(e) => Some(Not::AnsweredNo(format!("{} ({e})", as_it_came(&message.payload)))),
+    }
+}
+
+fn as_it_came(payload: &[u8]) -> String {
+    match std::str::from_utf8(payload) {
+        Ok(says) => says.into(),
+        Err(e) => format!("{} ({e})", payload.escape_ascii()),
     }
 }
 
@@ -125,7 +151,7 @@ struct Gone {
 
 /// 「[Opus 5.6] What NATS said it does not let laye do, in its words, since it was last read. NATS says that」
 /// 「[Opus 5.6] beside what was asked and not as the answer to it (carried.rs, Carrier::new).」
-pub type Refusals = Arc<Mutex<Vec<String>>>;
+pub type Refusals = Arc<Mutex<Vec<Error>>>;
 
 /// 「[Opus 5.6] Why laye is not on NATS, in the words the library has for it: `NATS is disconnected` says」
 /// 「[Opus 5.6] that, and not why. None while it is.」
@@ -144,18 +170,23 @@ pub struct Handing {
     refusals: Refusals,
     away: Away,
     /// 「[Opus 5.6] Why NATS does not let laye hear what is answered.」
-    deaf: Mutex<Option<String>>,
+    deaf: Mutex<Option<Error>>,
+    /// "connectivity is state btw."
+    pub(crate) reached: Reached,
     /// 「[Opus 5.6] Which machines answered for each session's key, and what is to be said of that.」
-    machines: Mutex<(HashMap<String, BTreeSet<String>>, Vec<String>)>,
+    machines: Mutex<Machines>,
 }
 
+/// 「[Opus 5.6] The machines of each key, and what is to be said of them.」
+type Machines = (HashMap<String, BTreeSet<String>>, Vec<String>);
+
 impl Handing {
-    pub async fn new(client: async_nats::Client, refusals: Refusals, away: Away) -> Result<Self, String> {
+    pub async fn new(client: async_nats::Client, refusals: Refusals, away: Away) -> Result<Self> {
         let inbox = client.new_inbox();
         let answers = client
             .subscribe(format!("{inbox}.*.*"))
             .await
-            .map_err(|e| format!("laye does not listen for what is answered: {e}"))?;
+            .map_err(|e| broke(format!("laye does not listen for what is answered: {e}")))?;
         Ok(Self {
             client,
             inbox,
@@ -166,6 +197,7 @@ impl Handing {
             refusals,
             away,
             deaf: Mutex::new(None),
+            reached: Reached::new("NATS"),
             machines: Mutex::new((HashMap::new(), Vec::new())),
         })
     }
@@ -209,16 +241,16 @@ impl Handing {
     fn refused(&self, asked: &mut HashMap<String, Asked>) {
         let said = std::mem::take(&mut *self.refusals.lock().unwrap_or_else(PoisonError::into_inner));
         for why in said {
-            if why.contains(&self.inbox) {
+            if why.title().contains(&self.inbox) {
                 *self.deaf.lock().unwrap_or_else(PoisonError::into_inner) = Some(why);
                 continue;
             }
             for one in asked.values_mut() {
-                if handed_to(&one.news.did).is_some_and(|under| why.contains(&format!("\"{under}\""))) {
+                if handed_to(&one.news.did).is_some_and(|under| why.title().contains(&format!("\"{under}\""))) {
                     one.since = None;
                     one.unsent = false;
                     one.sent_since = false;
-                    one.word = Some(Not::NotAsked(why.clone()));
+                    one.word = Some(Not::not_asked(one.word.take(), why.clone()));
                 }
             }
         }
@@ -227,7 +259,8 @@ impl Handing {
     /// 「[Opus 5.6] Each machine makes the keys of its sessions itself, so two that answer for one key are a」
     /// 「[Opus 5.6] copy or a fault. The first that says it landed counts, and this is said once.」
     fn answered_by(&self, to: &str, did: &str, message: &Message) {
-        let Ok(Answer { by, .. }) = serde_json::from_slice(&message.payload) else {
+        // 「[Opus 5.6] What does not read is said of the release itself (word_of).」
+        let Some(Answer { by, .. }) = laye_said::theirs(laye_said::kept_as("an answer", &message.payload)) else {
             return;
         };
         if by.is_empty() {
@@ -253,7 +286,7 @@ impl Handing {
 
     /// 「[Opus 5.6] Listens again where that ended, or where NATS did not let it. Why it cannot: a NATS that」
     /// 「[Opus 5.6] refused is asked again and taken at its word until the next pass.」
-    async fn listening(&self) -> Result<(), String> {
+    async fn listening(&self) -> Result<()> {
         let hears = self.hear();
         let deaf = self
             .deaf
@@ -267,7 +300,7 @@ impl Handing {
             .client
             .subscribe(format!("{}.*.*", self.inbox))
             .await
-            .map_err(|e| format!("laye does not listen for what is answered: {e}"))?;
+            .map_err(|e| broke(format!("laye does not listen for what is answered: {e}")))?;
         *self.answers.lock().unwrap_or_else(PoisonError::into_inner) = anew;
         deaf.map_or(Ok(()), Err)
     }
@@ -276,11 +309,17 @@ impl Handing {
     /// 「[Opus 5.6] `stands` the id of each that etcd holds, also once its day is over: what is answered then can」
     /// 「[Opus 5.6] be that it landed before, and one that landed is held until etcd has that. Why any could not be」
     /// 「[Opus 5.6] asked.」
-    pub async fn ask(&self, news: &[News], stands: &HashSet<String>, now: u64) -> Vec<String> {
+    pub async fn ask(&self, news: &[News], stands: &HashSet<String>, now: u64) -> Vec<Error> {
         let unheard = self.listening().await.err();
         let state = self.client.connection_state();
+        let away = if state == State::Connected {
+            self.reached.answered(now);
+            None
+        } else {
+            Some(self.is_away(&state, now))
+        };
         let mut asks = Vec::new();
-        let mut failed: Vec<String> = unheard.iter().cloned().collect();
+        let mut failed: Vec<Error> = unheard.iter().cloned().collect();
         {
             let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
@@ -314,18 +353,16 @@ impl Handing {
                     continue;
                 }
                 let Some(under) = handed_to(&n.did) else {
-                    one.word = Some(Not::NotAsked(format!("{} is no key to ask under", n.did)));
+                    one.word = Some(Not::not_asked(one.word.take(), broke(format!("{} is no key to ask under", n.did))));
                     one.unsent = true;
                     continue;
                 };
                 // 「[Opus 5.6] The library keeps what is published while NATS is away, and would ask it」
                 // 「[Opus 5.6] all at once when NATS is back.」
-                let cannot = unheard
-                    .clone()
-                    .or_else(|| (state != State::Connected).then(|| self.is_away(&state)));
+                let cannot = unheard.clone().or_else(|| away.clone());
                 if let Some(why) = cannot {
                     one.since = None;
-                    one.word = Some(Not::NotAsked(why));
+                    one.word = Some(Not::not_asked(one.word.take(), why));
                     one.unsent = true;
                     continue;
                 }
@@ -348,23 +385,25 @@ impl Handing {
                     }
                 }
                 Err(e) => {
+                    let why = broke(format!("{id} was not asked for: {}", whole(&e)));
                     if let Some(one) = one {
                         one.since = None;
-                        one.word = Some(Not::NotAsked(e.to_string()));
+                        one.word = Some(Not::not_asked(one.word.take(), why.clone()));
                         one.unsent = true;
                     }
-                    failed.push(format!("{id} was not asked for: {e}"));
+                    failed.push(why);
                 }
             }
         }
         failed
     }
 
-    fn is_away(&self, state: &State) -> String {
-        match &*self.away.lock().unwrap_or_else(PoisonError::into_inner) {
+    fn is_away(&self, state: &State, now: u64) -> Error {
+        let says = match &*self.away.lock().unwrap_or_else(PoisonError::into_inner) {
             Some(why) => format!("NATS is {state}: {why}"),
             None => format!("NATS is {state}"),
-        }
+        };
+        self.reached.silent(now, broke(says))
     }
 
     /// 「[Opus 5.6] The releases of which laye said that it could not ask, and that it asked for since. One that」
@@ -450,7 +489,6 @@ mod tests {
             r#"{"stream":"SAID","seq":1}"#,
             r#"{"id":"l2","landed":true}"#,
             r#"{"landed":true}"#,
-            "landed",
         ] {
             assert_eq!(
                 word_of("l1", &message(None, none)),
@@ -458,6 +496,10 @@ mod tests {
                 "{none}"
             );
         }
+        let Some(Not::AnsweredNo(says)) = word_of("l1", &message(None, "landed")) else {
+            unreachable!("a bare word is no receipt");
+        };
+        assert!(says.starts_with("landed (expected"), "{says}");
         assert_eq!(
             word_of("l1", &message(None, "")),
             Some(Not::AnsweredNo("the answer is empty".into()))

@@ -27,7 +27,7 @@ pub fn listening(
     listen_addrs: Vec<String>,
     dial: Vec<String>,
     topics: Vec<Topic>,
-) -> Result<(Net, NetDrive), NetError> {
+) -> core::result::Result<(Net, NetDrive), NetError> {
     laye_net::new(NetConfig {
         bootstrap_addrs: dial,
         listen_addrs,
@@ -37,15 +37,18 @@ pub fn listening(
     })
 }
 
-/// The did:key a keypair is, when it is an ed25519 one.
-pub fn did_of(keypair: &Keypair) -> Option<String> {
-    let ed25519 = keypair.public().try_into_ed25519().ok()?;
-    Some(laye_me::didkey::encode(&ed25519.to_bytes()))
+/// The did:key a keypair is, which an ed25519 one is.
+pub fn did_of(keypair: &Keypair) -> Result<String> {
+    let ed25519 = keypair
+        .public()
+        .try_into_ed25519()
+        .map_err(|e| error("key", "laye's key is not an ed25519 key", e.to_string()))?;
+    Ok(laye_me::didkey::encode(&ed25519.to_bytes()))
 }
 
 /// The key this peer is, kept at `path`. Others dial a peer by its id, so the
 /// key is made once and read every start after.
-pub fn key_at(path: &Path) -> Result<Keypair, Box<Error>> {
+pub fn key_at(path: &Path) -> Result<Keypair> {
     match std::fs::read(path) {
         Ok(bytes) => decode(path, &bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -86,7 +89,7 @@ pub fn key_at(path: &Path) -> Result<Keypair, Box<Error>> {
     }
 }
 
-fn decode(path: &Path, bytes: &[u8]) -> Result<Keypair, Box<Error>> {
+fn decode(path: &Path, bytes: &[u8]) -> Result<Keypair> {
     laye_me::load(bytes).map_err(|e| {
         error(
             "key-unreadable",
@@ -96,7 +99,7 @@ fn decode(path: &Path, bytes: &[u8]) -> Result<Keypair, Box<Error>> {
     })
 }
 
-fn unreadable(path: &Path, e: &std::io::Error) -> Box<Error> {
+fn unreadable(path: &Path, e: &std::io::Error) -> Error {
     error(
         "key-unreadable",
         "the peer's key could not be read",
@@ -170,18 +173,30 @@ static HERE: Origin = Origin::new("laye-peer", now);
 
 fn now() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis().to_string())
-        .unwrap_or_default()
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_millis().to_string(),
+        Err(before) => format!("the clock is {:?} before 1970", before.duration()),
+    }
 }
+
+/// 「[Opus 5.6] What can fail in laye-peer fails with an Error, and with nothing else.」
+pub type Result<T> = core::result::Result<T, Error>;
 
 /// 「[Fable 5.2] A failure at laye-peer's boundary, made where it broke.」
 #[track_caller]
-pub fn error(region: &str, title: &str, why: impl Into<String>) -> Box<Error> {
+pub fn error(region: &str, title: &str, why: impl Into<String>) -> Error {
     let mut what = What::new(Severity::Error, "laye-peer", title, why);
     what.context.region = Some(region.into());
-    Box::new(HERE.make(what))
+    HERE.make(what)
+}
+
+// "so what if that dsn is our own node, and it forwards?"
+/// 「[Opus 5.5] The node `at`, as the DSN the errors of `who` go to.」
+pub fn errors_at(who: &str, at: &str) -> String {
+    match at.trim_end_matches('/').split_once("://") {
+        Some((scheme, host)) => format!("{scheme}://{who}{}{host}/ix/sentry/1", '\u{40}'),
+        None => String::new(),
+    }
 }
 
 #[cfg(test)]
@@ -283,5 +298,16 @@ mod tests {
         assert_eq!(e.context().region.as_deref(), Some("key-unreadable"));
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // "so what if that dsn is our own node, and it forwards?"
+    /// 「[Opus 5.5] laye sends as laye, to the node it stands in front of.」
+    #[test]
+    fn laye_sends_as_laye_to_the_node_it_stands_in_front_of() {
+        assert_eq!(
+            errors_at("laye", "http://127.0.0.1:8770/"),
+            format!("http://laye{}127.0.0.1:8770/ix/sentry/1", '\u{40}')
+        );
+        assert_eq!(errors_at("laye", "no origin"), "");
     }
 }

@@ -7,6 +7,8 @@
 // 「[Opus 5.6] Any key may ask laye to be somebody's (devices.rs). What reaches the phone is only what a key」
 // 「[Opus 5.6] that is that person's already puts there, by the user code of the one asking.」
 
+use laye_said::{Result, Words, broke};
+use sacred_error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -44,8 +46,8 @@ pub struct Rns {
 
 /// 「[Opus 5.6] Why an ask has no answer: Again is worth asking once more, Refused is not.」
 enum Not {
-    Again(String),
-    Refused(String),
+    Again(Error),
+    Refused(Error),
 }
 
 struct Asking {
@@ -56,9 +58,9 @@ struct Asking {
 }
 
 impl Rns {
-    pub fn new(at: RnsAt) -> Result<Self, String> {
+    pub fn new(at: RnsAt) -> Result<Self> {
         if at.phone.is_empty() {
-            return Err("[rns] phone names no phone".into());
+            return Err(broke("[rns] phone names no phone"));
         }
         Ok(Self {
             at: Origin::new(&at.origin)?,
@@ -67,15 +69,25 @@ impl Rns {
     }
 
     /// 「[Opus 5.6] Whether the person approved, asked until they answered or its time is over: None is nobody answered.」
-    async fn approved(&self, inner: &Inner, asking: &Asking) -> Result<Option<bool>, String> {
-        let mut last = None;
+    async fn approved(&self, inner: &Inner, asking: &Asking) -> Result<Option<bool>> {
+        let mut last: Option<Error> = None;
         while now() < asking.ends {
             match self.ask(inner, asking).await {
                 Ok(Some(yes)) => return Ok(Some(yes)),
                 Ok(None) => last = None,
                 Err(Not::Again(why)) => {
-                    eprintln!("laye-front: {} is asked again: {why}", asking.approval);
-                    last = Some(why);
+                    // 「[Opus 5.6] The same said at each ask is one Error, and not one for each second.」
+                    last = Some(match last {
+                        Some(was) if was.title() == why.title() => {
+                            why.repeats(was.id());
+                            was
+                        }
+                        _ => {
+                            let why = why.pass(format!("{} is asked again", asking.approval));
+                            why.tell();
+                            why
+                        }
+                    });
                 }
                 Err(Not::Refused(why)) => return Err(why),
             }
@@ -84,7 +96,7 @@ impl Rns {
         last.map_or(Ok(None), Err)
     }
 
-    async fn ask(&self, inner: &Inner, asking: &Asking) -> Result<Option<bool>, Not> {
+    async fn ask(&self, inner: &Inner, asking: &Asking) -> core::result::Result<Option<bool>, Not> {
         let t = now();
         let signed = jwt::sign(
             &inner.key,
@@ -98,11 +110,9 @@ impl Rns {
                 ..Default::default()
             },
         )
-        .map_err(|e| Not::Refused(e.to_string()))?;
-        let ends = i64::try_from(asking.ends)
-            .ok()
-            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-            .ok_or_else(|| Not::Refused(format!("{} is no time", asking.ends)))?;
+        .map_err(|e| Not::Refused(broke(format!("the ask of the phone was not signed: {e}"))))?;
+        let ends = chrono::DateTime::from_timestamp(asking.ends.cast_signed(), 0)
+            .ok_or_else(|| Not::Refused(broke(format!("{} is no time", asking.ends))))?;
         let req = Request::post(ASK)
             .header(hyper::header::HOST, self.at.host())
             .header(hyper::header::AUTHORIZATION, format!("{SIGNED}{signed}"))
@@ -116,7 +126,7 @@ impl Rns {
                 })
                 .to_string(),
             )))
-            .map_err(|e| Not::Refused(format!("the ask was not made: {e}")))?;
+            .map_err(|e| Not::Refused(broke(format!("the ask was not made: {e}"))))?;
         let heard = tokio::time::timeout(HELD, async {
             let resp = self.at.ask(req).await?;
             let status = resp.status();
@@ -124,21 +134,21 @@ impl Rns {
                 .into_body()
                 .collect()
                 .await
-                .map_err(|e| format!("RNS's answer did not arrive: {e}"))?;
-            Ok::<_, String>((status, body.to_bytes()))
+                .map_err(|e| broke(format!("RNS's answer did not arrive: {e}")))?;
+            Ok::<_, Error>((status, body.to_bytes()))
         })
         .await;
         let (status, body) = match heard {
             Ok(Ok(heard)) => heard,
             Ok(Err(why)) => return Err(Not::Again(why)),
-            Err(elapsed) => return Err(Not::Again(format!("RNS did not answer: {elapsed}"))),
+            Err(elapsed) => return Err(Not::Again(self.at.reached.silent(crate::now(), broke(format!("RNS did not answer: {elapsed}"))))),
         };
         answered(status, &body)
     }
 }
 
 /// 「[Opus 5.6] RNS's answer, as Connect says it in JSON: the response where it is 200, else its code and message.」
-fn answered(status: StatusCode, body: &[u8]) -> Result<Option<bool>, Not> {
+fn answered(status: StatusCode, body: &[u8]) -> core::result::Result<Option<bool>, Not> {
     #[derive(Deserialize)]
     struct Answer {
         #[serde(default)]
@@ -153,20 +163,20 @@ fn answered(status: StatusCode, body: &[u8]) -> Result<Option<bool>, Not> {
     let whole = String::from_utf8_lossy(body);
     if status == StatusCode::OK {
         let said: Answer = serde_json::from_slice(body)
-            .map_err(|e| Not::Refused(format!("RNS answered {whole:?}, which does not read: {e}")))?;
+            .map_err(|e| Not::Refused(broke(format!("RNS answered {whole:?}, which does not read: {e}"))))?;
         return match said.answer.as_str() {
             "APPROVAL_APPROVED" => Ok(Some(true)),
             "APPROVAL_DENIED" => Ok(Some(false)),
             "" | "APPROVAL_UNSPECIFIED" => Ok(None),
-            other => Err(Not::Refused(format!("RNS answered {other:?}, which is no answer laye knows"))),
+            other => Err(Not::Refused(broke(format!("RNS answered {other:?}, which is no answer laye knows")))),
         };
     }
     let why = format!("RNS answered {status}: {whole}");
     match serde_json::from_slice::<Refusal>(body) {
-        Ok(refusal) if refusal.code == "unavailable" => Err(Not::Again(refusal.message)),
-        Ok(_) => Err(Not::Refused(why)),
-        Err(_) if status.is_server_error() => Err(Not::Again(why)),
-        Err(_) => Err(Not::Refused(why)),
+        Ok(refusal) if refusal.code == "unavailable" => Err(Not::Again(broke(refusal.message))),
+        Ok(_) => Err(Not::Refused(broke(why))),
+        Err(e) if status.is_server_error() => Err(Not::Again(broke(format!("{why} ({e})")))),
+        Err(e) => Err(Not::Refused(broke(format!("{why} ({e})")))),
     }
 }
 
@@ -176,11 +186,18 @@ struct Person {
     route: String,
 }
 
-fn no(status: u16, error: &str, why: String) -> Response<Body> {
-    json(
-        code(status),
-        serde_json::json!({ "error": error, "error_description": why }).to_string(),
-    )
+/// 「[Opus 5.6] What is not done, as OAuth says it, under the id it is found by where laye broke.」
+fn says(status: u16, error: &str, why: Error) -> serde_json::Value {
+    let said = Words::of(status, why);
+    let mut answer = serde_json::json!({ "error": error, "error_description": said.says });
+    if let (Some(id), Some(answer)) = (said.id, answer.as_object_mut()) {
+        answer.insert("error_id".into(), id.into());
+    }
+    answer
+}
+
+fn no(status: u16, error: &str, why: Error) -> Response<Body> {
+    json(code(status), says(status, error, why).to_string())
 }
 
 /// 「[Opus 5.6] Whether signer is a key of person's: one laye's settings name, or one they said yes to.」
@@ -189,7 +206,7 @@ async fn is_theirs(
     keys: &passkeys::Passkeys,
     signer: &str,
     person: &Person,
-) -> Result<bool, String> {
+) -> Result<bool> {
     if inner
         .names
         .as_ref()
@@ -213,15 +230,15 @@ pub(crate) async fn asked(
         return None;
     }
     let (Some(_), Some(keys)) = (&inner.rns, &inner.passkeys) else {
-        return Some(no(503, "temporarily_unavailable", say("this-laye-reaches-no-phone", &[])));
+        return Some(no(503, "temporarily_unavailable", broke(say("this-laye-reaches-no-phone", &[]))));
     };
     let signer = match signer_of(inner, parts) {
         Ok(Some(signer)) => signer,
-        Ok(None) => return Some(no(401, "invalid_client", say("a-question-on-the-phone-is-signed", &[]))),
+        Ok(None) => return Some(no(401, "invalid_client", broke(say("a-question-on-the-phone-is-signed", &[])))),
         Err(why) => return Some(no(401, "invalid_client", why)),
     };
     let Some(route) = inner.roots.all().into_iter().next() else {
-        return Some(no(503, "temporarily_unavailable", say("nobody-administers-this-laye", &[])));
+        return Some(no(503, "temporarily_unavailable", broke(say("nobody-administers-this-laye", &[]))));
     };
     let person = Person {
         id: user_of(&keys.etcd, &route)
@@ -235,7 +252,7 @@ pub(crate) async fn asked(
             return Some(no(
                 403,
                 "unauthorized_client",
-                say("is-not-a-key-that-asks-the-phone", &[("signer", &signer)]),
+                broke(say("is-not-a-key-that-asks-the-phone", &[("signer", &signer)])),
             ));
         }
         Err(why) => return Some(no(503, "server_error", why)),
@@ -258,7 +275,7 @@ pub(crate) async fn asked(
     let told = tokio::spawn(async move { settled(&held, &person, &asks.user_code, &asking).await });
     Some(match told.await {
         Ok((status, body)) => json(code(status), body.to_string()),
-        Err(e) => no(500, "server_error", e.to_string()),
+        Err(e) => no(500, "server_error", broke(format!("the answer on the phone was not waited for: {e}"))),
     })
 }
 
@@ -269,12 +286,9 @@ async fn settled(
     user_code: &str,
     asking: &Asking,
 ) -> devices::Answer {
-    let failed = |status: u16, error: &str, why: String| {
-        eprintln!("laye-front: {}: {why}", asking.approval);
-        (status, serde_json::json!({ "error": error, "error_description": why }))
-    };
+    let failed = |status: u16, error: &str, why: Error| (status, says(status, error, why.pass(asking.approval.as_str())));
     let (Some(rns), Some(keys)) = (&inner.rns, &inner.passkeys) else {
-        return failed(503, "temporarily_unavailable", say("this-laye-reaches-no-phone", &[]));
+        return failed(503, "temporarily_unavailable", broke(say("this-laye-reaches-no-phone", &[])));
     };
     let devices = devices_of(inner, keys);
     match rns.approved(inner, asking).await {
@@ -284,14 +298,15 @@ async fn settled(
                 .await;
             if said.0 == 200 {
                 bring_to_c(inner, &[devices::KEYS]).await;
-            } else {
-                eprintln!("laye-front: {} was approved, and was not kept: {}", asking.approval, said.1);
             }
             said
         }
         Ok(Some(false)) => devices.deny(user_code, now()).await,
-        Ok(None) => failed(400, "expired_token", say("nobody-answered-on-the-phone", &[])),
-        Err(why) => failed(502, "server_error", say("the-phone-was-not-asked", &[("error", &why)])),
+        Ok(None) => failed(400, "expired_token", broke(say("nobody-answered-on-the-phone", &[]))),
+        Err(why) => {
+            let says = say("the-phone-was-not-asked", &[("error", why.title())]);
+            failed(502, "server_error", why.pass(says))
+        }
     }
 }
 

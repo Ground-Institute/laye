@@ -4,15 +4,17 @@
 //! 「[Opus 5.6] A person's own node hands their own laye what was said there to their agents, signed as itself」
 //! 「[Opus 5.6] (laye-said node.rs), and is handed back what was let go for an agent the node runs.」
 
-use laye_said::Op;
+use laye_said::{Op, Result, broke};
 use laye_said::collected::{Collections, NEWS, News};
 use laye_said::node::{DELIVERED_TO_NODE, Hands};
 use laye_said::sessions::Who;
+use sacred_error::Error;
 use worker::{Env, Fetch, Headers, Method, Request, RequestInit};
 
 use crate::Own;
 use crate::kept::{InStorage, Kept};
 use crate::said::{self, Answer, Asked, made};
+use crate::told::Standings;
 
 /// 「[Opus 5.6] The person's own nodes, each by its did:key and where it answers: `<did:key>=<origin>`, by commas.」
 /// 「[Opus 5.6] Unset, no node hands this laye anything.」
@@ -25,7 +27,7 @@ pub struct Nodes(Vec<(String, String)>);
 
 impl Nodes {
     pub fn of(env: &Env) -> Self {
-        Self::read(&env.var(NODES).map(|said| said.to_string()).unwrap_or_default())
+        Self::read(&crate::var(env, NODES).unwrap_or_default())
     }
 
     fn read(said: &str) -> Self {
@@ -44,7 +46,7 @@ impl Nodes {
 
 /// 「[Opus 5.6] The name in the signature is what says which laye it is for: another's, passed on here, is not taken.」
 pub fn own_names(env: &Env) -> Vec<String> {
-    let said = |name: &str| env.var(name).map(|v| v.to_string()).unwrap_or_default();
+    let said = |name: &str| crate::var(env, name).unwrap_or_default();
     crate::signed_at(&said(crate::OWN_NAME), &said(crate::ALSO_NAMED))
 }
 
@@ -61,7 +63,7 @@ pub async fn answer(held: &Collections<'_, Kept<InStorage>>, nodes: &Nodes, sign
     };
     match answered {
         Ok(answer) => Answer::Said(200, answer.to_string()),
-        Err((status, why)) => Answer::failed(status, made(status, "what the node handed was not taken", why)),
+        Err((status, why)) => Answer::failed(status, why.pass("what the node handed was not taken")),
     }
 }
 
@@ -69,9 +71,9 @@ pub async fn answer(held: &Collections<'_, Kept<InStorage>>, nodes: &Nodes, sign
 async fn for_a_person(held: &Collections<'_, Kept<InStorage>>, operator: &str, act: Option<&str>, body: &[u8], now: u64) -> Answer {
     let (route, from) = match laye_said::node::for_whom(body) {
         Ok(asked) => asked,
-        Err((status, why)) => return Answer::failed(status, made(status, "whom the node asks for was not read", why)),
+        Err((status, why)) => return Answer::failed(status, why.pass("whom the node asks for was not read")),
     };
-    let not_read = |why: String| Answer::failed(503, made(503, "who the node asks for was not read", why));
+    let not_read = |why: Error| Answer::failed(503, why.pass("who the node asks for was not read"));
     let person = match laye_said::people::human(held.kept, &route).await {
         Ok(person) => person,
         Err(why) => return not_read(why),
@@ -95,37 +97,47 @@ async fn for_a_person(held: &Collections<'_, Kept<InStorage>>, operator: &str, a
 }
 
 /// 「[Opus 5.6] What was let go for an agent a node runs, handed to that node. What it did not take stays, and is」
-/// 「[Opus 5.6] handed again. Why each one was not.」
-pub async fn hand_back(kept: &Kept<InStorage>, nodes: &Nodes, own: &Own, now: u64) -> Vec<String> {
+/// 「[Opus 5.6] handed again. Why each one was not, by what it was.」
+pub async fn hand_back(kept: &Kept<InStorage>, nodes: &Nodes, standings: &Standings, own: &Own, now: u64) -> Vec<(String, Error)> {
     if nodes.0.is_empty() {
         return Vec::new();
     }
     let all = match laye_said::Store::under(kept, NEWS).await {
         Ok(all) => all,
-        Err(why) => return vec![why],
+        Err(why) => return vec![(NEWS.into(), why)],
     };
     let mut not = Vec::new();
     for (key, kv) in all {
-        let Ok(news) = serde_json::from_slice::<News>(&kv.value) else { continue };
+        let news: News = match laye_said::kept_as(&key, &kv.value) {
+            Ok(news) => news,
+            Err(why) => {
+                not.push((key, why));
+                continue;
+            }
+        };
         if !news.node {
             continue;
         }
         let Some(origin) = nodes.origin(&news.node_did) else {
-            not.push(format!("{}: {NODES} says nowhere {} is reached, so what was released for its agent stays", news.to, news.node_did));
+            let why = broke(format!("{}: {NODES} says nowhere {} is reached, so what was released for its agent stays", news.to, news.node_did));
+            not.push((key, why));
             continue;
         };
-        if let Err(why) = delivered(&news, origin, own, now).await {
-            not.push(format!("{}: {why}", news.to));
+        let done = standings.heard(origin, now, delivered(&news, origin, own, now).await).await;
+        if let Err(why) = done.and_then(|taken| taken) {
+            not.push((key, why.pass(format!("what was let go for {} was not handed to it", news.to))));
             continue;
         }
         if let Err(why) = laye_said::Store::txn(kept, &[], vec![Op::Delete(key.clone())]).await {
-            not.push(format!("{} was handed to {origin} and {key} stays: {why}", news.to));
+            let why = why.pass(format!("{} was handed to {origin} and {key} stays", news.to));
+            not.push((key, why));
         }
     }
     not
 }
 
-async fn delivered(news: &News, origin: &str, own: &Own, now: u64) -> Result<(), String> {
+/// 「[Opus 5.6] The outer failure is that the node does not answer, the inner that it does, and did not take it.」
+async fn delivered(news: &News, origin: &str, own: &Own, now: u64) -> Result<Result<()>> {
     // 「[Opus 5.6] For the node by its key, and by its name for the laye that stands before it.」
     let signed = laye_said::jwt::sign(
         &own.keypair,
@@ -140,9 +152,9 @@ async fn delivered(news: &News, origin: &str, own: &Own, now: u64) -> Result<(),
             ..Default::default()
         },
     )
-    .map_err(|e| format!("this laye's signature was not made: {e}"))?;
+    .map_err(|e| broke(format!("this laye's signature was not made: {e}")))?;
     let body = serde_json::json!({ "did": news.did, "to": news.to, "from": news.from, "says": news.note, "tasks": news.tasks });
-    let not = |e: worker::Error| format!("{origin} did not answer: {e}");
+    let not = |e: worker::Error| broke(format!("{origin} did not answer: {e}"));
     let headers = Headers::new();
     headers.set("Content-Type", "application/json").map_err(not)?;
     headers.set("Authorization", &format!("Signed {signed}")).map_err(not)?;
@@ -153,10 +165,11 @@ async fn delivered(news: &News, origin: &str, own: &Own, now: u64) -> Result<(),
     let mut answered = Fetch::Request(asked).send_with_signal(&signal).await.map_err(not)?;
     let status = answered.status_code();
     if (200..300).contains(&status) {
-        return Ok(());
+        return Ok(Ok(()));
     }
-    let said = answered.text().await.unwrap_or_else(|unread| unread.to_string());
-    Err(format!("{origin} answered {status}: {said}"))
+    let said = answered.text().await.map_err(not)?;
+    let why = broke(format!("{origin} answered {status}: {said}"));
+    if status >= 500 { Err(why) } else { Ok(Err(why)) }
 }
 
 #[cfg(test)]

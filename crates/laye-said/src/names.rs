@@ -12,6 +12,7 @@
 // any case of its letters; a session that takes another name lets go of the
 // one it held. QNTX is told of each, as it was told before laye answered them.
 
+use crate::{Refusable, Result, broke};
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -69,8 +70,8 @@ struct Held {
     at: u64,
 }
 
-/// What laye answers: a status and its words.
-pub type Answer = (u16, String);
+/// What laye answers: its words, or the status it is refused with and the Error of why.
+pub type Answer = Refusable<String>;
 
 impl<K: Store> Names<K> {
     /// `signer` admits `did`, called `label`. 200 admitted now; 409 already.
@@ -79,32 +80,26 @@ impl<K: Store> Names<K> {
         // A key laye's settings name, or a key a person said yes to at laye.
         let said_yes_to = match crate::devices::whose(&self.kept, signer).await {
             Ok(yes) => yes.is_some(),
-            Err(e) => return (503, e),
+            Err(e) => return Err((503, e)),
         };
         if !said_yes_to && !self.admitters.iter().any(|a| a == signer) {
-            return (
-                403,
-                crate::governance::say("is-not-a-key-laye-takes-to", &[("signer", signer)]),
-            );
+            return Err((403, broke(crate::governance::say("is-not-a-key-laye-takes-to", &[("signer", signer)]))));
         }
         if let Err(e) = laye_me::didkey::decode(did) {
-            return (400, crate::governance::say("did-is-no-did-key", &[("error", &e.to_string())]));
+            return Err((400, broke(crate::governance::say("did-is-no-did-key", &[("error", &e.to_string())]))));
         }
         if did == signer {
-            return (400, crate::governance::say("a-key-does-not-admit-itself", &[]));
+            return Err((400, broke(crate::governance::say("a-key-does-not-admit-itself", &[]))));
         }
         let label = label.trim();
         if label.is_empty() {
-            return (
-                400,
-                crate::governance::say("label-is-what-the-session-is-called", &[]),
-            );
+            return Err((400, broke(crate::governance::say("label-is-what-the-session-is-called", &[]))));
         }
         let ucan = match ucan {
             "" => None,
             ucan => match crate::first::check(ucan, signer, did) {
                 Ok(()) => Some(ucan.to_string()),
-                Err(why) => return (400, why),
+                Err(why) => return Err((400, why)),
             },
         };
         let key = format!("{ADMITTED}{did}");
@@ -115,7 +110,7 @@ impl<K: Store> Names<K> {
             ucan: ucan.clone(),
         }) {
             Ok(record) => record,
-            Err(e) => return (500, e.to_string()),
+            Err(e) => return Err((500, broke(e.to_string()))),
         };
         // Written only where nothing is kept yet: the first admission stands.
         match self
@@ -123,21 +118,18 @@ impl<K: Store> Names<K> {
             .txn(&[(&key, 0)], vec![Op::Put(key.clone(), record, Stays::UntilTakenOut)])
             .await
         {
-            Ok(true) => (
-                200,
-                json!({ "did": did, "admitted_by": signer }).to_string(),
-            ),
+            Ok(true) => Ok(json!({ "did": did, "admitted_by": signer }).to_string()),
             Ok(false) => match self.keep_line(&key, ucan).await {
-                Ok(_) => (409, crate::governance::say("is-already-held", &[("did", did)])),
-                Err(e) => (503, e),
+                Ok(_) => Err((409, broke(crate::governance::say("is-already-held", &[("did", did)])))),
+                Err(e) => Err((503, e)),
             },
-            Err(e) => (503, e),
+            Err(e) => Err((503, e)),
         }
     }
 
     /// 「[Opus 5.6] The line kept with an admission that has none, and whether it was. The rest of the admission」
     /// 「[Opus 5.6] stays as it is, and so does a line that is there.」
-    async fn keep_line(&self, at: &str, ucan: Option<String>) -> Result<bool, String> {
+    async fn keep_line(&self, at: &str, ucan: Option<String>) -> Result<bool> {
         if ucan.is_none() {
             return Ok(false);
         }
@@ -146,18 +138,18 @@ impl<K: Store> Names<K> {
                 return Ok(false);
             };
             let mut admitted: Admitted = serde_json::from_slice(&kv.value)
-                .map_err(|e| say("what-is-kept-at-does-not-read", &[("at", at), ("error", &e.to_string())]))?;
+                .map_err(|e| broke(say("what-is-kept-at-does-not-read", &[("at", at), ("error", &e.to_string())])))?;
             if admitted.ucan.is_some() {
                 return Ok(false);
             }
             admitted.ucan.clone_from(&ucan);
-            let record = serde_json::to_vec(&admitted).map_err(|e| e.to_string())?;
+            let record = serde_json::to_vec(&admitted).map_err(|e| broke(e.to_string()))?;
             let put = vec![Op::Put(at.into(), record, Stays::UntilTakenOut)];
             if self.kept.txn(&[(at, kv.mod_revision)], put).await? {
                 return Ok(true);
             }
         }
-        Err(say("the-line-was-not-kept", &[("at", at), ("times", &TRIES.to_string())]))
+        Err(broke(say("the-line-was-not-kept", &[("at", at), ("times", &TRIES.to_string())])))
     }
 
     /// The session `did` takes `name`. 200 with the name and the DID; 403 when
@@ -165,29 +157,26 @@ impl<K: Store> Names<K> {
     pub async fn name(&self, did: &str, name: &str, given: Option<&str>, now: u64) -> Answer {
         let name = name.trim();
         if let Some(why) = no_name(name) {
-            return (400, why);
+            return Err((400, broke(why)));
         }
         if let Some(given) = given.filter(|g| !g.is_empty())
             && !GIVERS.contains(&given)
         {
-            return (
-                400,
-                crate::governance::say("is-not-who-gives-a-name", &[("given", &format!("{:?}", given)), ("givers", &(GIVERS.join(", ")).to_string())]),
-            );
+            return Err((400, broke(crate::governance::say("is-not-who-gives-a-name", &[("given", &format!("{:?}", given)), ("givers", &(GIVERS.join(", ")).to_string())]))));
         }
         match self.kept.get(&format!("{ADMITTED}{did}")).await {
             Ok(Some(_)) => {}
             Ok(None) => {
-                return (401, say("name-not-admitted", &[("did", did)]));
+                return Err((401, broke(say("name-not-admitted", &[("did", did)]))));
             }
-            Err(e) => return (503, e),
+            Err(e) => return Err((503, e)),
         }
         let at = format!("{NAMES}{}", name.to_ascii_lowercase());
         let mine = format!("{NAMED}{did}");
         for _ in 0..TRIES {
             let held = match self.kept.get(&at).await {
                 Ok(held) => held,
-                Err(e) => return (503, e),
+                Err(e) => return Err((503, e)),
             };
             let holder = match held
                 .as_ref()
@@ -195,19 +184,19 @@ impl<K: Store> Names<K> {
                 .transpose()
             {
                 Ok(holder) => holder,
-                Err(e) => return (500, crate::governance::say("what-is-kept-at-does-not-read", &[("at", &at.to_string()), ("error", &e.to_string())])),
+                Err(e) => return Err((500, broke(crate::governance::say("what-is-kept-at-does-not-read", &[("at", &at.to_string()), ("error", &e.to_string())])))),
             };
             if let Some(holder) = &holder {
                 if holder.did != did {
-                    return (403, say("name-taken", &[("name", &format!("{name:?}"))]));
+                    return Err((403, broke(say("name-taken", &[("name", &format!("{name:?}"))]))));
                 }
                 if holder.name == name {
-                    return (200, named(name, did));
+                    return Ok(named(name, did));
                 }
             }
             let left = match self.kept.get(&mine).await {
                 Ok(left) => left,
-                Err(e) => return (503, e),
+                Err(e) => return Err((503, e)),
             };
             let record = match serde_json::to_vec(&Held {
                 name: name.into(),
@@ -216,7 +205,7 @@ impl<K: Store> Names<K> {
                 at: now,
             }) {
                 Ok(record) => record,
-                Err(e) => return (500, e.to_string()),
+                Err(e) => return Err((500, broke(e.to_string()))),
             };
             let mut ops = vec![
                 Op::Put(at.clone(), record, Stays::UntilTakenOut),
@@ -229,38 +218,35 @@ impl<K: Store> Names<K> {
             // The name it held is let go of, while it is still this session's.
             let was = left
                 .as_ref()
-                .and_then(|kv| String::from_utf8(kv.value.clone()).ok())
+                .map(|kv| String::from_utf8_lossy(&kv.value).into_owned())
                 .filter(|was| *was != at);
             let was_held = match &was {
                 Some(was) => match self.kept.get(was).await {
                     Ok(kv) => kv,
-                    Err(e) => return (503, e),
+                    Err(e) => return Err((503, e)),
                 },
                 None => None,
             };
             if let (Some(was), Some(kv)) = (&was, &was_held)
-                && serde_json::from_slice::<Held>(&kv.value).is_ok_and(|h| h.did == did)
+                && crate::told(crate::kept_as::<Held>(was, &kv.value)).is_some_and(|h| h.did == did)
             {
                 ops.push(Op::Delete(was.clone()));
                 unchanged.push((was.as_str(), kv.mod_revision));
             }
             match self.kept.txn(&unchanged, ops).await {
-                Ok(true) => return (200, named(name, did)),
+                Ok(true) => return Ok(named(name, did)),
                 // Another laye wrote between the reading and the writing.
                 Ok(false) => continue,
-                Err(e) => return (503, e),
+                Err(e) => return Err((503, e)),
             }
         }
-        (
-            503,
-            say(
+        Err((503, broke(say(
                 "name-asked-for",
                 &[
                     ("name", &format!("{name:?}")),
                     ("times", &TRIES.to_string()),
                 ],
-            ),
-        )
+            ))))
     }
 
     // "yes, i want to reach any agent from anywhere"
@@ -274,14 +260,14 @@ impl<K: Store> Names<K> {
     pub async fn as_c_holds(
         &self,
         handed: &BTreeMap<String, String>,
-    ) -> Result<(usize, usize), String> {
+    ) -> Result<(usize, usize)> {
         let mut here = BTreeMap::new();
         for prefix in [ADMITTED, NAMES, NAMED] {
             here.extend(self.kept.under(prefix).await?);
         }
         let reads = |key: &str, value: &[u8]| {
             serde_json::from_slice::<Held>(value)
-                .map_err(|e| crate::governance::say("what-is-kept-at-does-not-read", &[("at", key), ("error", &e.to_string())]))
+                .map_err(|e| broke(crate::governance::say("what-is-kept-at-does-not-read", &[("at", key), ("error", &e.to_string())])))
         };
         let (mut kept, mut already) = (0, 0);
         for (key, value) in handed.iter().filter(|(key, _)| key.starts_with(ADMITTED)) {
@@ -289,7 +275,7 @@ impl<K: Store> Names<K> {
                 let ucan = |value: &[u8]| {
                     serde_json::from_slice::<Admitted>(value)
                         .map(|admitted| admitted.ucan)
-                        .map_err(|e| say("what-is-kept-at-does-not-read", &[("at", key), ("error", &e.to_string())]))
+                        .map_err(|e| broke(say("what-is-kept-at-does-not-read", &[("at", key), ("error", &e.to_string())])))
                 };
                 // 「[Opus 5.6] The line C has of it is kept with it here, where it has none yet.」
                 let theirs = ucan(value.as_bytes())?;
@@ -444,17 +430,16 @@ mod tests {
     #[test]
     fn what_robert_signs_is_kept_with_his_admission() {
         let names = bobs();
-        let (status, why) = done(names.admit(BOB, ROBERT, "Robert", AGREED, 1));
-        assert_eq!(status, 200, "{why}");
+        done(names.admit(BOB, ROBERT, "Robert", AGREED, 1)).unwrap();
         assert_eq!(kept_of_robert(&names).unwrap().ucan.as_deref(), Some(AGREED));
     }
 
     #[test]
     fn an_agent_let_in_before_has_its_line_kept_when_it_is_asked_for_again() {
         let names = bobs();
-        assert_eq!(done(names.admit(BOB, ROBERT, "Robert", "", 1)).0, 200);
+        done(names.admit(BOB, ROBERT, "Robert", "", 1)).unwrap();
         assert_eq!(kept_of_robert(&names).unwrap().ucan, None);
-        assert_eq!(done(names.admit(BOB, ROBERT, "Another", AGREED, 2)).0, 409);
+        assert_eq!(done(names.admit(BOB, ROBERT, "Another", AGREED, 2)).unwrap_err().0, 409);
         let kept = kept_of_robert(&names).unwrap();
         assert_eq!(kept.ucan.as_deref(), Some(AGREED));
         assert_eq!((kept.label.as_str(), kept.at), ("Robert", 1), "the first admission stands");
@@ -480,22 +465,22 @@ mod tests {
             (STANDARD.encode(&agreed[..40]), "it is cut short"),
         ] {
             let names = bobs();
-            let (status, why) = done(names.admit(BOB, ROBERT, "Robert", &said, 1));
+            let (status, why) = done(names.admit(BOB, ROBERT, "Robert", &said, 1)).unwrap_err();
             assert_eq!(status, 400, "{what}: {why}");
-            assert!(!why.is_empty(), "{what}: and it is not said why");
+            assert!(!why.title().is_empty(), "{what}: and it is not said why");
             assert!(kept_of_robert(&names).is_none(), "{what}: and Robert was let in");
         }
         // 「[Opus 5.6] Signed for Bob, it lets nobody else read Robert.」
         let alice = "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX";
         let names = Names { kept: Held::default(), admitters: vec![alice.into()] };
-        assert_eq!(done(names.admit(alice, ROBERT, "Robert", AGREED, 1)).0, 400);
+        assert_eq!(done(names.admit(alice, ROBERT, "Robert", AGREED, 1)).unwrap_err().0, 400);
     }
 
     #[test]
     fn a_line_c_keeps_is_kept_here_too() {
         let (here, at_c) = (bobs(), bobs());
-        assert_eq!(done(here.admit(BOB, ROBERT, "Robert", "", 1)).0, 200);
-        assert_eq!(done(at_c.admit(BOB, ROBERT, "Robert", AGREED, 2)).0, 200);
+        done(here.admit(BOB, ROBERT, "Robert", "", 1)).unwrap();
+        done(at_c.admit(BOB, ROBERT, "Robert", AGREED, 2)).unwrap();
         let handed = done(at_c.kept.under(ADMITTED)).unwrap().into_iter()
             .map(|(key, kv)| (key, String::from_utf8(kv.value).unwrap()))
             .collect();

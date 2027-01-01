@@ -4,6 +4,7 @@
 
 // "ok, i agree with the plan"
 
+use crate::{Result, broke};
 use crate::jwt;
 
 /// 「[Opus 5.5] Whom a person's passkey session is for: laye, and no node.」
@@ -26,32 +27,40 @@ pub struct Who {
 }
 
 /// 「[Opus 5.5] Who a passkey session is, when `laye` issued it and it still lasts.」
-pub fn who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
+pub fn who(token: &str, laye: &str, now: u64) -> Result<Who> {
     person_of(token, laye, now)?;
     read_who(token)
 }
 
 /// 「[Opus 5.5] Who a door's session is, when `laye` issued it and it still lasts.」
-pub fn door_who(token: &str, laye: &str, now: u64) -> Result<Who, String> {
+pub fn door_who(token: &str, laye: &str, now: u64) -> Result<Who> {
     door_person_of(token, laye, now)?;
     read_who(token)
 }
 
-/// 「[Opus 5.6] Who a session is, when any of these layes issued it: read for each in turn, and why not is」
-/// 「[Opus 5.6] what the first of them said, which is the laye that was asked.」
-pub fn of_any(layes: &[String], read: impl Fn(&str) -> Result<Who, String>) -> Result<Who, String> {
-    let mut why = None;
-    for laye in layes {
-        match read(laye) {
-            Ok(who) => return Ok(who),
-            Err(not) => why = why.or(Some(not)),
-        }
-    }
-    Err(why.unwrap_or_else(|| "no laye's sessions are taken here".into()))
+/// 「[Opus 5.6] Who a session is, when one of these layes issued it: the session says which, and it is read for」
+/// 「[Opus 5.6] that one. One that none of them issued is read for the first, the laye that was asked.」
+pub fn of_any(layes: &[String], token: &str, read: impl FnOnce(&str) -> Result<Who>) -> Result<Who> {
+    let first = layes.first().ok_or_else(|| broke("no laye's sessions are taken here"))?;
+    let issued = claims_of(token)?.iss;
+    read(layes.iter().find(|laye| **laye == issued).unwrap_or(first))
 }
 
-fn read_who(token: &str) -> Result<Who, String> {
-    let claims = jwt::read(token).map_err(|e| crate::governance::say("the-session-does-not-verify", &[("error", &e.to_string())]))?;
+/// 「[Opus 5.6] Who a bearer is: the session says which of the two it is, a door's or a passkey's.」
+pub fn bears(token: &str, laye: &str, now: u64) -> Result<Who> {
+    if claims_of(token)?.aud.iter().any(|aud| aud == DOOR_AUD) {
+        door_who(token, laye, now)
+    } else {
+        who(token, laye, now)
+    }
+}
+
+fn claims_of(token: &str) -> Result<jwt::Claims> {
+    jwt::read(token).map_err(|e| crate::asked_wrong(crate::governance::say("the-session-does-not-verify", &[("error", &e.to_string())])))
+}
+
+fn read_who(token: &str) -> Result<Who> {
+    let claims = claims_of(token)?;
     let route = if claims.route.is_empty() {
         claims.sub.clone()
     } else {
@@ -67,44 +76,34 @@ fn read_who(token: &str) -> Result<Who, String> {
 
 /// 「[Opus 5.5] The person a passkey session is, when `laye` issued it and it still lasts:」
 /// 「[Opus 5.5] who, their level, and until when.」
-pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String, u64), String> {
-    let claims = jwt::read(token).map_err(|e| crate::governance::say("the-session-does-not-verify", &[("error", &e.to_string())]))?;
+pub fn person_of(token: &str, laye: &str, now: u64) -> Result<(String, String, u64)> {
+    let claims = claims_of(token)?;
     if claims.iss != laye {
-        return Err(crate::governance::say("the-session-is-s-and-this-laye", &[("iss", &claims.iss.to_string()), ("laye", laye)]));
+        return Err(broke(crate::governance::say("the-session-is-s-and-this-laye", &[("iss", &claims.iss.to_string()), ("laye", laye)])));
     }
     if !claims.aud.iter().any(|a| a == SESSION_AUD) {
-        return Err(crate::governance::say("the-token-is-no-persons-session", &[]));
+        return Err(broke(crate::governance::say("the-token-is-no-persons-session", &[])));
     }
     if claims.exp <= now {
-        return Err(crate::governance::say("the-session-is-over", &[]));
+        return Err(broke(crate::governance::say("the-session-is-over", &[])));
     }
     Ok((claims.sub, claims.label, claims.exp))
 }
 
 /// 「[Opus 5.5] The person a door's session is, at `laye`, and their level.」
-pub fn door_person_of(token: &str, laye: &str, now: u64) -> Result<(String, String), String> {
+pub fn door_person_of(token: &str, laye: &str, now: u64) -> Result<(String, String)> {
     let claims =
-        jwt::read(token).map_err(|e| crate::governance::say("the-doors-session-does-not-verify", &[("error", &e.to_string())]))?;
+        jwt::read(token).map_err(|e| crate::asked_wrong(crate::governance::say("the-doors-session-does-not-verify", &[("error", &e.to_string())])))?;
     if claims.iss != laye {
-        return Err(crate::governance::say("the-doors-session-is-s-and-this", &[("iss", &claims.iss.to_string()), ("laye", laye)]));
+        return Err(broke(crate::governance::say("the-doors-session-is-s-and-this", &[("iss", &claims.iss.to_string()), ("laye", laye)])));
     }
     if !claims.aud.iter().any(|a| a == DOOR_AUD) {
-        return Err(crate::governance::say("the-token-is-no-doors-session", &[]));
+        return Err(broke(crate::governance::say("the-token-is-no-doors-session", &[])));
     }
     if claims.exp <= now {
-        return Err(crate::governance::say("the-doors-session-is-over", &[]));
+        return Err(broke(crate::governance::say("the-doors-session-is-over", &[])));
     }
     Ok((claims.sub, claims.label))
-}
-
-/// 「[Opus 5.5] The person a bearer is, and their level: the session mycelia's door」
-/// 「[Opus 5.5] collected, or the passkey session laye's app holds.」
-pub fn bearer_of(token: &str, laye: &str, now: u64) -> Result<(String, String), String> {
-    door_person_of(token, laye, now).or_else(|door| {
-        person_of(token, laye, now)
-            .map(|(person, level, _)| (person, level))
-            .map_err(|session| format!("{door}; {session}"))
-    })
 }
 
 #[cfg(test)]
@@ -121,11 +120,11 @@ mod tests {
         };
         let taken = [did(&q), did(&c)];
         for key in [&q, &c] {
-            let who_is = of_any(&taken, |laye| who(&session(key), laye, 110)).unwrap();
+            let who_is = of_any(&taken, &session(key), |laye| who(&session(key), laye, 110)).unwrap();
             assert_eq!((who_is.person.as_str(), who_is.route.as_str()), ("sbvh", "github:1"));
         }
-        assert!(of_any(&taken, |laye| who(&session(&other), laye, 110)).is_err());
-        assert!(of_any(&taken, |laye| who(&session(&c), laye, 161)).is_err(), "it is over");
-        assert!(of_any(&[], |laye| who(&session(&q), laye, 110)).is_err());
+        assert!(of_any(&taken, &session(&other), |laye| who(&session(&other), laye, 110)).is_err());
+        assert!(of_any(&taken, &session(&c), |laye| who(&session(&c), laye, 161)).is_err(), "it is over");
+        assert!(of_any(&[], &session(&q), |laye| who(&session(&q), laye, 110)).is_err());
     }
 }

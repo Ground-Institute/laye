@@ -14,12 +14,12 @@ use std::time::Duration;
 
 use laye_rns::speaks::{Pressed, SPEAKS, Speaks};
 use laye_rns::{HELD, ON_THE_PHONE, Phone, Service, Then, under};
-use laye_said::Store;
+use laye_said::{Refusable, Result, Store, broke};
 use laye_said::collected::Collections;
-use sacred_error::Error;
-use worker::{AbortSignal, Env, Fetch, Headers, Method, Request, RequestInit, State, console_error};
+use worker::{AbortSignal, Env, Fetch, Headers, Method, Request, RequestInit, State};
 
 use crate::kept::{InStorage, Kept};
+use crate::told::Standings;
 
 /// 「[Opus 5.6] Where Remote Notification Service answers, as an origin, and the person's phone by its name there.」
 /// 「[Opus 5.6] Unset, this laye puts nothing on a phone.」
@@ -46,6 +46,7 @@ pub type Stands = Rc<RefCell<HashMap<String, Stand>>>;
 pub struct Asks {
     state: Rc<State>,
     stands: Stands,
+    standings: Standings,
     did: Rc<str>,
     key: Rc<laye_me::Keypair>,
     origin: Rc<str>,
@@ -68,7 +69,26 @@ impl Service for Asks {
         self.person.to_string()
     }
 
-    async fn post(&self, path: &str, body: Vec<u8>) -> Result<(u16, Vec<u8>), String> {
+    async fn post(&self, path: &str, body: Vec<u8>) -> Result<(u16, Vec<u8>)> {
+        let done = self.posts(path, body).await;
+        self.standings.heard("Remote Notification Service", self.now(), done).await
+    }
+
+    fn now(&self) -> u64 {
+        (js_sys::Date::now() / 1000.0) as u64
+    }
+
+    // "stop writing loglines for banale things"
+    fn says(&self, _: &str) {}
+
+    async fn changed(&self) {
+        let kept = self.kept();
+        crate::tell_watchers(&self.state, &Collections { kept: &kept, laye: &self.did }).await;
+    }
+}
+
+impl Asks {
+    async fn posts(&self, path: &str, body: Vec<u8>) -> Result<(u16, Vec<u8>)> {
         let now = self.now();
         let signed = laye_said::jwt::sign(
             &self.key,
@@ -83,8 +103,8 @@ impl Service for Asks {
                 ..Default::default()
             },
         )
-        .map_err(|e| format!("this laye's signature was not made: {e}"))?;
-        let not = |e: worker::Error| e.to_string();
+        .map_err(|e| broke(format!("this laye's signature was not made: {e}")))?;
+        let not = |e: worker::Error| broke(format!("{}{path} was not asked: {e}", self.origin));
         let headers = Headers::new();
         headers.set("Content-Type", "application/proto").map_err(not)?;
         headers.set("Connect-Protocol-Version", "1").map_err(not)?;
@@ -94,40 +114,20 @@ impl Service for Asks {
             .with_headers(headers)
             .with_body(Some(js_sys::Uint8Array::from(body.as_slice()).into()));
         let asked = Request::new_with_init(&format!("{}{path}", self.origin), &init).map_err(not)?;
-        let held = u32::try_from(HELD.as_millis()).unwrap_or(u32::MAX);
+        let held = HELD.as_secs().min(3600) as u32 * 1000;
         let signal = AbortSignal::from(web_sys::AbortSignal::timeout_with_u32(held));
         let mut answered = Fetch::Request(asked).send_with_signal(&signal).await.map_err(not)?;
         let body = answered.bytes().await.map_err(not)?;
         Ok((answered.status_code(), body))
     }
 
-    fn now(&self) -> u64 {
-        (js_sys::Date::now() / 1000.0) as u64
-    }
-
-    // "stop writing loglines for banale things"
-    fn says(&self, _: &str) {}
-
-    fn reported(&self, failure: &Error) {
-        match serde_json::to_string(failure) {
-            Ok(whole) => console_error!("{whole}"),
-            Err(why) => console_error!("{}: {} (the Error did not write: {why})", failure.title(), failure.why()),
-        }
-    }
-
-    async fn changed(&self) {
-        let kept = self.kept();
-        crate::tell_watchers(&self.state, &Collections { kept: &kept, laye: &self.did }).await;
-    }
-}
-
-impl Asks {
     /// 「[Opus 5.6] None where no service is named to this laye.」
-    pub fn of(state: &Rc<State>, env: &Env, stands: &Stands, own: crate::Own) -> Option<Self> {
-        let said = |name: &str| env.var(name).ok().map(|v| v.to_string()).filter(|v| !v.is_empty());
+    pub fn of(state: &Rc<State>, env: &Env, stands: &Stands, standings: &Standings, own: crate::Own) -> Option<Self> {
+        let said = |name: &str| crate::var(env, name);
         Some(Self {
             state: state.clone(),
             stands: stands.clone(),
+            standings: standings.clone(),
             did: own.did.into(),
             key: Rc::new(own.keypair),
             origin: said(RNS)?.into(),
@@ -185,14 +185,13 @@ impl Asks {
             }
         };
         let at = js_sys::Date::now() as u64 + wakes_in.as_millis() as u64;
-        if let Err(why) = InStorage(self.state.storage()).wakes_by(at).await {
-            console_error!("this laye was not asked to wake for {key}: {why}");
-        }
+        let wakes = InStorage(self.state.storage()).wakes_by(at).await;
+        laye_said::told(wakes.map_err(|why| why.pass(format!("this laye was not asked to wake for {key}"))));
     }
 
     /// 「[Opus 5.6] Beside whoever asked: nobody waits for the service.」
     fn beside(&self, key: String) {
-        self.state.wait_until(self.clone().stands(key));
+        crate::told::beside(&self.state, self.clone().stands(key));
     }
 
     /// 「[Opus 5.6] The question `id` was asked, answered in its terminal, or refused after its answer.」
@@ -217,7 +216,7 @@ impl Asks {
     }
 
     /// 「[Opus 5.6] This laye woke: each question whose time it is.」
-    pub async fn wakes(&self) -> Result<(), String> {
+    pub async fn wakes(&self) -> Result<()> {
         let now = js_sys::Date::now();
         for (key, _) in self.kept().under(ON_THE_PHONE).await? {
             let waits = matches!(
@@ -251,13 +250,12 @@ impl Asks {
         loop {
             match self.looks().await {
                 Ok(Some(at)) => {
-                    if let Err(why) = InStorage(self.state.storage()).wakes_by(at.saturating_mul(1000)).await {
-                        self.reported(&crate::said::made(500, "this laye was not asked to wake for what its agents want to say", why));
-                    }
+                    let wakes = InStorage(self.state.storage()).wakes_by(at.saturating_mul(1000)).await;
+                    laye_said::told(wakes.map_err(|why| why.pass("this laye was not asked to wake for what its agents want to say")));
                 }
                 Ok(None) => {}
                 Err(why) => {
-                    self.reported(&crate::said::made(503, "what agents want to say to each other was not brought to the phone", why));
+                    why.pass("what agents want to say to each other was not brought to the phone").tell();
                 }
             }
             let mut stands = self.stands.borrow_mut();
@@ -269,9 +267,9 @@ impl Asks {
         }
     }
 
-    async fn looks(&self) -> Result<Option<u64>, String> {
+    async fn looks(&self) -> Result<Option<u64>> {
         if self.at.is_empty() {
-            return Err(format!("this laye has no name of its own ({}) for the service to tell it of a press at", crate::OWN_NAME));
+            return Err(broke(format!("this laye has no name of its own ({}) for the service to tell it of a press at", crate::OWN_NAME)));
         }
         let kept = self.kept();
         Speaks { kept: &kept, laye: &self.did, service: self, at: &self.at }.looks().await
@@ -280,11 +278,11 @@ impl Asks {
     /// 「[Fable 5.2] Beside whoever changed what waits: nobody waits for the service.」
     pub fn speaks_beside(&self) {
         let this = self.clone();
-        self.state.wait_until(async move { this.speaks().await });
+        crate::told::beside(&self.state, async move { this.speaks().await });
     }
 
     /// 「[Fable 5.2] The service told of a press, by the word this laye gave it (laye-rns speaks.rs).」
-    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Box<Error>)> {
+    pub async fn pressed(&self, word: &str, agent: &str) -> Refusable<Pressed> {
         let kept = self.kept();
         Speaks { kept: &kept, laye: &self.did, service: self, at: &self.at }.pressed(word, agent).await
     }

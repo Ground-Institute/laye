@@ -1,10 +1,14 @@
+use crate::error::{Result, build};
+use sacred_error::Severity;
+
 /// The key a passkey belongs to, derived from the authenticator's PRF output.
 /// Nothing is stored: the same biometric gives the same seed, which gives the
 /// same key, which is what lets a credential say whose it is.
-pub fn keypair_from_seed(seed: &[u8]) -> Option<libp2p_identity::ed25519::Keypair> {
-    let mut raw: [u8; 32] = seed.try_into().ok()?;
-    let secret = libp2p_identity::ed25519::SecretKey::try_from_bytes(&mut raw).ok()?;
-    Some(libp2p_identity::ed25519::Keypair::from(secret))
+pub fn keypair_from_seed(seed: &[u8]) -> Result<libp2p_identity::ed25519::Keypair> {
+    let not = |why: String| build(Severity::Error, "laye-p2p", "owner-seed", "what the passkey answered is no seed of a key", why);
+    let mut raw: [u8; 32] = seed.try_into().map_err(|e| not(format!("{} bytes, want 32: {e}", seed.len())))?;
+    let secret = libp2p_identity::ed25519::SecretKey::try_from_bytes(&mut raw).map_err(|e| not(e.to_string()))?;
+    Ok(libp2p_identity::ed25519::Keypair::from(secret))
 }
 
 /// The did:key this public key is named by — the one encoding, which the node
@@ -79,10 +83,10 @@ mod tests {
     /// derives nothing, rather than a key from whatever it sent.
     #[test]
     fn only_a_32_byte_seed_derives_anything() {
-        assert!(keypair_from_seed(&[]).is_none());
-        assert!(keypair_from_seed(&[0x21; 31]).is_none());
-        assert!(keypair_from_seed(&[0x21; 33]).is_none());
-        assert!(keypair_from_seed(&[0x21; 64]).is_none());
+        assert!(keypair_from_seed(&[]).err().is_some());
+        assert!(keypair_from_seed(&[0x21; 31]).err().is_some());
+        assert!(keypair_from_seed(&[0x21; 33]).err().is_some());
+        assert!(keypair_from_seed(&[0x21; 64]).err().is_some());
     }
 
     /// What the node checks: VerifyUserDID decodes the did:key back to the

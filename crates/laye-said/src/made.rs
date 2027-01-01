@@ -3,6 +3,8 @@
 // "I should be running on my laye, me being myself as my own operator with my own agents."
 // "C being the laye i depend on"
 
+use sacred_error::Error;
+use crate::{Refusable, Result, broke};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use ciborium::Value;
@@ -48,15 +50,16 @@ pub fn asked(at: &PasskeysAt, person: &str, account: &str, called: &str, challen
 }
 
 /// 「[Opus 5.6] The passkey a browser answered with, for this relying party.」
-pub fn read(body: &serde_json::Value, at: &PasskeysAt) -> Result<Made, (u16, String)> {
-    let bad = |why: String| (400, why);
+pub fn read(body: &serde_json::Value, at: &PasskeysAt) -> Refusable<Made> {
+    let bad = |why: Error| (400, why);
+    let not = |why: String| bad(broke(why));
     let raw_client = field(body, &["response", "clientDataJSON"]).map_err(bad)?;
     let client = client_data(&raw_client, "webauthn.create", &at.origins).map_err(bad)?;
     let raw_attested = field(body, &["response", "attestationObject"]).map_err(bad)?;
     let attested: Value = ciborium::from_reader(raw_attested.as_slice())
-        .map_err(|e| bad(format!("the attestation is not CBOR: {e}")))?;
+        .map_err(|e| not(format!("the attestation is not CBOR: {e}")))?;
     let Value::Map(attested) = attested else {
-        return Err(bad("the attestation is not a map".into()));
+        return Err(not("the attestation is not a map".into()));
     };
     let named = |name: &str| {
         attested.iter().find_map(|(k, v)| match k {
@@ -67,32 +70,32 @@ pub fn read(body: &serde_json::Value, at: &PasskeysAt) -> Result<Made, (u16, Str
     // 「[Opus 5.6] laye asked for none, and a browser asked for none sends none: laye」
     // 「[Opus 5.6] trusts no maker's statement about an authenticator.」
     if !matches!(named("fmt"), Some(Value::Text(f)) if f == "none") {
-        return Err(bad(
+        return Err(not(
             "laye asks for no attestation, and this carries one".into()
         ));
     }
     let Some(Value::Bytes(raw_auth)) = named("authData") else {
-        return Err(bad("the attestation carries no authenticator data".into()));
+        return Err(not("the attestation carries no authenticator data".into()));
     };
     let auth = auth_data(&raw_auth).map_err(bad)?;
     for_us(at, &auth).map_err(bad)?;
     if auth.flags & ATTESTED == 0 {
-        return Err(bad("the authenticator data carries no credential".into()));
+        return Err(not("the authenticator data carries no credential".into()));
     }
     // 「[Opus 5.6] The aaguid (16 bytes), then the credential id's length (2).」
     let len = match auth.rest.get(16..18) {
         Some([hi, lo]) => usize::from(u16::from_be_bytes([*hi, *lo])),
-        _ => return Err(bad("the credential has no length".into())),
+        _ => return Err(not("the credential has no length".into())),
     };
     let id = auth
         .rest
         .get(18..18 + len)
-        .ok_or_else(|| bad("the credential id is cut short".into()))?;
+        .ok_or_else(|| not("the credential id is cut short".into()))?;
     let cose = auth.rest.get(18 + len..).unwrap_or_default();
     let (alg, public_key) = cose_key(cose).map_err(bad)?;
     let raw_id = field(body, &["rawId"]).map_err(bad)?;
     if raw_id != id {
-        return Err(bad("the credential id answered is not the one made".into()));
+        return Err(not("the credential id answered is not the one made".into()));
     }
     // 「[Opus 5.6] A device that derives no key from the passkey is refused, as QNTX」
     // 「[Opus 5.6] refuses it (QNTX-Web passkey.ts):」
@@ -100,7 +103,7 @@ pub fn read(body: &serde_json::Value, at: &PasskeysAt) -> Result<Made, (u16, Str
     let owner = owner_of(body, &client.challenge)
         .map_err(bad)?
         .ok_or_else(|| {
-            bad(
+            not(
                 "this authenticator derived no key, so the passkey would belong to nobody"
                     .into(),
             )
@@ -121,48 +124,48 @@ fn get(map: &[(Value, Value)], key: i128) -> Option<&Value> {
         .map(|(_, v)| v)
 }
 
-fn bytes_at(map: &[(Value, Value)], key: i128) -> Result<Vec<u8>, String> {
+fn bytes_at(map: &[(Value, Value)], key: i128) -> Result<Vec<u8>> {
     match get(map, key) {
         Some(Value::Bytes(b)) => Ok(b.clone()),
-        _ => Err(format!("the public key has no bytes at {key}")),
+        _ => Err(broke(format!("the public key has no bytes at {key}"))),
     }
 }
 
 /// 「[Opus 5.6] A COSE key (RFC 9053) as laye keeps it: its algorithm and its bytes.」
-fn cose_key(raw: &[u8]) -> Result<(i64, Vec<u8>), String> {
+fn cose_key(raw: &[u8]) -> Result<(i64, Vec<u8>)> {
     let key: Value =
-        ciborium::from_reader(raw).map_err(|e| format!("the public key is not CBOR: {e}"))?;
+        ciborium::from_reader(raw).map_err(|e| broke(format!("the public key is not CBOR: {e}")))?;
     let Value::Map(map) = key else {
-        return Err("the public key is not a COSE map".into());
+        return Err(broke("the public key is not a COSE map"));
     };
     let alg = get(&map, 3)
         .and_then(int_of)
-        .and_then(|a| i64::try_from(a).ok())
-        .ok_or("the public key names no algorithm")?;
+        .ok_or_else(|| broke("the public key names no algorithm"))?;
+    let alg = i64::try_from(alg).map_err(|e| broke(format!("the algorithm {alg} is none laye knows: {e}")))?;
     let kty = get(&map, 1).and_then(int_of);
     let crv = get(&map, -1).and_then(int_of);
     match (alg, kty, crv) {
         (EDDSA, Some(1), Some(6)) => {
             let x = bytes_at(&map, -2)?;
             if x.len() != 32 {
-                return Err("an Ed25519 key is 32 bytes".into());
+                return Err(broke("an Ed25519 key is 32 bytes"));
             }
             Ok((EDDSA, x))
         }
         (ES256, Some(2), Some(1)) => {
             let (x, y) = (bytes_at(&map, -2)?, bytes_at(&map, -3)?);
             if x.len() != 32 || y.len() != 32 {
-                return Err("a P-256 coordinate is 32 bytes".into());
+                return Err(broke("a P-256 coordinate is 32 bytes"));
             }
             let mut sec1 = vec![0x04];
             sec1.extend(x);
             sec1.extend(y);
             p256::ecdsa::VerifyingKey::from_sec1_bytes(&sec1)
-                .map_err(|e| format!("the P-256 key is not on the curve: {e}"))?;
+                .map_err(|e| broke(format!("the P-256 key is not on the curve: {e}")))?;
             Ok((ES256, sec1))
         }
-        _ => Err(format!(
+        _ => Err(broke(format!(
             "laye takes EdDSA on Ed25519 and ES256 on P-256, and this is {alg} (kty {kty:?}, crv {crv:?})"
-        )),
+        ))),
     }
 }

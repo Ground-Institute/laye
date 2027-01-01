@@ -16,6 +16,7 @@
 // 「[Opus 5.6] The same at the laye on q and at C. A journey is open by its ticket alone (begun.rs); what is kept」
 // 「[Opus 5.6] is the session held for the door, until it is collected or the ticket is over.」
 
+use crate::{Refusable, Result, broke};
 use laye_me::Keypair;
 use serde::{Deserialize, Serialize};
 
@@ -80,23 +81,24 @@ pub fn cookie(ticket: Option<&str>) -> String {
 }
 
 /// 「[Opus 5.6] A journey home from `door`: the ticket the browser carries.」
-pub fn open(key: &Keypair, to: &[String], door: &str, now: u64) -> Result<String, String> {
+pub fn open(key: &Keypair, to: &[String], door: &str, now: u64) -> Result<String> {
     if !to.iter().any(|one| one == door) {
-        return Err(format!("laye sends nobody back to {door:?}"));
+        return Err(broke(format!("laye sends nobody back to {door:?}")));
     }
     begun::begin(key, &journey(door), JOURNEY, now)
 }
 
 /// 「[Opus 5.6] The door a ticket is for, and what was begun: asked before anything that is kept is.」
-pub fn opened<'a>(ticket: &str, doors: &Doors<'a>, now: u64) -> Result<(&'a str, Begun), String> {
-    let mut why = "no journey from a door is open for this browser".to_string();
+pub fn opened<'a>(ticket: &str, doors: &Doors<'a>, now: u64) -> Result<(&'a str, Begun)> {
+    let mut whys = Vec::new();
     for door in doors.to {
-        match begun::read(ticket, &journey(door), doors.begun_by, now) {
+        match begun::looked(ticket, &journey(door), doors.begun_by, now) {
             Ok(begun) => return Ok((door, begun)),
-            Err(not) => why = not,
+            Err(begun::Not::Over) => return Err(begun::Not::Over.of(&journey(door))),
+            Err(begun::Not::Ours(why)) => whys.push(format!("{door}: {why}")),
         }
     }
-    Err(why)
+    Err(broke(format!("no journey from a door is open for this browser: {}", whys.join("; "))))
 }
 
 /// 「[Opus 5.6] The person signed in on the journey `ticket`: a session for its door is」
@@ -109,7 +111,7 @@ pub async fn send<K: Store>(
     laye: &str,
     key: &Keypair,
     now: u64,
-) -> Result<String, (u16, String)> {
+) -> Refusable<String> {
     let (door, begun) = opened(ticket, doors, now).map_err(|why| (404, why))?;
     let until = now + LIFE;
     let token = jwt::sign(
@@ -125,14 +127,14 @@ pub async fn send<K: Store>(
             route: who.route.clone(),
         },
     )
-    .map_err(|e| (500, format!("the door's session was not signed: {e}")))?;
+    .map_err(|e| (500, broke(format!("the door's session was not signed: {e}"))))?;
     let held = serde_json::to_vec(&Collected { token, person: who.route.clone(), until })
-        .map_err(|e| (500, e.to_string()))?;
+        .map_err(|e| (500, broke(e.to_string())))?;
     let at = format!("{HELD}{}", begun.nonce);
     let put = Op::Put(at.clone(), held, Stays::until(begun.until, now));
     match kept.txn(&[(&at, 0)], vec![put]).await {
         Ok(true) => Ok(format!("{door}?home={ticket}")),
-        Ok(false) => Err((404, "this browser was sent back to its door already".into())),
+        Ok(false) => Err((404, broke("this browser was sent back to its door already"))),
         Err(why) => Err((503, why)),
     }
 }
@@ -144,19 +146,19 @@ pub async fn collect<K: Store>(
     door: &str,
     doors: &Doors<'_>,
     now: u64,
-) -> Result<Collected, (u16, String)> {
+) -> Refusable<Collected> {
     let (its, begun) = opened(ticket, doors, now).map_err(|why| (404, why))?;
     if its != door {
-        return Err((401, format!("this ticket's session is not {door:?}'s")));
+        return Err((401, broke(format!("this ticket's session is not {door:?}'s"))));
     }
-    let none = || (404, "no session is held for this ticket".to_string());
+    let none = || (404, broke("no session is held for this ticket"));
     let at = format!("{HELD}{}", begun.nonce);
     let held = kept.get(&at).await.map_err(|why| (503, why))?.ok_or_else(none)?;
     if held.value.is_empty() {
         return Err(none());
     }
     let got: Collected =
-        serde_json::from_slice(&held.value).map_err(|e| (500, format!("{at} does not read: {e}")))?;
+        serde_json::from_slice(&held.value).map_err(|e| (500, broke(format!("{at} does not read: {e}"))))?;
     let spent = Op::Put(at.clone(), Vec::new(), Stays::until(begun.until, now));
     match kept.txn(&[(&at, held.mod_revision)], vec![spent]).await {
         Ok(true) => Ok(got),

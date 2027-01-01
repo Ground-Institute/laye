@@ -4,6 +4,9 @@
 //! 「[Fable 5.2] What is left here is the App's side of a question: the page the App opens at it, and the」
 //! 「[Fable 5.2] press made there.」
 
+use laye_said::broke;
+use sacred_error::Error;
+
 use crate::collected::Collected;
 
 /// 「[Opus 5.5] Where in the App the question `id` of `did` opens: laye://asked/<did>/<id>.」
@@ -165,19 +168,29 @@ pub fn act_of(option: &str) -> Option<&'static str> {
     }
 }
 
+/// 「[Opus 5.6] The surface it was on, where it names one, and why it is no press.」
+#[derive(Debug)]
+pub struct NoPress {
+    pub surface: String,
+    pub why: Error,
+}
+
+/// 「[Opus 5.6] A press, read: its surface, its act and what is asked. Else its surface, and why not.」
+pub type Pressed = core::result::Result<(String, &'static str, serde_json::Value), NoPress>;
+
 /// 「[Opus 5.5] What a press sent, read: the surface it was on, the act its option is, and what」
 /// 「[Opus 5.5] act_on is asked, {"to", "collection"}. Why it is none, with the surface where it names one.」
-pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
+pub fn action(body: &[u8]) -> Pressed {
     let said: serde_json::Value = serde_json::from_slice(body).map_err(|e| {
-        (
-            String::new(),
-            format!("a press is A2UI's action message: {e}"),
-        )
+        NoPress {
+            surface: String::new(),
+            why: broke(format!("a press is A2UI's action message: {e}")),
+        }
     })?;
     let text = |at: &str| said.pointer(at).and_then(|v| v.as_str());
     let surface = text("/action/surfaceId").unwrap_or_default().to_string();
     if text("/version") != Some("1.0") || !said.get("action").is_some_and(|a| a.is_object()) {
-        return Err((surface, "a press is A2UI 1.0's action message".into()));
+        return Err(NoPress { surface, why: broke("a press is A2UI 1.0's action message") });
     }
     // 「[Opus 5.5] A press in the App on a question (asked_surface): what was picked or typed is the answer.」
     if text("/action/name") == Some(ANSWERED_EVENT) {
@@ -185,16 +198,13 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
     }
     let option = text("/action/context/stands/option").unwrap_or_default();
     let Some(act) = act_of(option) else {
-        return Err((surface, format!("{option:?} is no option laye said")));
+        return Err(NoPress { surface, why: broke(format!("{option:?} is no option laye said")) });
     };
     let (Some(to), Some(collection)) = (
         text("/action/context/to"),
         text("/action/context/collection"),
     ) else {
-        return Err((
-            surface,
-            "a press names the collection it acts on: to and collection".into(),
-        ));
+        return Err(NoPress { surface, why: broke("a press names the collection it acts on: to and collection") });
     };
     // 「[Opus 5.5] A press on a question carries the option it was drawn with: only that is chosen.」
     let mut asked = serde_json::json!({ "to": to, "collection": collection });
@@ -212,7 +222,7 @@ pub fn action(body: &[u8]) -> Result<(String, &'static str, serde_json::Value), 
 fn answered_in_app(
     said: &serde_json::Value,
     surface: String,
-) -> Result<(String, &'static str, serde_json::Value), (String, String)> {
+) -> Pressed {
     let context = said
         .pointer("/action/context")
         .unwrap_or(&serde_json::Value::Null);
@@ -222,10 +232,7 @@ fn answered_in_app(
         field("collection").and_then(|v| v.as_str()),
         field("id").and_then(|v| v.as_str()),
     ) else {
-        return Err((
-            surface,
-            "a press on a question names it: to, collection and id".into(),
-        ));
+        return Err(NoPress { surface, why: broke("a press on a question names it: to, collection and id") });
     };
     let mut asked = serde_json::json!({ "to": to, "collection": collection, "id": id });
     let act = match field("option").and_then(|v| v.as_str()).unwrap_or_default() {
@@ -250,18 +257,11 @@ fn answered_in_app(
                 }
                 "choose"
             } else {
-                return Err((
-                    surface,
-                    "nothing was picked and nothing written: pick an option, or write your own"
-                        .into(),
-                ));
+                return Err(NoPress { surface, why: broke("nothing was picked and nothing written: pick an option, or write your own") });
             }
         }
         other => {
-            return Err((
-                surface,
-                format!("{other:?} is no press on a question laye said"),
-            ));
+            return Err(NoPress { surface, why: broke(format!("{other:?} is no press on a question laye said")) });
         }
     };
     Ok((surface, act, asked))
@@ -312,9 +312,9 @@ mod tests {
                 serde_json::json!({ "to": "did:key:zCumulus", "collection": "a" })
             );
         }
-        let (surface, why) = action(pressed("merge").as_bytes()).unwrap_err();
+        let NoPress { surface, why } = action(pressed("merge").as_bytes()).unwrap_err();
         assert_eq!(surface, "laye/waits");
-        assert_eq!(why, "\"merge\" is no option laye said");
+        assert_eq!(why.title(), "\"merge\" is no option laye said");
         assert!(action(b"{}").is_err());
     }
 

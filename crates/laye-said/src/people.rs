@@ -7,6 +7,7 @@
 // 「[Opus 5.5] route of one human (/routes/<route>), so two routes of one User are one person.」
 // 「[Opus 5.5] What was kept by a route stays as it was kept, and is read as its human's.」
 
+use crate::{Result, broke};
 use std::collections::BTreeMap;
 
 use crate::Store;
@@ -16,22 +17,23 @@ pub const ROUTES: &str = "/routes/";
 
 /// 「[Opus 5.5] The id of the human a person is: their User's, or what they are named by where」
 /// 「[Opus 5.5] laye keeps no User for them, which an id of a User is too.」
-pub async fn human<K: Store>(kept: &K, person: &str) -> Result<String, String> {
+pub async fn human<K: Store>(kept: &K, person: &str) -> Result<String> {
     if person.is_empty() {
         return Ok(String::new());
     }
     let at = format!("{ROUTES}{person}");
     match kept.get(&at).await? {
-        Some(kv) => String::from_utf8(kv.value)
-            .ok()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| format!("what is kept at {at} is no id")),
+        Some(kv) => match String::from_utf8(kv.value) {
+            Ok(id) if !id.is_empty() => Ok(id),
+            Ok(_) => Err(broke(format!("what is kept at {at} is no id: it is empty"))),
+            Err(e) => Err(broke(format!("what is kept at {at} is no id: {e}"))),
+        },
         None => Ok(person.to_string()),
     }
 }
 
 /// 「[Opus 5.5] Whether a and b are one human. Nobody is nobody's.」
-pub async fn same<K: Store>(kept: &K, a: &str, b: &str) -> Result<bool, String> {
+pub async fn same<K: Store>(kept: &K, a: &str, b: &str) -> Result<bool> {
     Humans::of(kept).same(a, b).await
 }
 
@@ -48,7 +50,7 @@ impl<'k, K: Store> Humans<'k, K> {
     }
 
     /// 「[Opus 5.6] As same, above.」
-    pub async fn same(&mut self, a: &str, b: &str) -> Result<bool, String> {
+    pub async fn same(&mut self, a: &str, b: &str) -> Result<bool> {
         if a.is_empty() || b.is_empty() {
             return Ok(false);
         }

@@ -16,8 +16,6 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,88 +31,8 @@ use tokio::net::TcpListener;
 const PUBLIC: &str = "https://api.q.example";
 const QNTX_DID: &str = "did:key:z6MkqntxNodeStandsHere";
 
-/// etcd, run for one test and stopped with it.
-struct Etcd {
-    child: Child,
-    at: String,
-    data: PathBuf,
-}
-
-impl Drop for Etcd {
-    fn drop(&mut self) {
-        if let Err(e) = self.child.kill() {
-            eprintln!("the etcd of this test was not stopped: {e}");
-        }
-        if let Err(e) = self.child.wait() {
-            eprintln!("the etcd of this test did not end: {e}");
-        }
-        if let Err(e) = std::fs::remove_dir_all(&self.data) {
-            eprintln!("{} was not removed: {e}", self.data.display());
-        }
-    }
-}
-
-async fn free_addr() -> SocketAddr {
-    let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    held.local_addr().unwrap()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("laye-names-{name}-{}", std::process::id()));
-    if let Err(e) = std::fs::remove_dir_all(&dir) {
-        assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
-    }
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-async fn etcd(name: &str) -> Etcd {
-    let binary = std::env::var("ETCD").unwrap_or_else(|_| "etcd".into());
-    let client = free_addr().await;
-    let peer = free_addr().await;
-    let data = scratch(&format!("{name}-etcd"));
-    let child = Command::new(&binary)
-        .args(["--name", "t", "--data-dir"])
-        .arg(&data)
-        .args([
-            "--listen-client-urls",
-            &format!("http://{client}"),
-            "--advertise-client-urls",
-            &format!("http://{client}"),
-            "--listen-peer-urls",
-            &format!("http://{peer}"),
-            "--initial-advertise-peer-urls",
-            &format!("http://{peer}"),
-            "--initial-cluster",
-            &format!("t=http://{peer}"),
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap_or_else(|e| panic!("{binary} did not start; these tests run a real etcd: {e}"));
-    let etcd = Etcd {
-        child,
-        at: format!("http://{client}"),
-        data,
-    };
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Ok((200, body)) = post(
-            client,
-            "/v3/kv/range",
-            "",
-            "application/json",
-            r#"{"key":"AA=="}"#,
-        )
-        .await
-            && body.contains("header")
-        {
-            return etcd;
-        }
-        assert!(Instant::now() < deadline, "etcd at {client} never answered");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
+mod an_etcd;
+use an_etcd::{etcd, free_addr, scratch};
 
 #[derive(Clone, Debug)]
 struct Arrived {
@@ -456,8 +374,7 @@ async fn a_name_here_is_as_c_holds_it() {
     assert_eq!(holder("birch").await.as_deref(), Some(first));
     assert_eq!(holder("slate").await, None, "the name it let go of is free");
 
-    let (status, why) = here.name(first, "Hazel", None, 40).await;
-    assert_eq!(status, 200, "{why}");
+    here.name(first, "Hazel", None, 40).await.unwrap();
     here.as_c_holds(&let_go).await.unwrap();
     assert_eq!(holder("hazel").await.as_deref(), Some(first), "the later word stands");
     assert_eq!(holder("birch").await, None);

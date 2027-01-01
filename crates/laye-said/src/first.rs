@@ -6,6 +6,7 @@
 // 「[Opus 5.6] There is one such line for an agent and who lets it in, but for its nonce. So it is written here」
 // 「[Opus 5.6] and held against what came, and a line that says anything else is not it.」
 
+use crate::{Result, broke};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
@@ -21,11 +22,11 @@ const DELEGATION: &str = "ucan/dlg@1.0.0-rc.1";
 const NONCE: usize = 12;
 
 /// 「[Opus 5.6] Nothing where `ucan` is `person` is read of `agent` by `agent`, signed by `agent`. Else why not.」
-pub fn check(ucan: &str, person: &str, agent: &str) -> Result<(), String> {
+pub fn check(ucan: &str, person: &str, agent: &str) -> Result<()> {
     let bytes = STANDARD
         .decode(ucan)
-        .map_err(|e| say("the-ucan-is-not-base64", &[("error", &e.to_string())]))?;
-    let another = || say("the-ucan-is-another-line", &[("person", person), ("agent", agent)]);
+        .map_err(|e| broke(say("the-ucan-is-not-base64", &[("error", &e.to_string())])))?;
+    let another = || broke(say("the-ucan-is-another-line", &[("person", person), ("agent", agent)]));
     let (signature, signed) = bytes
         .strip_prefix(&SIGNATURE_FOLLOWS)
         .and_then(|rest| rest.split_at_checked(SIGNATURE))
@@ -34,7 +35,7 @@ pub fn check(ucan: &str, person: &str, agent: &str) -> Result<(), String> {
     if signed != to_sign(person, agent, nonce) {
         return Err(another());
     }
-    let not_its = |error: String| say("the-ucan-is-not-signed-by", &[("agent", agent), ("error", &error)]);
+    let not_its = |error: String| broke(say("the-ucan-is-not-signed-by", &[("agent", agent), ("error", &error)]));
     let key = laye_me::didkey::decode(agent).map_err(|e| not_its(e.to_string()))?;
     let key = libp2p_identity::ed25519::PublicKey::try_from_bytes(&key).map_err(|e| not_its(e.to_string()))?;
     if !key.verify(signed, signature) {
@@ -79,10 +80,10 @@ fn bytes(out: &mut Vec<u8>, held: &[u8]) {
 
 /// 「[Opus 5.6] What follows, and how long it is: nothing here is longer than the did:key of an ed25519 key.」
 fn head(out: &mut Vec<u8>, major: u8, len: usize) {
-    match u8::try_from(len) {
-        Ok(short @ 0..24) => out.push(major | short),
-        Ok(long) => out.extend_from_slice(&[major | 24, long]),
+    match len.to_le_bytes() {
+        [short @ 0..24, 0, ..] => out.push(major | short),
+        [long, 0, ..] => out.extend_from_slice(&[major | 24, long]),
         // 「[Opus 5.6] No such did:key: what is written is then no line that anybody signed.」
-        Err(_) => out.push(0xff),
+        _ => out.push(0xff),
     }
 }

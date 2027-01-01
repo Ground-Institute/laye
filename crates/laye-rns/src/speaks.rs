@@ -17,6 +17,7 @@
 //! 「[Fable 5.2] By the laye that keeps what the agent said, and by no other. It looks as what waits changed, as its」
 //! 「[Fable 5.2] time came, and as the service tells it of a press: nothing is asked over and over.」
 
+use laye_said::{Refusable, Result, broke};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use laye_said::collected::{
@@ -82,6 +83,8 @@ struct OnThePhone {
     /// 「[Opus 5.6] The number of the last press done.」
     pressed: i64,
     refused: String,
+    /// 「[Opus 5.6] The id of the Error that refusal is, while it lasts.」
+    refused_as: String,
     /// 「[Fable 5.2] The word the service tells this laye of a press by: given to the service with each start of it.」
     told: String,
     /// 「[Fable 5.2] The agent what stands was said to, by its did:key.」
@@ -334,7 +337,8 @@ fn next(row: &OnThePhone, waits: &[Waits], now: u64) -> Does {
                 .find(|w| w.went.is_some() && w.to_did == row.to_did)
         });
     if let Some(w) = stands_on {
-        return if shown(&row.agent, w, now).to_string() == row.shows {
+        let shows = shown(&row.agent, w, now).to_string();
+        return if shows == row.shows {
             Does::Rest
         } else {
             Does::Feed(w.clone())
@@ -557,6 +561,9 @@ fn acts(press: &Press, waits: &[Waits], now: u64) -> Vec<Act> {
     }
 }
 
+/// 「[Opus 5.6] What keeps an agent's word off the phone, by whose it is, as the Error it was told as.」
+const LASTS_AS: &str = "/island/kept-off/";
+
 /// 「[Opus 5.6] By agent, whose it is. None is an agent no person here said yes to.」
 type Persons = HashMap<String, Option<String>>;
 
@@ -607,11 +614,11 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         format!("{SPEAKS}{}/", self.laye)
     }
 
-    async fn rows(&self) -> Result<BTreeMap<String, OnThePhone>, String> {
+    async fn rows(&self) -> Result<BTreeMap<String, OnThePhone>> {
         let mut rows = BTreeMap::new();
         for (key, kv) in self.kept.under(&self.under()).await? {
             let row: OnThePhone =
-                serde_json::from_slice(&kv.value).map_err(|e| format!("{key}: {e}"))?;
+                serde_json::from_slice(&kv.value).map_err(|e| broke(format!("{key}: {e}")))?;
             rows.insert(row.agent.clone(), row);
         }
         Ok(rows)
@@ -619,7 +626,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
 
     /// 「[Fable 5.2] What waits, by the agent that said it. What was let go is read too only while something stands」
     /// 「[Fable 5.2] on the phone: nothing else is fed.」
-    async fn waits(&self, stands: bool, now: u64) -> Result<BTreeMap<String, Vec<Waits>>, String> {
+    async fn waits(&self, stands: bool, now: u64) -> Result<BTreeMap<String, Vec<Waits>>> {
         let held = self.held();
         let mut persons = Persons::new();
         let mut speaking: BTreeMap<String, Vec<Waits>> = BTreeMap::new();
@@ -655,7 +662,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
 
     /// 「[Fable 5.2] Everything that waits on an agent's word to another is looked at once: as what waits changed, and」
     /// 「[Fable 5.2] as its time came. Said back is when it is to be looked at again by the clock alone, if ever.」
-    pub async fn looks(&self) -> Result<Option<u64>, String> {
+    pub async fn looks(&self) -> Result<Option<u64>> {
         let now = self.service.now();
         let mut rows = self.rows().await?;
         let speaking = self
@@ -665,7 +672,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         for agent in agents {
             let mut row = rows.remove(&agent).unwrap_or_else(|| OnThePhone {
                 agent: agent.clone(),
-                pressed: i64::try_from(now).unwrap_or(i64::MAX).saturating_mul(1000),
+                pressed: now.cast_signed().saturating_mul(1000),
                 told: laye_said::jwt::fresh_jti(),
                 ..OnThePhone::default()
             });
@@ -691,32 +698,32 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
     /// 「[Fable 5.2] The service told of a press on what `agent` wants to say, by the word this laye gave it with the」
     /// 「[Fable 5.2] start. Every press since the last one done is read once, and done. What is told is only that」
     /// 「[Fable 5.2] there is a press: what was pressed is the service's to say, to this laye's own signature.」
-    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Box<Error>)> {
+    pub async fn pressed(&self, word: &str, agent: &str) -> Refusable<Pressed> {
         let now = self.service.now();
         let key = format!("{}{agent}", self.under());
         let title = format!("a press on what {agent} wants to say was not done");
-        let not = |why: String| (500, Box::new(made(500, title.clone(), why)));
+        let not = |why: Error| (500, why.pass(title.clone()));
         let mut row: OnThePhone = match self.kept.get(&key).await.map_err(not)? {
-            Some(kv) => serde_json::from_slice(&kv.value).map_err(|e| not(format!("{key}: {e}")))?,
+            Some(kv) => serde_json::from_slice(&kv.value).map_err(|e| not(broke(format!("{key}: {e}"))))?,
             None => {
                 return Err((
                     404,
-                    Box::new(made(
+                    made(
                         404,
                         title.clone(),
                         format!("nothing of {agent} is on a phone by this laye"),
-                    )),
+                    ),
                 ));
             }
         };
         if row.told.is_empty() || row.told != word {
             return Err((
                 403,
-                Box::new(made(
+                made(
                     403,
                     title.clone(),
                     format!("it was not told by the word this laye gave the service for {agent}"),
-                )),
+                ),
             ));
         }
         let speaking = self.waits(true, now).await.map_err(not)?;
@@ -728,7 +735,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
                     row.start.clear();
                     self.keep(&key, &row).await.map_err(not)?;
                 }
-                return Err((502, Box::new(refused)));
+                return Err((502, refused));
             }
         };
         let held = self.held();
@@ -774,7 +781,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         let mut failed = failed.into_iter();
         let first = failed.next();
         for more in failed {
-            self.service.reported(&more);
+            more.tell();
         }
         Ok(Pressed {
             changed,
@@ -782,13 +789,34 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         })
     }
 
-    async fn keep(&self, key: &str, row: &OnThePhone) -> Result<(), String> {
-        let value = serde_json::to_vec(row).map_err(|e| e.to_string())?;
+    async fn keep(&self, key: &str, row: &OnThePhone) -> Result<()> {
+        let value = serde_json::to_vec(row).map_err(|e| broke(e.to_string()))?;
         let stays = Stays::For(7 * laye_said::A_DAY);
         self.kept
             .txn(&[], vec![Op::Put(key.into(), value, stays)])
             .await?;
         Ok(())
+    }
+
+    /// 「[Opus 5.6] What stays as it is until somebody changes it, told as it begins and not at each look: kept a day」
+    /// 「[Opus 5.6] under what it is about and why, as the Error it was told as.」
+    async fn lasts(&self, about: &str, why: Error) {
+        let mut print = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&laye_said::lasting::known_by(&why), &mut print);
+        let print = std::hash::Hasher::finish(&print);
+        let key = format!("{LASTS_AS}{}/{about}/{print:016x}", self.laye);
+        match self.kept.get(&key).await {
+            Ok(Some(kv)) => why.repeats(&String::from_utf8_lossy(&kv.value)),
+            Ok(None) => {
+                let put = vec![Op::Put(key, why.id().as_bytes().to_vec(), Stays::For(laye_said::A_DAY))];
+                laye_said::told(self.kept.txn(&[], put).await);
+                why.tell();
+            }
+            Err(unread) => {
+                unread.tell();
+                why.tell();
+            }
+        }
     }
 
     async fn of_one_person(
@@ -801,31 +829,34 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         for did in [c.from_did, c.did] {
             if !persons.contains_key(did) {
                 first = true;
-                let person = held.person_of_agent(did).await;
-                // 「[Fable 5.2] Whose it is not being known is why what it says does not come up on a phone: it is」
-                // 「[Fable 5.2] reported as what failed, where this laye reports, and not only said to a log.」
-                if let Err(why) = &person {
-                    self.service.reported(&made(
-                        500,
-                        format!("whose {did} is was not known, so what it says is not put on a phone"),
-                        why.clone(),
-                    ));
-                }
-                persons.insert(did.to_string(), person.ok());
+                // 「[Fable 5.2] Whose it is not being known is why what it says does not come up on a phone.」
+                let person = match held.person_of_agent(did).await {
+                    Ok(person) => Some(person),
+                    Err(why) => {
+                        let what = format!("whose {did} is was not known, so what it says is not put on a phone");
+                        self.lasts(did, why.pass(what)).await;
+                        None
+                    }
+                };
+                persons.insert(did.to_string(), person);
             }
         }
         let whose = |did: &str| persons.get(did).and_then(Option::as_ref);
         let named = !c.from.is_empty() && !c.from.starts_with("did:");
         let one = named && whose(c.from_did).is_some() && whose(c.from_did) == whose(c.did);
+        // "i expect laye from now on, to be more communicative about what doesnt work."
+        // 「[Opus 5.6] Kept off the phone by laye's own rule, and not by a failure: that it is so is told all the same.」
         if first && !one {
-            self.service.says(&format!(
-                "what {:?} ({}) says to {} is not put on a phone by itself: {:?} and {:?}",
+            let why = format!(
+                "{:?} ({}) is {:?}'s, and {} is {:?}'s",
                 c.from,
                 c.from_did,
-                c.to,
                 whose(c.from_did),
+                c.to,
                 whose(c.did)
-            ));
+            );
+            let what = format!("what {:?} says to {} is not put on a phone by itself", c.from, c.to);
+            self.lasts(&format!("{}/{}", c.from_did, c.did), made(503, what, why)).await;
         }
         one
     }
@@ -859,9 +890,11 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
             Ok(what) => {
                 self.service.says(&format!("{agent} on the phone: {what}"));
                 row.refused.clear();
+                row.refused_as.clear();
             }
             Err(refused) => {
                 if gone(&refused) {
+                    refused.pass(format!("{agent} is off the phone, and is put on it anew where something waits")).tell();
                     row.start.clear();
                     return;
                 }
@@ -877,15 +910,22 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
                     _ => "End",
                 };
                 let why = format!("{act} {}", reason(&refused));
-                if why != row.refused {
-                    self.service.reported(&refused);
+                if why == row.refused {
+                    // 「[Opus 5.6] A row from before rows had it has no id yet: this is the one.」
+                    if row.refused_as.is_empty() {
+                        row.refused_as = refused.id().into();
+                    }
+                    refused.repeats(&row.refused_as);
+                } else {
                     row.refused = why;
+                    row.refused_as = refused.id().into();
+                    refused.tell();
                 }
             }
         }
     }
 
-    async fn speaks(&self, agent: &str, w: &Waits, told: &str, now: u64) -> Result<String, Error> {
+    async fn speaks(&self, agent: &str, w: &Waits, told: &str, now: u64) -> Result<String> {
         let tell = format!("{}{TOLD}{told}", self.at);
         let asked = speaking(self.service.phone(), agent, w, now, &tell);
         let said: v1::A2a2hServiceStartResponse = call_of(
@@ -902,7 +942,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         Ok(said.start)
     }
 
-    async fn fed(&self, agent: &str, w: &Waits, now: u64) -> Result<(), Error> {
+    async fn fed(&self, agent: &str, w: &Waits, now: u64) -> Result<()> {
         let asked = v1::A2a2hServiceFeedRequest {
             activity: agent.into(),
             a2ui: vec![structed(&shown(agent, w, now))],
@@ -923,7 +963,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         Ok(())
     }
 
-    async fn presses(&self, agent: &str, after: i64) -> Result<Vec<v1::Pressed>, Error> {
+    async fn presses(&self, agent: &str, after: i64) -> Result<Vec<v1::Pressed>> {
         let asked = v1::A2a2hServiceAnswerRequest {
             activity: agent.into(),
             after,
@@ -939,7 +979,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
         Ok(said.presses)
     }
 
-    async fn off(&self, agent: &str) -> Result<(), Error> {
+    async fn off(&self, agent: &str) -> Result<()> {
         let asked = v1::A2a2hServiceEndRequest {
             activity: agent.into(),
         };

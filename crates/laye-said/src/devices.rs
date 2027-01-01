@@ -10,6 +10,7 @@
 // admits a session's key at laye (/auth/admit), as a key laye's settings name
 // does.
 
+use crate::{Result, broke};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -77,6 +78,14 @@ pub struct Asks {
 
 /// What laye answers: a status and its body.
 pub type Answer = (u16, serde_json::Value);
+
+type Answering<T> = core::result::Result<T, Answer>;
+
+/// 「[Opus 5.6] What laye could not do itself, as OAuth words it: with the id it is found under.」
+fn failed(why: sacred_error::Error) -> Answer {
+    let said = crate::Words::of(503, why);
+    (503, json!({ "error": "server_error", "error_description": said.says, "error_id": said.id }))
+}
 
 fn refused(status: u16, error: &str, why: impl Into<String>) -> Answer {
     (
@@ -154,9 +163,10 @@ impl<K: Store> Devices<'_, K> {
             yes: None,
             no: false,
         };
-        let (Ok(record), Ok(pointer)) = (serde_json::to_vec(&waiting), serde_json::to_vec(&code))
-        else {
-            return refused(500, "server_error", crate::governance::say("the-sign-in-was-not-written-down", &[]));
+        let written = crate::written("the sign-in", &waiting).and_then(|record| Ok((record, crate::written("its code", &code)?)));
+        let (record, pointer) = match written {
+            Ok(written) => written,
+            Err(why) => return failed(why),
         };
         let at_user = format!("{BY_USER_CODE}{code}");
         let at_code = format!("{BY_DEVICE_CODE}{}", hashed(&device_code));
@@ -173,7 +183,7 @@ impl<K: Store> Devices<'_, K> {
         {
             Ok(true) => {}
             Ok(false) => return refused(503, "slow_down", crate::governance::say("that-user-code-is-taken-ask-again", &[])),
-            Err(why) => return refused(503, "server_error", why),
+            Err(why) => return failed(why),
         }
         let approve = format!("{}/laye/me", self.approve_at.trim_end_matches('/'));
         (
@@ -189,16 +199,16 @@ impl<K: Store> Devices<'_, K> {
         )
     }
 
-    async fn waiting(&self, user_code: &str, now: u64) -> Result<(Waiting, i64), Answer> {
+    async fn waiting(&self, user_code: &str, now: u64) -> Answering<(Waiting, i64)> {
         let at = format!("{BY_USER_CODE}{}", plain(user_code));
         let held = self
             .kept
             .get(&at)
             .await
-            .map_err(|why| refused(503, "server_error", why))?
+            .map_err(failed)?
             .ok_or_else(|| refused(404, "not_found", crate::governance::say("no-sign-in-waits-under-this-code", &[])))?;
         let waiting: Waiting = serde_json::from_slice(&held.value)
-            .map_err(|e| refused(500, "server_error", crate::governance::say("does-not-read", &[("key", &at.to_string()), ("error", &e.to_string())])))?;
+            .map_err(|e| failed(broke(crate::governance::say("does-not-read", &[("key", &at.to_string()), ("error", &e.to_string())]))))?;
         if waiting.until <= now {
             return Err(refused(
                 404,
@@ -210,7 +220,7 @@ impl<K: Store> Devices<'_, K> {
     }
 
     /// 「[Opus 5.6] What still waits under a user code.」
-    pub async fn asks(&self, user_code: &str, now: u64) -> Result<Asks, Answer> {
+    pub async fn asks(&self, user_code: &str, now: u64) -> Answering<Asks> {
         let (w, _) = self.waiting(user_code, now).await?;
         if w.yes.is_some() {
             return Err(refused(409, "invalid_grant", crate::governance::say("this-sign-in-was-already-said-yes", &[])));
@@ -232,8 +242,9 @@ impl<K: Store> Devices<'_, K> {
         }
         waiting.no = true;
         let at = format!("{BY_USER_CODE}{}", waiting.user_code);
-        let Ok(record) = serde_json::to_vec(&waiting) else {
-            return refused(500, "server_error", crate::governance::say("the-no-was-not-written-down", &[]));
+        let record = match serde_json::to_vec(&waiting) {
+            Ok(record) => record,
+            Err(e) => return failed(broke(e.to_string()).pass(crate::governance::say("the-no-was-not-written-down", &[]))),
         };
         match self
             .kept
@@ -242,7 +253,7 @@ impl<K: Store> Devices<'_, K> {
         {
             Ok(true) => refused(403, "access_denied", crate::governance::say("this-sign-in-was-denied", &[])),
             Ok(false) => refused(409, "invalid_grant", crate::governance::say("the-sign-in-changed-while-you-said", &[])),
-            Err(why) => refused(503, "server_error", why),
+            Err(why) => failed(why),
         }
     }
 
@@ -295,9 +306,10 @@ impl<K: Store> Devices<'_, K> {
         waiting.yes = Some(yes.clone());
         let at = format!("{BY_USER_CODE}{}", waiting.user_code);
         let key = format!("{KEYS}{}", waiting.did);
-        let (Ok(record), Ok(kept)) = (serde_json::to_vec(&waiting), serde_json::to_vec(&yes))
-        else {
-            return refused(500, "server_error", crate::governance::say("the-yes-was-not-written-down", &[]));
+        let written = crate::written("the sign-in", &waiting).and_then(|record| Ok((record, crate::written("the yes", &yes)?)));
+        let (record, kept) = match written {
+            Ok(written) => written,
+            Err(why) => return failed(why),
         };
         match self
             .kept
@@ -320,7 +332,7 @@ impl<K: Store> Devices<'_, K> {
                 "invalid_grant",
                 crate::governance::say("the-sign-in-changed-while-you-said", &[]),
             ),
-            Err(why) => refused(503, "server_error", why),
+            Err(why) => failed(why),
         }
     }
 
@@ -337,10 +349,11 @@ impl<K: Store> Devices<'_, K> {
                     crate::governance::say("no-sign-in-is-held-under-this", &[]),
                 );
             }
-            Err(why) => return refused(503, "server_error", why),
+            Err(why) => return failed(why),
         };
-        let Ok(code) = serde_json::from_slice::<String>(&pointer) else {
-            return refused(500, "server_error", crate::governance::say("does-not-read-3", &[("at-code", &at_code.to_string())]));
+        let code = match serde_json::from_slice::<String>(&pointer) {
+            Ok(code) => code,
+            Err(e) => return failed(broke(crate::governance::say("does-not-read-3", &[("at-code", &at_code.to_string())])).pass(e.to_string())),
         };
         let (waiting, _) = match self.waiting(&code, now).await {
             Ok(w) => w,
@@ -368,7 +381,7 @@ impl<K: Store> Devices<'_, K> {
             )
             .await
         {
-            return refused(503, "server_error", why);
+            return failed(why);
         }
         (
             200,
@@ -378,11 +391,11 @@ impl<K: Store> Devices<'_, K> {
 }
 
 /// Whose a key is, when a person said yes to it at laye.
-pub async fn whose<K: Store>(kept: &K, did: &str) -> Result<Option<Yes>, String> {
+pub async fn whose<K: Store>(kept: &K, did: &str) -> Result<Option<Yes>> {
     match kept.get(&format!("{KEYS}{did}")).await? {
         Some(held) => serde_json::from_slice(&held.value)
             .map(Some)
-            .map_err(|e| crate::governance::say("does-not-read-2", &[("asked", KEYS), ("id", did), ("error", &e.to_string())])),
+            .map_err(|e| broke(crate::governance::say("does-not-read-2", &[("asked", KEYS), ("id", did), ("error", &e.to_string())]))),
         None => Ok(None),
     }
 }

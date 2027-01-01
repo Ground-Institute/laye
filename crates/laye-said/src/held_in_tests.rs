@@ -1,5 +1,6 @@
 //! 「[Opus 5.6] What is kept, held in a map: the store the tests ask.」
 
+use crate::Result;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -11,15 +12,15 @@ use crate::{Kv, Op, Store};
 pub struct Held(pub RefCell<(i64, BTreeMap<String, (Vec<u8>, i64)>)>);
 
 impl Store for Held {
-    async fn get(&self, key: &str) -> Result<Option<Kv>, String> {
+    async fn get(&self, key: &str) -> Result<Option<Kv>> {
         Ok(self.0.borrow().1.get(key).map(|(value, at)| Kv { value: value.clone(), mod_revision: *at }))
     }
-    async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>, String> {
+    async fn under(&self, prefix: &str) -> Result<Vec<(String, Kv)>> {
         let held = self.0.borrow();
         let under = held.1.iter().filter(|(key, _)| key.starts_with(prefix));
         Ok(under.map(|(key, (value, at))| (key.clone(), Kv { value: value.clone(), mod_revision: *at })).collect())
     }
-    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool, String> {
+    async fn txn(&self, unchanged: &[(&str, i64)], ops: Vec<Op>) -> Result<bool> {
         let mut held = self.0.borrow_mut();
         if unchanged.iter().any(|(key, at)| held.1.get(*key).map_or(0, |(_, is)| *is) != *at) {
             return Ok(false);

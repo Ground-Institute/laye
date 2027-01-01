@@ -15,6 +15,8 @@ pub enum DidKeyError {
     NotEd25519 { did: String, first: u8, second: u8 },
 }
 
+pub type Result<T> = core::result::Result<T, DidKeyError>;
+
 /// The did:key naming this public key.
 pub fn encode(public_key: &[u8; 32]) -> String {
     let mut buf = Vec::with_capacity(ED25519_PUB.len() + public_key.len());
@@ -24,7 +26,7 @@ pub fn encode(public_key: &[u8; 32]) -> String {
 }
 
 /// The ed25519 public key a did:key names.
-pub fn decode(did: &str) -> Result<[u8; 32], DidKeyError> {
+pub fn decode(did: &str) -> Result<[u8; 32]> {
     let body = did
         .strip_prefix(PREFIX)
         .ok_or_else(|| DidKeyError::NotDidKey {

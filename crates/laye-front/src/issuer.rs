@@ -5,6 +5,8 @@
 // "the lgin screen, you would be seeing laye"
 // "and QNTX and a QNTX Node Namespaces, likewise delegate this out to laye"
 
+use laye_said::{Refusable, Result, broke};
+use sacred_error::Error;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -17,7 +19,7 @@ use laye_me::SignedBinding;
 
 use crate::invitations::{Account, Admitted, Invitation, Invitations};
 use crate::roots::Roots;
-use crate::{door, jwt};
+use crate::{Says, door, jwt};
 
 /// A node that logs its people in at laye: its did:key, and where they are
 /// sent back to.
@@ -72,11 +74,40 @@ pub(crate) fn json(status: u16, value: serde_json::Value) -> Said {
     (status, "application/json", value.to_string())
 }
 
-pub(crate) fn refused(status: u16, error: &str, why: impl Into<String>) -> Said {
-    json(
-        status,
-        serde_json::json!({ "error": error, "error_description": why.into() }),
-    )
+pub(crate) fn refused(status: u16, error: &str, why: impl Into<Says>) -> Said {
+    let said = why.into().under(status);
+    let mut answer = serde_json::json!({ "error": error, "error_description": said.says });
+    if let (Some(id), Some(answer)) = (said.id, answer.as_object_mut()) {
+        answer.insert("error_id".into(), id.into());
+    }
+    json(status, answer)
+}
+
+/// 「[Opus 5.6] Why somebody is not let on: the status, OAuth's word for it, and the Error.」
+#[derive(Debug)]
+pub(crate) struct Refusal {
+    status: u16,
+    error: &'static str,
+    why: Error,
+}
+
+impl Refusal {
+    fn new(status: u16, error: &'static str, why: Error) -> Self {
+        Self { status, error, why }
+    }
+
+    pub(crate) fn said(self) -> Said {
+        refused(self.status, self.error, self.why)
+    }
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 pub(crate) fn random_hex(n: usize) -> String {
@@ -110,10 +141,8 @@ pub(crate) fn decode(s: &str) -> String {
         match b {
             b'+' => out.push(b' '),
             b'%' => {
-                let hex = bytes
-                    .get(i + 1..i + 3)
-                    .and_then(|h| std::str::from_utf8(h).ok())
-                    .and_then(|h| u8::from_str_radix(h, 16).ok());
+                let of = |at: usize| bytes.get(at).copied().and_then(hex_digit);
+                let hex = of(i + 1).zip(of(i + 2)).map(|(high, low)| high * 16 + low);
                 match hex {
                     Some(byte) => {
                         out.push(byte);
@@ -196,7 +225,7 @@ impl Laye<'_> {
 
     /// The node a journey names, when laye knows it and it asks to be sent
     /// back where it is known to be.
-    fn node_of(&self, asked: &HashMap<String, String>) -> Result<&Node, String> {
+    fn node_of(&self, asked: &HashMap<String, String>) -> Result<&Node> {
         let client = asked
             .get("client_id")
             .map(String::as_str)
@@ -209,9 +238,9 @@ impl Laye<'_> {
             .nodes
             .iter()
             .find(|n| n.did == client)
-            .ok_or_else(|| laye_said::governance::say("laye-logs-nobody-in-for", &[("client", &format!("{:?}", client))]))?;
+            .ok_or_else(|| broke(laye_said::governance::say("laye-logs-nobody-in-for", &[("client", &format!("{:?}", client))])))?;
         if node.back != back {
-            return Err(laye_said::governance::say("is-sent-back-to-not", &[("client", client), ("back", &node.back.to_string()), ("back2", back)]));
+            return Err(broke(laye_said::governance::say("is-sent-back-to-not", &[("client", client), ("back", &node.back.to_string()), ("back2", back)])));
         }
         Ok(node)
     }
@@ -240,11 +269,11 @@ impl Laye<'_> {
         let page = include_str!("login.html")
             .replace(
                 "{{authorize}}",
-                &serde_json::to_string(&journey).unwrap_or_default(),
+                &serde_json::json!(journey).to_string(),
             )
             .replace(
                 "{{ceremony}}",
-                &serde_json::to_string(self.ceremony).unwrap_or_default(),
+                &serde_json::json!(self.ceremony).to_string(),
             );
         (200, "text/html; charset=utf-8", page)
     }
@@ -264,10 +293,11 @@ impl Laye<'_> {
     /// Who a key is: the challenge laye issued, signed by the key, and the
     /// account the key is bound to, a root or one a root invited. The
     /// challenge is spent.
-    pub(crate) fn proven(&self, body: &[u8]) -> Result<(door::Login, String, &'static str), Said> {
-        let Ok(presented) = serde_json::from_slice::<door::Login>(body) else {
-            return Err(refused(400, "invalid_request", laye_said::governance::say("the-login-does-not-read-2", &[])));
-        };
+    pub(crate) fn proven(&self, body: &[u8]) -> core::result::Result<(door::Login, String, &'static str), Refusal> {
+        let presented = serde_json::from_slice::<door::Login>(body).map_err(|e| {
+            let says = laye_said::governance::say("the-login-does-not-read-2", &[]);
+            Refusal::new(400, "invalid_request", broke(format!("{says}: {e}")))
+        })?;
         let fresh = self
             .issued
             .challenges
@@ -276,15 +306,15 @@ impl Laye<'_> {
             .remove(&presented.challenge)
             .is_some_and(|until| until > self.now);
         if !fresh {
-            return Err(refused(
+            return Err(Refusal::new(
                 401,
                 "invalid_request",
-                laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[]),
+                broke(laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[])),
             ));
         }
         match self.who_logs_in(&presented) {
             Ok((identity, level)) => Ok((presented, identity, level)),
-            Err(why) => Err(refused(403, "access_denied", why)),
+            Err((status, why)) => Err(Refusal::new(status, if status < 500 { "access_denied" } else { "server_error" }, why)),
         }
     }
 
@@ -295,12 +325,16 @@ impl Laye<'_> {
         struct Journey {
             authorize: String,
         }
-        let Ok(journey) = serde_json::from_slice::<Journey>(body) else {
-            return refused(400, "invalid_request", laye_said::governance::say("the-login-does-not-read-2", &[]));
+        let journey = match serde_json::from_slice::<Journey>(body) {
+            Ok(journey) => journey,
+            Err(e) => {
+                let says = laye_said::governance::say("the-login-does-not-read-2", &[]);
+                return refused(400, "invalid_request", format!("{says}: {e}"));
+            }
         };
         let (presented, identity, level) = match self.proven(body) {
             Ok(proven) => proven,
-            Err(refusal) => return refusal,
+            Err(refusal) => return refusal.said(),
         };
         let asked = form(&journey.authorize);
         let node = match self.node_of(&asked) {
@@ -335,31 +369,31 @@ impl Laye<'_> {
 
     /// The node asking is the node it says, signing as its own key for laye's
     /// token address, once.
-    pub(crate) fn node_asking(&self, asked: &HashMap<String, String>) -> Result<String, String> {
+    pub(crate) fn node_asking(&self, asked: &HashMap<String, String>) -> Result<String> {
         if asked.get("client_assertion_type").map(String::as_str) != Some(ASSERTION) {
-            return Err(laye_said::governance::say("a-node-asks-by-signing-as-its", &[]));
+            return Err(broke(laye_said::governance::say("a-node-asks-by-signing-as-its", &[])));
         }
         let assertion = asked
             .get("client_assertion")
             .map(String::as_str)
             .unwrap_or_default();
-        let claims = jwt::read(assertion).map_err(|e| e.to_string())?;
+        let claims = jwt::read(assertion).map_err(|e| broke(e.to_string()))?;
         let client = asked
             .get("client_id")
             .map(String::as_str)
             .unwrap_or_default();
         if claims.iss != client || claims.sub != client {
-            return Err(laye_said::governance::say("the-assertion-is-s-about-and-the", &[("iss", &claims.iss.to_string()), ("sub", &claims.sub.to_string()), ("client", client)]));
+            return Err(broke(laye_said::governance::say("the-assertion-is-s-about-and-the", &[("iss", &claims.iss.to_string()), ("sub", &claims.sub.to_string()), ("client", client)])));
         }
         if !self.nodes.iter().any(|n| n.did == client) {
-            return Err(laye_said::governance::say("laye-knows-no-node", &[("client", client)]));
+            return Err(broke(laye_said::governance::say("laye-knows-no-node", &[("client", client)])));
         }
         let token_address = format!("{}/auth/token", self.issuer);
         if !claims.aud.contains(&token_address) {
-            return Err(laye_said::governance::say("the-assertion-is-for-not", &[("aud", &format!("{:?}", claims.aud)), ("token-address", &token_address.to_string())]));
+            return Err(broke(laye_said::governance::say("the-assertion-is-for-not", &[("aud", &format!("{:?}", claims.aud)), ("token-address", &token_address.to_string())])));
         }
         if claims.exp <= self.now || claims.exp > self.now + MAX_ASSERTION_LIFE {
-            return Err(laye_said::governance::say("the-assertion-is-out-of-its-time", &[]));
+            return Err(broke(laye_said::governance::say("the-assertion-is-out-of-its-time", &[])));
         }
         let mut spent = self
             .issued
@@ -368,7 +402,7 @@ impl Laye<'_> {
             .unwrap_or_else(|p| p.into_inner());
         spent.retain(|_, until| *until > self.now);
         if spent.insert(claims.jti.clone(), claims.exp).is_some() {
-            return Err(laye_said::governance::say("the-assertion-was-already-presented", &[("jti", &claims.jti.to_string())]));
+            return Err(broke(laye_said::governance::say("the-assertion-was-already-presented", &[("jti", &claims.jti.to_string())])));
         }
         Ok(client.to_string())
     }
@@ -459,9 +493,9 @@ impl Laye<'_> {
     pub(crate) fn first_half(
         &self,
         presented: &door::Login,
-    ) -> Result<(String, &'static str, Option<SignedBinding>), (u16, String)> {
+    ) -> Refusable<(String, &'static str, Option<SignedBinding>)> {
         if !self.spend(&presented.challenge) {
-            return Err((401, laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[])));
+            return Err((401, broke(laye_said::governance::say("laye-issued-no-such-challenge-or-it", &[]))));
         }
         let vouched = door::vouched(presented, self.signers).map_err(|why| (403, why))?;
         if self.roots.holds(&presented.did) {
@@ -486,9 +520,9 @@ impl Laye<'_> {
             }
             Ok(Admitted::Nobody) => Err((
                 403,
-                laye_said::governance::say("nothing-presented-is-a-root-or-an", &[]),
+                broke(laye_said::governance::say("nothing-presented-is-a-root-or-an", &[])),
             )),
-            Ok(Admitted::Refused(why)) => Err((403, why)),
+            Ok(Admitted::Refused(why)) => Err((403, broke(why))),
             Err(why) => Err((500, why)),
         }
     }
@@ -501,16 +535,16 @@ impl Laye<'_> {
         person: &str,
         level: &str,
         binding: Option<&SignedBinding>,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
         if let Some(b) = binding {
             b.verify().map_err(|e| {
-                laye_said::governance::say("the-binding-was-reached-by-no-longer", &[("person", person), ("error", &format!("{:?}", e))])
+                broke(laye_said::governance::say("the-binding-was-reached-by-no-longer", &[("person", person), ("error", &format!("{:?}", e))]))
             })?;
             if !self.signers.contains(&door::hex(&b.signer_pubkey)) {
-                return Err(laye_said::governance::say("the-binding-was-reached-by-is-signed", &[("person", person)]));
+                return Err(broke(laye_said::governance::say("the-binding-was-reached-by-is-signed", &[("person", person)])));
             }
             if b.claim.canonical_id != person {
-                return Err(laye_said::governance::say("the-binding-kept-is-s-not-s", &[("canonical-id", &b.claim.canonical_id.to_string()), ("person", person)]));
+                return Err(broke(laye_said::governance::say("the-binding-kept-is-s-not-s", &[("canonical-id", &b.claim.canonical_id.to_string()), ("person", person)])));
             }
         }
         let held = match level {
@@ -521,7 +555,7 @@ impl Laye<'_> {
         if held {
             Ok(())
         } else {
-            Err(laye_said::governance::say("is-no-longer-a-root-or-let", &[("person", person)]))
+            Err(broke(laye_said::governance::say("is-no-longer-a-root-or-let", &[("person", person)])))
         }
     }
 
@@ -561,18 +595,19 @@ impl Laye<'_> {
     }
 
     /// Who a login is: a root, or the account an invitation lets in.
-    fn who_logs_in(&self, presented: &door::Login) -> Result<(String, &'static str), String> {
-        if let Ok(root) = door::admitted_as(presented, self.roots, self.signers) {
+    fn who_logs_in(&self, presented: &door::Login) -> Refusable<(String, &'static str)> {
+        let vouched = door::vouched(presented, self.signers).map_err(|why| (403, why))?;
+        if let Some(root) = door::root_of(presented, &vouched, self.roots) {
             return Ok((root, ROOT));
         }
-        let vouched = door::vouched(presented, self.signers)?;
         match self
             .invitations
-            .admit(&vouched, presented.invite.as_deref(), self.now)?
+            .admit(&vouched, presented.invite.as_deref(), self.now)
+            .map_err(|why| (500, why))?
         {
             Admitted::In(account) => Ok((account, USER)),
-            Admitted::Nobody => Err(laye_said::governance::say("nothing-presented-is-a-root-or-an", &[])),
-            Admitted::Refused(why) => Err(why),
+            Admitted::Nobody => Err((403, broke(laye_said::governance::say("nothing-presented-is-a-root-or-an", &[])))),
+            Admitted::Refused(why) => Err((403, broke(why))),
         }
     }
 
@@ -629,8 +664,8 @@ impl Laye<'_> {
     /// 「[Fable 5.2] The link of an invitation as a QR code, to a root: an SVG, for a」
     /// 「[Fable 5.2] person to point their phone at.」
     pub(crate) fn qr(&self, signer: Option<&str>, query: &str) -> Said {
-        if let Err(said) = self.root_asking(signer) {
-            return said;
+        if let Err(refusal) = self.root_asking(signer) {
+            return refusal.said();
         }
         let asked = form(query);
         let id = asked.get("id").map(String::as_str).unwrap_or_default();
@@ -658,18 +693,18 @@ impl Laye<'_> {
     }
 
     /// A root's request about invitations: the signer is a root's own key.
-    fn root_asking(&self, signer: Option<&str>) -> Result<String, Said> {
+    fn root_asking(&self, signer: Option<&str>) -> core::result::Result<String, Refusal> {
         match signer {
             Some(did) if self.roots.holds(did) => Ok(did.to_string()),
-            Some(did) => Err(refused(
+            Some(did) => Err(Refusal::new(
                 403,
                 "access_denied",
-                laye_said::governance::say("is-not-a-root-and-only-a", &[("did", did)]),
+                broke(laye_said::governance::say("is-not-a-root-and-only-a", &[("did", did)])),
             )),
-            None => Err(refused(
+            None => Err(Refusal::new(
                 401,
                 "invalid_request",
-                laye_said::governance::say("a-root-signs-what-it-asks-of", &[]),
+                broke(laye_said::governance::say("a-root-signs-what-it-asks-of", &[])),
             )),
         }
     }
@@ -678,7 +713,7 @@ impl Laye<'_> {
     pub(crate) fn invite(&self, signer: Option<&str>, body: &[u8]) -> Said {
         let root = match self.root_asking(signer) {
             Ok(root) => root,
-            Err(said) => return said,
+            Err(refusal) => return refusal.said(),
         };
         #[derive(Deserialize)]
         struct Asked {
@@ -690,26 +725,26 @@ impl Laye<'_> {
             #[serde(default)]
             email: Option<String>,
         }
-        let Ok(asked) = serde_json::from_slice::<Asked>(body) else {
-            return refused(
-                400,
-                "invalid_request",
-                laye_said::governance::say("an-invitation-is-accounts-provider-account-email", &[]),
-            );
+        let asked = match serde_json::from_slice::<Asked>(body) {
+            Ok(asked) => asked,
+            Err(e) => {
+                let says = laye_said::governance::say("an-invitation-is-accounts-provider-account-email", &[]);
+                return refused(400, "invalid_request", format!("{says}: {e}"));
+            }
         };
         match self
             .invitations
             .invite(&root, asked.accounts, asked.seats, asked.email, self.now)
         {
             Ok(inv) => json(200, self.told(&inv)),
-            Err(why) => refused(400, "invalid_request", why),
+            Err((status, why)) => refused(status, if status < 500 { "invalid_request" } else { "server_error" }, why),
         }
     }
 
     /// A root cancels an invitation, or kicks the one it let in.
     pub(crate) fn withdraw(&self, signer: Option<&str>, body: &[u8]) -> Said {
-        if let Err(said) = self.root_asking(signer) {
-            return said;
+        if let Err(refusal) = self.root_asking(signer) {
+            return refusal.said();
         }
         #[derive(Deserialize)]
         struct Asked {
@@ -718,22 +753,26 @@ impl Laye<'_> {
             #[serde(default)]
             account: Option<String>,
         }
-        let Ok(asked) = serde_json::from_slice::<Asked>(body) else {
-            return refused(400, "invalid_request", laye_said::governance::say("a-withdrawal-is-id", &[]));
+        let asked = match serde_json::from_slice::<Asked>(body) {
+            Ok(asked) => asked,
+            Err(e) => {
+                let says = laye_said::governance::say("a-withdrawal-is-id", &[]);
+                return refused(400, "invalid_request", format!("{says}: {e}"));
+            }
         };
         match self
             .invitations
             .withdraw(&asked.id, asked.account.as_deref(), self.now)
         {
             Ok(inv) => json(200, self.told(&inv)),
-            Err(why) => refused(400, "invalid_request", why),
+            Err((status, why)) => refused(status, if status < 500 { "invalid_request" } else { "server_error" }, why),
         }
     }
 
     /// Every invitation, to a root.
     pub(crate) fn invitations(&self, signer: Option<&str>) -> Said {
-        if let Err(said) = self.root_asking(signer) {
-            return said;
+        if let Err(refusal) = self.root_asking(signer) {
+            return refusal.said();
         }
         let all: Vec<serde_json::Value> = self
             .invitations

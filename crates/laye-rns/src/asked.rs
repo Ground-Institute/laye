@@ -2,6 +2,8 @@
 //! 「[Opus 5.5] the answer first (POST /<id>/answered) (Ground-Code source/asked.d).」
 //! 「[Opus 5.6] POST /<id>/refused says that what the person allowed was refused after their answer.」
 
+use sacred_error::Error;
+use laye_said::{Refusable, broke};
 use laye_said::Store;
 use laye_said::collected::{self, Collections};
 use laye_said::governance::say;
@@ -15,12 +17,12 @@ pub const ASKED_PATH: &str = "/laye/asked";
 /// 「[Opus 5.6] What a session is answered, and what became of its question where something did: a line of it.」
 #[derive(Debug)]
 pub struct Became {
-    pub answer: Result<Value, (u16, String)>,
+    pub answer: Refusable<Value>,
     pub changed: Option<String>,
 }
 
-impl From<Result<Value, (u16, String)>> for Became {
-    fn from(answer: Result<Value, (u16, String)>) -> Self {
+impl From<Refusable<Value>> for Became {
+    fn from(answer: Refusable<Value>) -> Self {
         Self {
             answer,
             changed: None,
@@ -82,16 +84,16 @@ pub async fn answered<S: Store, R: Service>(
         }
         _ => Err((
             404,
-            say(
+            broke(say(
                 "is-asked-with-post-and-what-became",
                 &[("asked-path", ASKED_PATH)],
-            ),
+            )),
         ))
         .into(),
     }
 }
 
-fn not_kept(why: String) -> (u16, String) {
+fn not_kept(why: Error) -> (u16, Error) {
     (503, why)
 }
 
@@ -100,21 +102,21 @@ async fn now_of<S: Store, R: Service>(
     phone: Option<&Phone<'_, S, R>>,
     subject: &str,
     id: &str,
-) -> Result<Value, (u16, String)> {
+) -> Refusable<Value> {
     let Some(mut now) = held.asked_now(subject, id).await.map_err(not_kept)? else {
         return Err((
             404,
-            say(
+            broke(say(
                 "asked-nothing-at-laye-that-is",
                 &[("subject", subject), ("id", id)],
-            ),
+            )),
         ));
     };
     // "control is hidden from me"
     // 「[Fable 5.2] A question the phone does not show as it should says so to the session that waits on it.」
     if let Some(phone) = phone
         && now.get("state").and_then(Value::as_str) == Some("waiting")
-        && let Some(why) = phone.refusal(id).await.unwrap_or_else(Some)
+        && let Some(why) = phone.refusal(id).await.unwrap_or_else(|why| Some(why.to_string()))
         && let Some(now) = now.as_object_mut()
     {
         now.insert("phone".into(), why.into());
@@ -135,10 +137,10 @@ async fn here<S: Store>(
         Err(e) => {
             return Err((
                 400,
-                say(
+                broke(say(
                     "what-the-terminal-answered-is-answers",
                     &[("error", &e.to_string())],
-                ),
+                )),
             ))
             .into();
         }
@@ -157,10 +159,10 @@ async fn here<S: Store>(
         },
         Ok(false) => Err((
             404,
-            say(
+            broke(say(
                 "asks-nothing-at-laye-that-is",
                 &[("subject", subject), ("id", id)],
-            ),
+            )),
         ))
         .into(),
         Err(why) => Err(not_kept(why)).into(),
@@ -176,15 +178,15 @@ async fn asks<S: Store, R: Service>(
 ) -> Became {
     match held.admitted(subject).await {
         Ok(true) => {}
-        Ok(false) => return Err((403, say("no-person-to-ask", &[("did", subject)]))).into(),
+        Ok(false) => return Err((403, broke(say("no-person-to-ask", &[("did", subject)])))).into(),
         Err(why) => return Err(not_kept(why)).into(),
     }
     let questions = match serde_json::from_slice::<Asking>(body)
         .map_err(|e| {
-            say(
+            broke(say(
                 "what-is-asked-is-askuserquestions-input-with",
                 &[("error", &e.to_string())],
-            )
+            ))
         })
         .and_then(|a| {
             collected::Asked::of(a.questions).map(|asked| collected::Asked {
@@ -237,10 +239,10 @@ async fn refused_after<S: Store, R: Service>(
         Err(e) => {
             return Err((
                 400,
-                say(
+                broke(say(
                     "what-refused-an-answer-is-why",
                     &[("error", &e.to_string())],
-                ),
+                )),
             ))
             .into();
         }
@@ -250,10 +252,10 @@ async fn refused_after<S: Store, R: Service>(
         Ok(None) => {
             return Err((
                 404,
-                say(
+                broke(say(
                     "asked-nothing-at-laye-that-is",
                     &[("subject", subject), ("id", id)],
-                ),
+                )),
             ))
             .into();
         }

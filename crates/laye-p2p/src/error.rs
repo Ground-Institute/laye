@@ -10,8 +10,6 @@ use sacred_error::{Anchor, Error, Origin, Severity, What};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-const CAP: usize = 100;
-
 static HERE: Origin = Origin::new("laye-p2p", now_ms);
 
 thread_local! {
@@ -25,6 +23,7 @@ pub fn now_ms() -> String {
 
 /// 「[Fable 5.2] A clock set before 1970 gives no time, and none is invented.」
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::disallowed_methods, reason = "the time of an Error is not itself an Error")]
 pub fn now_ms() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
@@ -33,14 +32,12 @@ pub fn now_ms() -> String {
         .unwrap_or_default()
 }
 
-pub fn emit(error: Error) {
-    BUFFER.with(|b| {
-        let mut b = b.borrow_mut();
-        if b.len() >= CAP {
-            b.pop_front();
-        }
-        b.push_back(error);
-    });
+pub type Result<T> = core::result::Result<T, Error>;
+
+// "make it structurally impossible, to drop this shit."
+/// 「[Opus 5.6] Every Error told or let go of here is in the buffer, until the page has read it.」
+pub fn keeps() {
+    sacred_error::kept_by(|error| BUFFER.with(|b| b.borrow_mut().push_back(error.clone())));
 }
 
 pub fn drain() -> Vec<Error> {
@@ -98,36 +95,18 @@ mod tests {
     }
 
     #[test]
-    fn emit_and_drain_returns_pushed_error() {
-        clear();
+    fn an_error_nobody_looked_at_is_in_front_of_the_page() {
+        keeps();
         let e = build(Severity::Warn, "test", "region", "title", "why");
         let id = e.id().to_string();
-        emit(e);
-        let drained = drain();
+        drop(e);
+        let all = drain();
+        let drained: Vec<&Error> = all.iter().filter(|e| e.id() == id).collect();
         assert_eq!(drained.len(), 1);
-        assert_eq!(drained[0].id(), id);
         assert_eq!(drained[0].severity(), Severity::Warn);
         assert_eq!(drained[0].context().surface, "test");
         assert_eq!(drained[0].context().region.as_deref(), Some("region"));
-        assert!(drain().is_empty());
-    }
-
-    #[test]
-    fn buffer_evicts_oldest_when_over_cap() {
-        clear();
-        for i in 0..CAP + 5 {
-            emit(build(
-                Severity::Info,
-                "test",
-                "region",
-                &format!("t{i}"),
-                format!("w{i}"),
-            ));
-        }
-        let all = peek_all();
-        assert_eq!(all.len(), CAP);
-        assert_eq!(all[0].title(), "t5");
-        assert_eq!(all.last().unwrap().title(), format!("t{}", CAP + 4));
+        assert!(drain().iter().all(|e| e.id() != id));
     }
 
     #[test]

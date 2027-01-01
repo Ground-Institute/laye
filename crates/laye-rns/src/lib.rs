@@ -10,13 +10,14 @@
 //! 「[Opus 5.6] Whichever laye a session asks at keeps its question on the phone itself: laye-front with etcd, a」
 //! 「[Opus 5.6] CFLaye with its Durable Object.」
 
+use laye_said::{Result, broke};
 use std::future::Future;
 use std::time::Duration;
 
 use base64::Engine;
 use laye_said::collected::{self, Collections};
 use laye_said::governance::say;
-use laye_said::{HERE, Op, Stays, Store};
+use laye_said::{Op, Stays, Store};
 use prost::Message;
 use sacred_error::Error;
 use serde::{Deserialize, Serialize};
@@ -46,11 +47,10 @@ pub trait Service {
         &self,
         path: &str,
         body: Vec<u8>,
-    ) -> impl Future<Output = Result<(u16, Vec<u8>), String>>;
+    ) -> impl Future<Output = Result<(u16, Vec<u8>)>>;
     fn now(&self) -> u64;
     /// 「[Opus 5.6] One line of what was done.」
     fn says(&self, line: &str);
-    fn reported(&self, failure: &Error);
     /// 「[Opus 5.6] What waits on the person is no longer what it was.」
     fn changed(&self) -> impl Future<Output = ()>;
 }
@@ -129,6 +129,9 @@ struct OnThePhone {
     refused: String,
     /// 「[Fable 5.2] That refusal in its own words, for the session that asks what became of its question.」
     refusal: String,
+    // "connectivity is state btw."
+    /// 「[Opus 5.6] The id of the Error that refusal is, while it lasts.」
+    refused_as: String,
     // "the phone did not tell me, the activity is still there."
     /// 「[Opus 5.6] What became of the answer, for the person who gave it. Empty on a question's row.」
     became: String,
@@ -223,11 +226,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         };
         let key = format!("{}{id}", under(self.laye));
         if let Err(why) = write(self.kept, &key, 0, &row, now).await {
-            self.service.reported(&made(
-                503,
-                format!("{agent}'s question was not put on the phone"),
-                format!("{key}: {why}"),
-            ));
+            why.pass(format!("{agent}'s question was not put on the phone: {key}")).tell();
         }
     }
 
@@ -240,7 +239,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         id: &str,
         agent: &str,
         became: &str,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
         let now = self.service.now();
         let row = OnThePhone {
             session: session.into(),
@@ -258,13 +257,13 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
 
     /// 「[Fable 5.2] Why the question `id` is not on its person's phone as it should be, in the service's words. None」
     /// 「[Fable 5.2] where nothing is refused.」
-    pub async fn refusal(&self, id: &str) -> Result<Option<String>, String> {
+    pub async fn refusal(&self, id: &str) -> Result<Option<String>> {
         let key = format!("{}{id}", under(self.laye));
         let Some(kv) = self.kept.get(&key).await? else {
             return Ok(None);
         };
         let row: OnThePhone =
-            serde_json::from_slice(&kv.value).map_err(|e| format!("{key}: {e}"))?;
+            serde_json::from_slice(&kv.value).map_err(|e| broke(format!("{key}: {e}")))?;
         Ok(Some(row.refusal).filter(|said| !said.is_empty()))
     }
 
@@ -273,12 +272,8 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         let (etcd, rns) = (self.kept, self.service);
         let now = || rns.now();
         let id = key.rsplit('/').next().unwrap_or(key);
-        let unread = |why: String| {
-            rns.reported(&made(
-                503,
-                "a question on the phone was not brought up to date".into(),
-                format!("{key}: {why}"),
-            ));
+        let unread = |why: Error| {
+            why.pass(format!("a question on the phone was not brought up to date: {key}")).tell();
             Then::After(AGAIN_AFTER)
         };
         let kv = match etcd.get(key).await {
@@ -289,7 +284,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         let mut row: OnThePhone = match serde_json::from_slice(&kv.value) {
             Ok(row) => row,
             Err(e) => {
-                unread(e.to_string());
+                unread(broke(e.to_string()));
                 return Then::Over;
             }
         };
@@ -297,16 +292,19 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
             return Then::Over;
         }
         if !row.became.is_empty() {
-            return match self.told(&mut row).await {
-                Then::Over => match etcd
+            let was = row.clone();
+            let then = self.told(&mut row).await;
+            let kept = match then {
+                Then::Over => etcd
                     .txn(&[(key, kv.mod_revision)], vec![Op::Delete(key.into())])
                     .await
-                    .and_then(unchanged)
-                {
-                    Ok(()) => Then::Over,
-                    Err(why) => unread(why),
-                },
-                then => then,
+                    .and_then(unchanged),
+                _ if row != was => write(etcd, key, kv.mod_revision, &row, now()).await,
+                _ => Ok(()),
+            };
+            return match kept {
+                Ok(()) => then,
+                Err(why) => unread(why),
             };
         }
         if row.start.is_empty() {
@@ -378,54 +376,51 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
                     "{}'s question {id} on the phone: {what}, {}",
                     row.agent, row.start
                 ));
-                row.refused.clear();
-                row.refusal.clear();
+                row.stands();
                 Then::AtOnce
             }
             // 「[Opus 5.6] An activity stays 5 minutes after an answer. What is asked after that starts anew.」
             Err(refused) if stays && gone(&refused) && !row.answered.is_empty() => {
+                refused.pass("its 5 minutes were over: it is started anew").tell();
                 row.leaves();
                 Then::AtOnce
             }
             // 「[Opus 5.6] Answered in the terminal as it was pressed or as its time came: the service ends it.」
             Err(refused) if !stays && (gone(&refused) || reason(&refused) == "REASON_ANSWERED") => {
-                rns.says(&format!(
-                    "{}'s question {id} on the phone: {} ends by itself, {}",
-                    row.agent,
-                    row.start,
-                    reason(&refused)
-                ));
+                refused.pass(format!("{}'s question {id} ends by itself, {}", row.agent, row.start)).tell();
                 Then::Over
             }
             Err(refused) if does == Does::Start && reason(&refused) == "REASON_NAME_TAKEN" => {
+                let taken = refused;
                 match self.going(&row).await {
                     Ok(Some((start, before))) => {
+                        taken.pass(format!("it goes on, on the one that has the name: {start}")).tell();
                         row.start = start;
                         row.asked.clone_from(&before);
                         row.answered.clone_from(&before);
                         row.before = before;
                         Then::AtOnce
                     }
-                    Ok(None) => Then::After(AGAIN_AFTER),
+                    Ok(None) => {
+                        row.refuses(format!("{does:?}"), taken);
+                        Then::After(AGAIN_AFTER)
+                    }
                     Err(refused) => {
-                        rns.reported(&refused);
+                        taken.pass(format!("which one has the name was not read: {}", refused.id())).tell();
+                        row.refuses("Answer".into(), refused);
                         Then::After(AGAIN_AFTER)
                     }
                 }
             }
             Err(refused) => {
-                let why = format!("{does:?} {}", reason(&refused));
-                if why != row.refused {
-                    rns.reported(&refused);
-                }
-                row.refused = why;
-                row.refusal = format!("{}: {}", refused.title(), refused.why());
+                let (later, off) = (again(&refused), gone(&refused));
+                row.refuses(format!("{does:?}"), refused);
                 match (&waits, does) {
-                    _ if again(&refused) => {
+                    _ if later => {
                         stays = true;
                         Then::After(AGAIN_AFTER)
                     }
-                    (Some(question), Does::Feed | Does::Ask | Does::Listen) if !gone(&refused) => {
+                    (Some(question), Does::Feed | Does::Ask | Does::Listen) if !off => {
                         row.displayed.clone_from(&question.name);
                         row.without_options.clone_from(&question.name);
                         Then::AtOnce
@@ -462,7 +457,10 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
             options: Vec::new(),
         };
         let fed = match self.feed(row, &says).await {
-            Err(refused) if gone(&refused) => self.start(row, &says).await.map(|_| ()),
+            Err(refused) if gone(&refused) => {
+                refused.pass("what became of the answer is put on the phone anew").tell();
+                self.start(row, &says).await.map(|_| ())
+            }
             fed => fed,
         };
         match fed {
@@ -474,13 +472,13 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
                 Then::Over
             }
             Err(refused) if again(&refused) || reason(&refused) == "REASON_ASKING" => {
+                row.refuses("Feed".into(), refused);
                 Then::After(AGAIN_AFTER)
             }
             Err(refused) => {
-                rns.reported(&refused.pass(format!(
-                    "{}'s person was not told what became of their answer: {}",
-                    row.agent, says.name
-                )));
+                refused
+                    .pass(format!("{}'s person was not told what became of their answer: {}", row.agent, says.name))
+                    .tell();
                 Then::Over
             }
         }
@@ -496,6 +494,29 @@ fn listens_every(row: &OnThePhone, now: u64) -> Duration {
 }
 
 impl OnThePhone {
+    /// 「[Opus 5.6] Refused, and for what: told as it begins. Refused for the same again, it is that one still.」
+    fn refuses(&mut self, does: String, refused: Error) {
+        let why = format!("{does} {}", reason(&refused));
+        if why == self.refused {
+            // 「[Opus 5.6] A row from before rows had it has no id yet: this is the one.」
+            if self.refused_as.is_empty() {
+                self.refused_as = refused.id().into();
+            }
+            refused.repeats(&self.refused_as);
+            return;
+        }
+        self.refused = why;
+        self.refusal = refused.to_string();
+        self.refused_as = refused.id().into();
+        refused.tell();
+    }
+
+    fn stands(&mut self) {
+        self.refused.clear();
+        self.refusal.clear();
+        self.refused_as.clear();
+    }
+
     /// 「[Opus 5.6] The activity is off the phone, and its question is not answered yet.」
     fn leaves(&mut self) {
         *self = Self {
@@ -533,12 +554,18 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
             }
             Err(failure) => {
                 // 「[Opus 5.6] Answered in the terminal as it was pressed: nothing waits for the press any more.」
-                if !matches!(held.asking(&row.session, id).await, Ok(None)) {
-                    self.service.reported(&failure.pass(format!(
-                        "{option:?}, pressed on the island, was not taken as the answer to {}",
-                        row.agent
-                    )));
-                }
+                let how = match held.asking(&row.session, id).await {
+                    Ok(None) => "nothing waits for it any more".to_string(),
+                    Ok(Some(_)) => "it still waits".to_string(),
+                    Err(why) => {
+                        let id = why.id().to_string();
+                        why.tell();
+                        format!("whether it still waits was not read: {id}")
+                    }
+                };
+                failure
+                    .pass(format!("{option:?}, pressed on the island, was not taken as the answer to {}: {how}", row.agent))
+                    .tell();
                 false
             }
         }
@@ -551,19 +578,19 @@ async fn write<S: Store>(
     revision: i64,
     row: &OnThePhone,
     now: u64,
-) -> Result<(), String> {
-    let value = serde_json::to_vec(row).map_err(|e| e.to_string())?;
+) -> Result<()> {
+    let value = serde_json::to_vec(row).map_err(|e| broke(e.to_string()))?;
     let stays = Stays::until(row.ends, now);
     kept.txn(&[(key, revision)], vec![Op::Put(key.into(), value, stays)])
         .await
         .and_then(unchanged)
 }
 
-fn unchanged(kept: bool) -> Result<(), String> {
+fn unchanged(kept: bool) -> Result<()> {
     if kept {
         Ok(())
     } else {
-        Err("it changed meanwhile".into())
+        Err(broke("it changed meanwhile"))
     }
 }
 
@@ -620,7 +647,7 @@ fn waiting(collection: &collected::Collected, id: &str) -> Option<Question> {
 }
 
 impl<S: Store, R: Service> Phone<'_, S, R> {
-    async fn start(&self, row: &OnThePhone, question: &Question) -> Result<String, Error> {
+    async fn start(&self, row: &OnThePhone, question: &Question) -> Result<String> {
         let asked = starting(self.service.phone(), row, question);
         let said: v1::StartResponse = self
             .call(
@@ -632,7 +659,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         Ok(said.start)
     }
 
-    async fn feed(&self, row: &OnThePhone, question: &Question) -> Result<(), Error> {
+    async fn feed(&self, row: &OnThePhone, question: &Question) -> Result<()> {
         let asked = feeding(row, question);
         let _: v1::FeedResponse = self
             .call(
@@ -644,7 +671,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         Ok(())
     }
 
-    async fn ask_with_options(&self, row: &OnThePhone, question: &Question) -> Result<(), Error> {
+    async fn ask_with_options(&self, row: &OnThePhone, question: &Question) -> Result<()> {
         let asked = asking(row, question);
         let _: v1::AskResponse = self
             .call(
@@ -659,7 +686,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         Ok(())
     }
 
-    async fn answer(&self, row: &OnThePhone) -> Result<Option<String>, Error> {
+    async fn answer(&self, row: &OnThePhone) -> Result<Option<String>> {
         let said = self.said_last(row).await?;
         Ok(said
             .answer
@@ -668,12 +695,12 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
     }
 
     /// 「[Opus 5.6] The agent's activity that stays after its answer, and what was answered on it.」
-    async fn going(&self, row: &OnThePhone) -> Result<Option<(String, String)>, Error> {
+    async fn going(&self, row: &OnThePhone) -> Result<Option<(String, String)>> {
         let said = self.said_last(row).await?;
         Ok(said.answer.map(|_| (said.start, said.proposal)))
     }
 
-    async fn said_last(&self, row: &OnThePhone) -> Result<v1::AnswerResponse, Error> {
+    async fn said_last(&self, row: &OnThePhone) -> Result<v1::AnswerResponse> {
         let asked = v1::AnswerRequest {
             activity: row.agent.clone(),
         };
@@ -685,7 +712,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         .await
     }
 
-    async fn end(&self, row: &OnThePhone) -> Result<(), Error> {
+    async fn end(&self, row: &OnThePhone) -> Result<()> {
         let asked = ending(row, self.service.now());
         let _: v1::EndResponse = self
             .call(
@@ -702,7 +729,7 @@ impl<S: Store, R: Service> Phone<'_, S, R> {
         method: &str,
         asked: &impl Message,
         title: &str,
-    ) -> Result<A, Error> {
+    ) -> Result<A> {
         call_of(self.service, ACTIVITY_SERVICE, method, asked, title).await
     }
 }
@@ -714,16 +741,16 @@ pub async fn call_of<R: Service, A: Message + Default>(
     method: &str,
     asked: &impl Message,
     title: &str,
-) -> Result<A, Error> {
+) -> Result<A> {
     let surface = format!("{}{service}{method}", rns.origin());
-    let not = |why: String| made(502, title.to_string(), format!("{surface}: {why}"));
+    let title_at = || format!("{title}: {surface}");
     let (status, body) = rns
         .post(&format!("{service}{method}"), asked.encode_to_vec())
         .await
-        .map_err(not)?;
+        .map_err(|why| why.pass(title_at()))?;
     if status == 200 {
         return A::decode(body.as_slice())
-            .map_err(|e| not(format!("answered 200 with no {method}Response: {e}")));
+            .map_err(|e| broke(format!("{surface} answered 200 with no {method}Response: {e}")).pass(title_at()));
     }
     Err(refused(&surface, &body).pass(format!("{title}: {surface} answered {status}")))
 }
@@ -774,7 +801,7 @@ fn made(status: u16, title: String, why: String) -> Error {
     };
     let mut what = sacred_error::What::new(severity, "rns", title, why);
     what.code = Some(sacred_error::Code::new(laye_said::A2UI, "EXECUTION_ERROR"));
-    HERE.make(what)
+    laye_said::here().make(what)
 }
 
 fn starting(phone: &str, row: &OnThePhone, question: &Question) -> v1::StartRequest {
@@ -796,7 +823,7 @@ fn starting(phone: &str, row: &OnThePhone, question: &Question) -> v1::StartRequ
         ))],
         // "When the time expires, it's gone"
         ends: Some(prost_types::Timestamp {
-            seconds: i64::try_from(row.start_ends).unwrap_or(i64::MAX),
+            seconds: row.start_ends.cast_signed(),
             nanos: 0,
         }),
     }
@@ -961,8 +988,9 @@ struct ConnectDetail {
 /// 「[Opus 5.5] how sacred-error writes an Error into a google.protobuf.Struct. An answer that is not」
 /// 「[Opus 5.5] Connect's error is kept whole, in laye's Error of it.」
 pub fn refused(surface: &str, body: &[u8]) -> Error {
-    let Ok(said) = serde_json::from_slice::<ConnectError>(body) else {
-        return HERE.receive_bytes(surface, body);
+    let said = match serde_json::from_slice::<ConnectError>(body) {
+        Ok(said) => said,
+        Err(e) => return laye_said::here().receive_bytes(surface, body).pass(format!("it is no Connect error: {e}")),
     };
     let unpadded = base64::engine::GeneralPurpose::new(
         &base64::alphabet::STANDARD,
@@ -973,7 +1001,11 @@ pub fn refused(surface: &str, body: &[u8]) -> Error {
         .details
         .iter()
         .map(|d| {
-            let bytes = unpadded.decode(&d.value).unwrap_or_default();
+            let unread = |e: &dyn std::fmt::Display| json!({ "@type": format!("type.googleapis.com/{}", d.kind), "value": d.value, "unread": e.to_string() });
+            let bytes = match unpadded.decode(&d.value) {
+                Ok(bytes) => bytes,
+                Err(e) => return unread(&e),
+            };
             match d.kind.as_str() {
                 "google.protobuf.Struct" => match prost_types::Struct::decode(bytes.as_slice()) {
                     Ok(whole) => {
@@ -984,7 +1016,7 @@ pub fn refused(surface: &str, body: &[u8]) -> Error {
                         }
                         Value::Object(carried)
                     }
-                    Err(_) => json!({ "@type": sacred_error::A2A_STRUCT, "value": d.value }),
+                    Err(e) => unread(&e),
                 },
                 "google.rpc.ErrorInfo" => match ErrorInfo::decode(bytes.as_slice()) {
                     Ok(info) => json!({
@@ -992,7 +1024,7 @@ pub fn refused(surface: &str, body: &[u8]) -> Error {
                         "reason": info.reason,
                         "domain": info.domain,
                     }),
-                    Err(_) => json!({ "@type": sacred_error::A2A_ERROR_INFO, "value": d.value }),
+                    Err(e) => unread(&e),
                 },
                 other => {
                     json!({ "@type": format!("type.googleapis.com/{other}"), "value": d.value })
@@ -1001,7 +1033,7 @@ pub fn refused(surface: &str, body: &[u8]) -> Error {
         })
         .collect();
     let a2a = json!({ "message": said.message, "details": details });
-    HERE.receive_a2a(surface, &a2a.to_string())
+    laye_said::here().receive_a2a(surface, &a2a.to_string())
 }
 
 pub fn reason(refused: &Error) -> &str {

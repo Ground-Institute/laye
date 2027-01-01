@@ -15,6 +15,8 @@
 // 「[Fable 5.2] laye writes a User and nothing reads one yet: who is root, whom a passkey」
 // 「[Fable 5.2] speaks for and what a session says go by the string, as they did.」
 
+use laye_said::{Refusable, Result, broke};
+use sacred_error::Error;
 use laye_me::SignedBinding;
 use serde::{Deserialize, Serialize};
 
@@ -158,18 +160,18 @@ pub struct Proven<'a> {
     pub same_as: &'a [String],
 }
 
-async fn id_at(etcd: &Etcd, route: &str) -> Result<Option<(String, i64)>, String> {
+async fn id_at(etcd: &Etcd, route: &str) -> Result<Option<(String, i64)>> {
     let at = format!("{ROUTES}{route}");
     match etcd.get(&at).await? {
         Some(kv) => String::from_utf8(kv.value)
             .map(|id| Some((id, kv.mod_revision)))
-            .map_err(|e| format!("what is kept at {at} is no id: {e}")),
+            .map_err(|e| broke(format!("what is kept at {at} is no id: {e}"))),
         None => Ok(None),
     }
 }
 
 /// 「[Fable 5.2] The User a route reaches, when laye keeps one.」
-pub async fn reached(etcd: &Etcd, route: &str) -> Result<Option<User>, String> {
+pub async fn reached(etcd: &Etcd, route: &str) -> Result<Option<User>> {
     let Some((id, _)) = id_at(etcd, route).await? else {
         return Ok(None);
     };
@@ -177,10 +179,10 @@ pub async fn reached(etcd: &Etcd, route: &str) -> Result<Option<User>, String> {
     match etcd.get(&at).await? {
         Some(kv) => serde_json::from_slice(&kv.value)
             .map(Some)
-            .map_err(|e| format!("the User kept at {at} does not read: {e}")),
-        None => Err(format!(
+            .map_err(|e| broke(format!("the User kept at {at} does not read: {e}"))),
+        None => Err(broke(format!(
             "{ROUTES}{route} names {id}, and no User is kept at {at}"
-        )),
+        ))),
     }
 }
 
@@ -207,45 +209,40 @@ pub fn no_name(name: &str) -> Option<String> {
     None
 }
 
-/// 「[Fable 5.2] What laye answers a name with: a status and why.」
-pub type Refused = (u16, String);
-
 // "it means  person would have to be unique in laye as well"
 //
 /// 「[Fable 5.2] The person a route reaches says the name they go by. It is said once: the」
 /// 「[Fable 5.2] same name again is a yes, another is refused. A name another User goes by,」
 /// 「[Fable 5.2] in any case of its letters, is refused. Who says it is whoever signed in」
 /// 「[Fable 5.2] with their passkey, so nobody names another.」
-pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused> {
+pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Refusable<User> {
     let name = name.trim();
     if let Some(why) = no_name(name) {
-        return Err((400, why));
+        return Err((400, broke(why)));
     }
-    let unavailable = |why: String| (503, why);
+    let unavailable = |why: Error| (503, why);
     for _ in 0..TRIES {
         let Some((id, _)) = id_at(etcd, route).await.map_err(unavailable)? else {
             return Err((
                 404,
-                "laye keeps no User for you yet: sign in with your passkey once, and say it then"
-                    .into(),
+                broke("laye keeps no User for you yet: sign in with your passkey once, and say it then"),
             ));
         };
         let at = format!("{USERS}{id}");
         let Some(kv) = etcd.get(&at).await.map_err(unavailable)? else {
             return Err((
                 500,
-                format!("{ROUTES}{route} names {id}, and no User is kept at {at}"),
+                broke(format!("{ROUTES}{route} names {id}, and no User is kept at {at}")),
             ));
         };
-        let mut user: User = serde_json::from_slice(&kv.value)
-            .map_err(|e| (500, format!("the User kept at {at} does not read: {e}")))?;
+        let mut user: User = laye_said::kept_as(&at, &kv.value).map_err(|why| (500, why))?;
         if user.name == name {
             return Ok(user);
         }
         if !user.name.is_empty() {
             return Err((
                 409,
-                format!("you go by {} at laye, and a name is said once", user.name),
+                broke(format!("you go by {} at laye, and a name is said once", user.name)),
             ));
         }
         let taken = format!("{NAMED}{}", name.to_ascii_lowercase());
@@ -253,10 +250,10 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
         if let Some(held) = &holder
             && held.value != user.id.as_bytes()
         {
-            return Err((409, format!("{name} is taken: another person goes by it")));
+            return Err((409, broke(format!("{name} is taken: another person goes by it"))));
         }
         user.name = name.to_string();
-        let record = serde_json::to_vec(&user).map_err(|e| (500, e.to_string()))?;
+        let record = serde_json::to_vec(&user).map_err(|e| (500, broke(format!("the User {name} was not written: {e}"))))?;
         let guards = [
             (at.as_str(), kv.mod_revision),
             (
@@ -275,9 +272,7 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
     }
     Err((
         503,
-        format!(
-            "{name} was asked for by others as often as this asked, {TRIES} times; say it again"
-        ),
+        broke(format!("{name} was asked for by others as often as this asked, {TRIES} times; say it again")),
     ))
 }
 
@@ -286,19 +281,19 @@ pub async fn named(etcd: &Etcd, route: &str, name: &str) -> Result<User, Refused
 /// 「[Fable 5.2] Every route of the User that goes by a name, exactly as it is written: the」
 /// 「[Fable 5.2] keys they hold and their accounts. Empty when no User goes by it, which is a」
 /// 「[Fable 5.2] pbt naming a person laye keeps no User for.」
-pub async fn routes_of(etcd: &Etcd, name: &str) -> Result<Vec<String>, String> {
+pub async fn routes_of(etcd: &Etcd, name: &str) -> Result<Vec<String>> {
     let at = format!("{NAMED}{}", name.to_ascii_lowercase());
     let Some(named) = etcd.get(&at).await? else {
         return Ok(Vec::new());
     };
     let id = String::from_utf8(named.value)
-        .map_err(|e| format!("what is kept at {at} is no id: {e}"))?;
+        .map_err(|e| broke(format!("what is kept at {at} is no id: {e}")))?;
     let kept_at = format!("{USERS}{id}");
     let Some(kv) = etcd.get(&kept_at).await? else {
-        return Err(format!("{at} names {id}, and no User is kept at {kept_at}"));
+        return Err(broke(format!("{at} names {id}, and no User is kept at {kept_at}")));
     };
     let user: User = serde_json::from_slice(&kv.value)
-        .map_err(|e| format!("the User kept at {kept_at} does not read: {e}"))?;
+        .map_err(|e| broke(format!("the User kept at {kept_at} does not read: {e}")))?;
     if user.name != name {
         return Ok(Vec::new());
     }
@@ -319,35 +314,35 @@ pub async fn routes_of(etcd: &Etcd, name: &str) -> Result<Vec<String>, String> {
 /// 「[Fable 5.2] ever signed in by it. Without this, a laye that stops listing roots would」
 /// 「[Fable 5.2] drop each way in its person had not used yet. A listed route that reaches」
 /// 「[Fable 5.2] another User is said and left. Nothing is written while no User goes by the name.」
-pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(), String> {
+pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<()> {
     for _ in 0..TRIES {
         let named_at = format!("{NAMED}{}", name.to_ascii_lowercase());
         let Some(named) = etcd.get(&named_at).await? else {
             return Ok(());
         };
         let id = String::from_utf8(named.value)
-            .map_err(|e| format!("what is kept at {named_at} is no id: {e}"))?;
+            .map_err(|e| broke(format!("what is kept at {named_at} is no id: {e}")))?;
         let at = format!("{USERS}{id}");
         let Some(kv) = etcd.get(&at).await? else {
-            return Err(format!(
+            return Err(broke(format!(
                 "{named_at} names {id}, and no User is kept at {at}"
-            ));
+            )));
         };
         let mut user: User = serde_json::from_slice(&kv.value)
-            .map_err(|e| format!("the User kept at {at} does not read: {e}"))?;
+            .map_err(|e| broke(format!("the User kept at {at} does not read: {e}")))?;
         if user.name != name {
             return Ok(());
         }
         let mut guards: Vec<(String, i64)> = vec![(at.clone(), kv.mod_revision)];
         let mut ops = Vec::new();
-        let mut another: Option<String> = None;
+        let mut another: Option<Error> = None;
         for route in listed {
             match id_at(etcd, route).await? {
                 Some((theirs, _)) if theirs == user.id => {}
                 Some((theirs, _)) => {
-                    another = Some(format!(
+                    another = Some(broke(format!(
                         "{route} is listed as a root and reaches the User {theirs}, not {name}'s"
-                    ));
+                    )));
                     continue;
                 }
                 None => {
@@ -364,7 +359,7 @@ pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(
         if ops.is_empty() {
             return another.map_or(Ok(()), Err);
         }
-        let record = serde_json::to_vec(&user).map_err(|e| e.to_string())?;
+        let record = serde_json::to_vec(&user).map_err(|e| broke(e.to_string()))?;
         ops.push(Op::Put(at, record, Stays::UntilTakenOut));
         let held: Vec<(&str, i64)> = guards.iter().map(|(k, r)| (k.as_str(), *r)).collect();
         if etcd.txn(&held, ops).await? {
@@ -372,9 +367,9 @@ pub async fn hold_listed(etcd: &Etcd, name: &str, listed: &[String]) -> Result<(
         }
         // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
     }
-    Err(format!(
+    Err(broke(format!(
         "the User {name} is kept changing under laye as often as the listed routes were written, {TRIES} times"
-    ))
+    )))
 }
 
 fn fresh_id() -> String {
@@ -393,7 +388,7 @@ pub async fn joined(
     laye: &str,
     proven: &Proven<'_>,
     now: u64,
-) -> Result<User, String> {
+) -> Result<User> {
     for _ in 0..TRIES {
         // 「[Fable 5.2] Each key written, and the revision it was read at.」
         let mut unchanged: Vec<(String, i64)> = Vec::new();
@@ -415,10 +410,10 @@ pub async fn joined(
             Some(id) => {
                 let at = format!("{USERS}{id}");
                 let Some(kv) = etcd.get(&at).await? else {
-                    return Err(format!("a route names {id}, and no User is kept at {at}"));
+                    return Err(broke(format!("a route names {id}, and no User is kept at {at}")));
                 };
                 let user: User = serde_json::from_slice(&kv.value)
-                    .map_err(|e| format!("the User kept at {at} does not read: {e}"))?;
+                    .map_err(|e| broke(format!("the User kept at {at} does not read: {e}")))?;
                 (user, kv.mod_revision)
             }
             None => (
@@ -451,10 +446,10 @@ pub async fn joined(
             match id_at(etcd, device).await? {
                 Some((theirs, _)) if theirs == user.id => {}
                 Some((theirs, _)) => {
-                    return Err(format!(
+                    return Err(broke(format!(
                         "the device key {device} reaches the User {theirs}, and {} proved it for {}",
                         proven.route, user.id
-                    ));
+                    )));
                 }
                 None => {
                     unchanged.push((format!("{ROUTES}{device}"), 0));
@@ -472,7 +467,7 @@ pub async fn joined(
         }
         let at = format!("{USERS}{}", user.id);
         unchanged.push((at.clone(), revision));
-        let record = serde_json::to_vec(&user).map_err(|e| e.to_string())?;
+        let record = serde_json::to_vec(&user).map_err(|e| broke(e.to_string()))?;
         ops.push(Op::Put(at, record, Stays::UntilTakenOut));
         let guards: Vec<(&str, i64)> = unchanged.iter().map(|(k, r)| (k.as_str(), *r)).collect();
         if etcd.txn(&guards, ops).await? {
@@ -480,10 +475,10 @@ pub async fn joined(
         }
         // 「[Fable 5.2] Another laye wrote between the reading and the writing.」
     }
-    Err(format!(
+    Err(broke(format!(
         "the User {} reaches kept changing under laye as often as it was written, {TRIES} times",
         proven.route
-    ))
+    )))
 }
 
 #[cfg(test)]
