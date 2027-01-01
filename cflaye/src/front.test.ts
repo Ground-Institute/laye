@@ -321,7 +321,7 @@ test("one no key admits at is not woken while there is a next one", () => {
 // "and users and login"
 test("who somebody is, and mycelia's session, are remembered for nobody", () => {
   const kept = (path: string) => keeps(new URL(`https://laye.ground.institute${path}`), "GET");
-  for (const path of ["/laye/passkey/me", "/laye/door/home?door=x", "/laye/door/home/result?home=x"]) assert.equal(kept(path), false, path);
+  for (const path of ["/laye/passkey/me", "/laye/door/home?door=x", "/laye/door/home/result?home=x", "/laye/fine"]) assert.equal(kept(path), false, path);
   assert.equal(kept("/am/statusline/01a1"), true);
 });
 

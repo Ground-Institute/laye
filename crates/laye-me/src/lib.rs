@@ -9,6 +9,7 @@
     )
 )]
 pub mod didkey;
+pub mod line;
 
 pub use libp2p_identity::Keypair;
 use libp2p_identity::{DecodingError, PublicKey};

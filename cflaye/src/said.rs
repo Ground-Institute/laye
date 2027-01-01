@@ -11,6 +11,7 @@
 
 
 use laye_said::collected::{Collections, TakenBack, Whose};
+use laye_said::fine::Fine;
 use laye_said::names::Names;
 use laye_said::passkeys::{self, PasskeysAt};
 use laye_said::sessions::Who;
@@ -89,6 +90,7 @@ pub fn nobody_has(asked: &Asked<'_>) -> String {
         Asked::Act { .. } => "what was pressed no longer waits at this laye, or came with no person's session".into(),
         Asked::SignIn(_) => "nobody signs in at this laye here".into(),
         Asked::Person { .. } => "nobody signed this question, or this laye keeps none".into(),
+        Asked::OfReading(_) => "who reads an agent is said at its person's own laye, by that laye's own name".into(),
         Asked::Admit | Asked::Name | Asked::Import | Asked::Export | Asked::LetIn => "nobody signed this".into(),
     }
 }
@@ -114,8 +116,21 @@ pub enum SignIn {
     Made,
 }
 
+/// 「[Opus 5.6] What a person says of who reads their agents, at their own laye (laye-said fine.rs).」
+#[derive(Clone, Copy, PartialEq)]
+pub enum OfReading {
+    /// 「[Opus 5.6] `GET /laye/fine`: their agents, who reads each, and who could.」
+    Shown,
+    /// 「[Opus 5.6] `POST /laye/fine`」
+    Fine,
+    /// 「[Opus 5.6] `POST /laye/fine/back`: it is taken back.」
+    TakenBack,
+}
+
 /// 「[Opus 5.5] What a request asks of C, by its method and path.」
 pub enum Asked<'a> {
+    /// 「[Opus 5.6] By the person in their own session, and signed besides (src/lib.rs saying_fine).」
+    OfReading(OfReading),
     /// 「[Opus 5.5] `POST /a2a/<Name>/message:send`」
     Send { name: &'a str },
     /// 「[Fable 5.2] The same, once the laye behind C did not take it: C keeps it, whoever it is between.」
@@ -214,6 +229,12 @@ pub fn asked<'a>(method: &str, path: &'a str) -> Option<Asked<'a>> {
     };
     if let Some(asked) = signs_in {
         return Some(Asked::SignIn(asked));
+    }
+    match (method, path) {
+        ("GET", "/laye/fine") => return Some(Asked::OfReading(OfReading::Shown)),
+        ("POST", "/laye/fine") => return Some(Asked::OfReading(OfReading::Fine)),
+        ("POST", "/laye/fine/back") => return Some(Asked::OfReading(OfReading::TakenBack)),
+        _ => {}
     }
     if path.starts_with(laye_rns::ASKED_PATH)
         && laye_said::at_c::at_c(method, path)
@@ -367,11 +388,15 @@ fn new_context() -> String {
 
 /// 「[Opus 5.5] One field of a form a request carries: `did=...&label=...`, decoded.」
 fn field(form: &str, name: &str) -> String {
+    fields(form, name).next().unwrap_or_default()
+}
+
+/// 「[Opus 5.6] Each of a field a form carries more than once.」
+fn fields<'f>(form: &'f str, name: &'f str) -> impl Iterator<Item = String> + 'f {
     form.split('&')
         .filter_map(|pair| pair.split_once('='))
-        .find(|(key, _)| *key == name)
+        .filter(move |(key, _)| *key == name)
         .map(|(_, value)| decoded(value))
-        .unwrap_or_default()
 }
 
 /// 「[Opus 5.5] A form's value as it was meant: `+` a space, `%XX` its byte.」
@@ -668,6 +693,49 @@ pub async fn kept_because<S: Store>(
     }
 }
 
+// "the story of Bob being OK with Alice looking at the transcripts of its named Agent: Robert"
+/// 「[Opus 5.6] The same, where the laye's operator says who reads their agents. An agent let in there signs its」
+/// 「[Opus 5.6] first line for the key they say it with too: the answer names it as `also`, and the line comes as that.」
+pub async fn answer_at_ones_own<S: Store, N: Store>(
+    held: &Collections<'_, S>,
+    names: &Names<N>,
+    fine: &Fine<'_, S>,
+    asked: Asked<'_>,
+    subject: &str,
+    body: &[u8],
+    now: u64,
+) -> Answer {
+    const NOT_ADMITTED: &str = "the key was not admitted";
+    match asked {
+        Asked::Admit => {
+            let form = String::from_utf8_lossy(body);
+            let agent = field(&form, "did");
+            let also: Vec<String> = fields(&form, "also").collect();
+            let firsts = match fine.firsts(subject, agent.trim(), &also, now).await {
+                Ok(firsts) => firsts,
+                Err((status, why)) => return Answer::failed(status, why.pass(NOT_ADMITTED)),
+            };
+            let answered = answer(held, names, Asked::Admit, subject, body, now).await;
+            // 「[Opus 5.6] One that was let in before is told as well.」
+            if !matches!(answered, Answer::Said(..) | Answer::Failed(409, _)) {
+                return answered;
+            }
+            if let Answer::Failed(status, before) = &answered {
+                laye_said::in_front(*status, before);
+            }
+            if let Err(why) = fine.keep(agent.trim(), firsts).await {
+                return Answer::failed(503, why.pass(NOT_KEPT));
+            }
+            match fine.lacks(subject, agent.trim()).await {
+                Ok(also) if also.is_empty() => answered,
+                Ok(also) => Answer::Said(200, json!({ "did": agent.trim(), "admitted_by": subject, "also": also }).to_string()),
+                Err(why) => Answer::failed(503, why.pass(NOT_KEPT)),
+            }
+        }
+        asked => answer(held, names, asked, subject, body, now).await,
+    }
+}
+
 /// 「[Opus 5.5] C's answer to what a session asked, or that it goes on.」
 pub async fn answer<S: Store, N: Store>(
     held: &Collections<'_, S>,
@@ -740,6 +808,8 @@ pub async fn answer<S: Store, N: Store>(
         // 「[Opus 5.6] comes here (src/lib.rs signing_in, said).」
         // 「[Opus 5.6] And a question to the person needs their phone (src/lib.rs, person).」
         Asked::SignIn(_) | Asked::LetIn | Asked::Person { .. } => Answer::HandOn,
+        // 「[Opus 5.6] A person's, in their own session (src/lib.rs saying_fine).」
+        Asked::OfReading(_) => Answer::HandOn,
         Asked::Export => {
             if !names.admitters.iter().any(|a| a == subject) {
                 return Answer::failed(

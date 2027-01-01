@@ -1565,6 +1565,7 @@ dependencies = [
  "bs58",
  "libp2p-identity",
  "serde",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
