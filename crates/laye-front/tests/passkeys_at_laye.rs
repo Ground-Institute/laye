@@ -1646,13 +1646,12 @@ async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() 
     off_the_phone(&kept).await;
 }
 
-// "The live activity starts on the phone. It says A wants to speak to B, and the message."
-// "If the live activity is not on the phone, it comes up again."
+// "laye should be your own, C."
+// "the LGI role was always supposed to be narrow, about names"
+// 「[Fable 5.2] What an agent wants to say to another is put on their person's phone by the laye that person」
+// 「[Fable 5.2] runs on (laye-rns speaks.rs, cflaye src/phone.rs). A laye in front of a node puts none there.」
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
-    use laye_front::rns::v1;
-    use prost::Message;
-
+async fn what_an_agent_wants_to_say_to_another_is_not_put_on_a_phone_by_a_laye_in_front_of_a_node() {
     let OnTheIsland { _etcd, kept, at, laptop, session, heard } = on_the_island("speaks").await;
     let alder = laye_me::fresh();
     let admitted = form(
@@ -1668,69 +1667,18 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
         let named = signed_ask(at, "POST", "/i/name", key, &given).await;
         assert_eq!(named.status, 200, "{}", named.text);
     }
-
-    let mut tasks = Vec::new();
-    for (nth, says) in ["The tide is in.", "And going out."].into_iter().enumerate() {
-        let send = json!({
-            "message": { "messageId": format!("say-{nth}"), "role": "ROLE_USER", "parts": [{ "text": says }] },
-            "configuration": { "returnImmediately": true },
-        });
-        let sent =
-            signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
-        assert_eq!(sent.status, 200, "{}", sent.text);
-        assert_eq!(
-            sent.body["task"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
-            "{}",
-            sent.text
-        );
-        tasks.push(sent.body["task"]["id"].as_str().unwrap().to_string());
-
-        let (method, body) = called(&heard, nth).await;
-        assert_eq!(method, "Start");
-        let start = v1::A2a2hServiceStartRequest::decode(body).unwrap();
-        assert_eq!((start.activity.as_str(), start.to.as_str()), ("Alder", "Cumulus"));
-        assert_eq!(start.title, "Alder wants to speak to Cumulus");
-        assert_eq!(start.body, says);
-        let shows = format!("{:?}", start.a2ui);
-        assert!(shows.contains("The tide is in.") && shows.contains(says), "{shows}");
-        assert!(shows.contains("send now") && !shows.contains("delay"), "{shows}");
-    }
-
-    // "a press should not take it off my phone"
-    let (method, body) = called(&heard, 2).await;
-    let fed = v1::A2a2hServiceFeedRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), fed.activity.as_str()), ("Feed", "Alder"));
-    let shows = format!("{:?}", fed.a2ui);
-    assert!(shows.contains("released to Cumulus") && shows.contains("And going out."), "{shows}");
-    assert!(!shows.contains("send now"), "nothing is left to decide: {shows}");
-    for task in tasks {
-        let one = signed_get(at, &format!("/a2a/Cumulus/tasks/{task}"), &alder).await;
-        assert_ne!(
-            one.body["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
-            "pressed on the island, it no longer waits: {}",
-            one.text
-        );
-    }
-
-    // 「[Fable 5.2] Cumulus takes it from its row: that is the end of it on the phone.」
-    let on_the_row = kept.under(laye_front::collected::NEWS).await.unwrap();
-    let [(news, _)] = on_the_row.as_slice() else {
-        panic!("what was let go is one item on the row of Cumulus: {}", on_the_row.len());
-    };
-    let id = news.to_string();
-    let id = id.strip_prefix(laye_front::collected::NEWS).unwrap();
-    let whole = signed_get(at, &format!("/am/statusline/{id}"), &session).await;
-    assert_eq!(whole.status, 200, "{}", whole.text);
-    let (method, body) = called(&heard, 3).await;
-    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
-    for _ in 0..100 {
-        if kept.under(laye_front::speaks::SPEAKS).await.unwrap().is_empty() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("nothing of Alder is on the phone, and it is still kept as on it");
+    let send = json!({
+        "message": { "messageId": "say-0", "role": "ROLE_USER", "parts": [{ "text": "The tide is in." }] },
+        "configuration": { "returnImmediately": true },
+    });
+    let sent = signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
+    assert_eq!(sent.status, 200, "{}", sent.text);
+    assert_eq!(sent.body["task"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED", "{}", sent.text);
+    // 「[Fable 5.2] It waits here, as it did. The service hears nothing of it, and nothing is kept as on a phone.」
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let calls: Vec<String> = heard.lock().unwrap().iter().map(|(method, _)| method.clone()).collect();
+    assert!(calls.is_empty(), "the service was called: {calls:?}");
+    assert!(kept.under("/island/speaks/").await.unwrap().is_empty(), "something of Alder is kept as on a phone");
 }
 
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {

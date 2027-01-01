@@ -32,11 +32,9 @@ pub mod old_rows;
 mod origin;
 mod issuer;
 pub mod itself;
-mod kept_at_c;
 mod mail;
 pub mod passkeys;
 pub mod rns;
-pub mod speaks;
 pub mod roots;
 pub mod users;
 pub mod watched;
@@ -242,14 +240,10 @@ struct Inner {
     web: Option<PathBuf>,
     /// 「[Opus 5.6] A question was asked or answered here: rns.rs brings the phone up to date.」
     asks_changed: tokio::sync::watch::Sender<()>,
-    /// 「[Opus 5.6] What waits for an agent changed here: speaks.rs brings the phone up to date.」
-    collected_changed: tokio::sync::watch::Sender<()>,
     /// 「[Opus 5.5] C, asked first of names and what is said to them.」
     c: Option<c_first::C>,
     /// 「[Opus 5.6] Who C was told signs in, and who signs what C says of them.」
     signs_at_c: Mutex<SignsAtC>,
-    /// 「[Opus 5.6] What waits there on the person whose phone this laye holds.」
-    kept_at_c: kept_at_c::KeptAtC,
     /// 「[Fable 5.2] The person's NATS, handed what is released.」
     carrier: Option<carried::Carrier>,
     rns: Option<asks_the_phone::Rns>,
@@ -325,7 +319,6 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
     };
     let inner = Arc::new(Inner {
         c,
-        kept_at_c: kept_at_c::KeptAtC::default(),
         carrier,
         rns,
         roots: roots::Roots::governed(
@@ -347,7 +340,6 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         issued: issuer::Issued::default(),
         invitations: invited,
         asks_changed: tokio::sync::watch::Sender::new(()),
-        collected_changed: tokio::sync::watch::Sender::new(()),
         signs_at_c: Mutex::default(),
     });
     // 「[Fable 5.2] Who is root by the User is read before anybody is answered. A laye that」
@@ -434,14 +426,10 @@ pub async fn start(config: Config, key: Keypair) -> Result<(Front, JoinHandle<()
         }
     });
     let on_the_phone = tokio::spawn(rns::keeps_the_phone(inner.clone()));
-    let speaks_on_the_phone = tokio::spawn(speaks::keeps_the_phone(inner.clone()));
-    let watches_c = tokio::spawn(kept_at_c::watches(inner.clone()));
     let run = tokio::spawn(async move {
         // 「[Opus 5.5] The ticking ends with the answering.」
         let _ticker = AbortOnDrop(ticker);
         let _on_the_phone = AbortOnDrop(on_the_phone);
-        let _speaks_on_the_phone = AbortOnDrop(speaks_on_the_phone);
-        let _watches_c = AbortOnDrop(watches_c);
         loop {
             // 「[Opus 5.5] An accept that fails is said, and the next waits a moment: with no」
             // 「[Opus 5.5] descriptor left, accept fails at once, and asking again at once spins.」
@@ -3067,11 +3055,10 @@ async fn asked(
 
 // "only RNS is allowed to own this capability, not laye itself"
 //
-/// 「[Fable 5.2] What waits changed: rns.rs and speaks.rs bring the phone up to date through RNS now,」
-/// 「[Fable 5.2] not at the next tick. laye sends nothing to a phone by itself.」
+/// 「[Fable 5.2] What waits changed: rns.rs brings the phone up to date through RNS now, not at the next tick.」
+/// 「[Fable 5.2] laye sends nothing to a phone by itself.」
 fn changed_now(inner: &Inner) {
     inner.asks_changed.send_replace(());
-    inner.collected_changed.send_replace(());
 }
 
 pub use laye_said::node::{COLLECTED_FOR, CONNECTOR_SAID, TASK_ASKED, TURNED};
@@ -3091,11 +3078,7 @@ async fn handed(
     let answered = match hands {
         node::Hands::Said => {
             let node_did = if signer == inner.config.qntx_did { "" } else { signer };
-            let answered = node::said(&held, node_did, a2a::new_context_id, body, now()).await;
-            if answered.is_ok() {
-                inner.collected_changed.send_replace(());
-            }
-            answered
+            node::said(&held, node_did, a2a::new_context_id, body, now()).await
         }
         node::Hands::Turned => node::turned(&held, body, now()).await,
         node::Hands::Task => node::task(&held, body).await,
@@ -3237,7 +3220,6 @@ async fn as_collections(
                 .await
             {
                 Ok(task) => {
-                    inner.collected_changed.send_replace(());
                     Some(json(
                         StatusCode::OK,
                         serde_json::json!({ "task": task_json(&task) }).to_string(),

@@ -1,24 +1,10 @@
 //! "only RNS is allowed to own this capability, not laye itself"
 //!
-//! 「[Fable 5.2] laye sends nothing to a phone by itself: rns.rs and speaks.rs give RNS what stands on it.」
+//! 「[Fable 5.2] laye sends nothing to a phone by itself: rns.rs gives RNS the question that stands on it.」
 //! 「[Fable 5.2] What is left here is the App's side of a question: the page the App opens at it, and the」
 //! 「[Fable 5.2] press made there.」
 
 use crate::collected::Collected;
-pub(crate) use laye_rns::line;
-
-/// 「[Fable 5.2] The first sentence of what an agent answered: its first line, to where a sentence ends.」
-pub(crate) fn first_sentence(answered: &str) -> String {
-    let first = answered.trim().lines().next().unwrap_or_default();
-    [". ", "! ", "? "]
-        .iter()
-        .filter_map(|end| first.split_once(end).map(|(sentence, _)| (sentence, end)))
-        .min_by_key(|(sentence, _)| sentence.len())
-        .map_or_else(
-            || first.to_string(),
-            |(sentence, end)| format!("{sentence}{}", end.trim()),
-        )
-}
 
 /// 「[Opus 5.5] Where in the App the question `id` of `did` opens: laye://asked/<did>/<id>.」
 pub fn asked_link(did: &str, id: &str) -> String {
@@ -164,7 +150,7 @@ pub const DELAY: &str = "delay";
 pub const CANCEL: &str = "cancel";
 pub const APPROVE: &str = "approve";
 pub const DENY: &str = "deny";
-pub const DISMISS: &str = "dismiss";
+pub use laye_rns::DISMISS;
 
 /// 「[Opus 5.5] The act an option laye said is, or none for one it did not say.」
 pub fn act_of(option: &str) -> Option<&'static str> {

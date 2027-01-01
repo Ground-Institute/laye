@@ -605,8 +605,57 @@ impl Peer {
         }
     }
 
+    // "laye should be your own, C."
+    /// 「[Fable 5.2] What waits changed: each who watches is handed it, and this laye brings its person's phone up to」
+    /// 「[Fable 5.2] date itself (src/phone.rs speaks).」
     async fn tell_watchers(&self, held: &Held_<'_>) {
         tell_watchers(&self.state, held).await;
+        match self.own() {
+            Ok(own) => {
+                if let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, own) {
+                    asks.speaks_beside();
+                }
+            }
+            Err(why) => console_error!("this laye has no key of its own, and nothing of what waits is brought to a phone: {why}"),
+        }
+    }
+
+    // "we will never everpay a cent to cloudfront as along as we can do something on our side"
+    /// 「[Fable 5.2] The service tells this laye that something was pressed on what one of its agents wants to say. This」
+    /// 「[Fable 5.2] laye reads the press from the service and does it. What failed is answered, so the phone that pressed」
+    /// 「[Fable 5.2] is told why by the service.」
+    async fn told_of_a_press(&self, req: &mut Request, word: &str) -> Result<Response> {
+        #[derive(serde::Deserialize)]
+        struct Told {
+            activity: String,
+        }
+        let own = match self.own() {
+            Ok(own) => own,
+            Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+        };
+        let did = own.did.clone();
+        let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, own) else {
+            return failure(404, said::made(404, "this laye puts nothing on a phone", "no service is named to it"));
+        };
+        let told: Told = match req.json().await {
+            Ok(told) => told,
+            Err(why) => return failure(400, said::made(400, "what the service told of a press did not read", why.to_string())),
+        };
+        let pressed = match asks.pressed(word, &told.activity).await {
+            Ok(pressed) => pressed,
+            Err((status, refused)) => return failure(status, *refused),
+        };
+        if pressed.changed {
+            let kept = kept::Kept(kept::InStorage(self.state.storage()));
+            let held = laye_said::collected::Collections { kept: &kept, laye: &did };
+            self.changed(&held, (js_sys::Date::now() / 1000.0) as u64).await;
+        } else {
+            asks.speaks_beside();
+        }
+        match pressed.failed {
+            Some(failed) => failure(500, failed),
+            None => Response::ok("done"),
+        }
     }
 
     // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
@@ -828,11 +877,13 @@ impl DurableObject for Peer {
                 return Err(worker::Error::RustError(why));
             }
         }
-        if let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, self.own()?)
-            && let Err(why) = asks.wakes().await
-        {
-            console_error!("the questions on the phone were not read: {why}");
-            return Err(worker::Error::RustError(why));
+        if let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, self.own()?) {
+            if let Err(why) = asks.wakes().await {
+                console_error!("the questions on the phone were not read: {why}");
+                return Err(worker::Error::RustError(why));
+            }
+            // 「[Fable 5.2] Its time came: what is about to go is alerted once more, and what was answered goes.」
+            asks.speaks().await;
         }
         match kept::InStorage(self.state.storage()).take_out_over().await {
             Ok(pass) => Response::ok(format!("{} read, {} taken out", pass.read, pass.out)),
@@ -846,6 +897,11 @@ impl DurableObject for Peer {
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let method = req.method().to_string();
         let path = req.path();
+        if method == "POST"
+            && let Some(word) = path.strip_prefix(laye_rns::speaks::TOLD)
+        {
+            return self.told_of_a_press(&mut req, word).await;
+        }
         if let Some(asked) = said::asked(&method, &path) {
             let nobody_has = said::nobody_has(&asked);
             let answered = self.said(&mut req, asked).await?;

@@ -252,6 +252,10 @@ message A2A2HServiceStartRequest {
   string title = 5;
   string body = 6;
   repeated google.protobuf.Struct a2ui = 7;
+  // "we will never everpay a cent to cloudfront as along as we can do something on our side"
+  // 「[Fable 5.2] Where its caller is told that something was pressed on it, as an https address. Told, the caller」
+  // 「[Fable 5.2] reads the press with Answer: nobody asks for a press that was not made. Empty, nobody is told.」
+  string tell = 8;
 }
 
 message A2A2HServiceStartResponse {
