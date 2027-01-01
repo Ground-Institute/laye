@@ -33,8 +33,8 @@ use crate::NetError;
 pub struct Accepting(mpsc::UnboundedSender<Accepted>);
 
 impl Accepting {
-    /// Hand in a WebSocket before the host accepts it. It is not taken when the
-    /// peer is gone, or when the socket takes no listener: no byte would come.
+    /// 「[Opus 5.6] Hand in a WebSocket before the host accepts it. It is not taken when the」
+    /// 「[Opus 5.6] peer is gone, or when the socket takes no listener: no byte would come.」
     ///
     /// A message that arrives with no listener on the socket is dropped, and
     /// the first bytes a dialer sends come at once, so the socket is listened
