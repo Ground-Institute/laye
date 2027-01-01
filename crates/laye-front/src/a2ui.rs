@@ -1,17 +1,18 @@
 //! 「[Opus 5.6] The A2UI an agent says beside its words, read off a2a-lf's parts as laye-said reads A2A's JSON.」
 
+use laye_said::{Result, broke};
 use a2a::Part;
 use serde_json::Value;
 
 #[cfg(test)]
 use laye_said::a2ui::MIME;
 
-pub fn messages_of(parts: &[Part]) -> Result<Vec<Value>, String> {
+pub fn messages_of(parts: &[Part]) -> Result<Vec<Value>> {
     let parts = parts
         .iter()
         .map(serde_json::to_value)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("what was said does not write as A2A's JSON: {e}"))?;
+        .collect::<core::result::Result<Vec<_>, serde_json::Error>>()
+        .map_err(|e| broke(format!("what was said does not write as A2A's JSON: {e}")))?;
     laye_said::a2ui::messages_of(&parts)
 }
 
@@ -53,12 +54,12 @@ mod tests {
         let said =
             parts(json!([{ "text": "x" }, { "data": { "version": "1.0" }, "mediaType": MIME }]));
         assert_eq!(
-            messages_of(&said).unwrap_err(),
+            messages_of(&said).unwrap_err().title(),
             "A2UI data is a list of A2UI messages, and part 1's is not"
         );
         let said = parts(json!([{ "data": [{ "version": "1.0" }, "x"], "mediaType": MIME }]));
         assert_eq!(
-            messages_of(&said).unwrap_err(),
+            messages_of(&said).unwrap_err().title(),
             "A2UI data is a list of A2UI messages, and part 0's message 1 is no object"
         );
     }

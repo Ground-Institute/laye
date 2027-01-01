@@ -4,6 +4,7 @@
 //! one sacred-error JSON line on stderr.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use serde::Deserialize;
 
@@ -70,21 +71,11 @@ struct File {
     errors_kept_in: Option<PathBuf>,
 }
 
-// "so what if that dsn is our own node, and it forwards?"
-/// 「[Opus 5.5] The node laye stands in front of, as the DSN laye's errors go to: laye is who sends.」
-fn errors_at(qntx: &str) -> String {
-    let qntx = qntx.trim_end_matches('/');
-    match qntx.split_once("://") {
-        Some((scheme, host)) => format!("{scheme}://laye{}{host}/ix/sentry/1", '\u{40}'),
-        None => String::new(),
-    }
-}
-
 /// What ground's pbt says of this laye, read whole from the file ground wrote;
 /// none when the settings name no such file.
 fn governed(
     at: Option<&PathBuf>,
-) -> Result<Option<laye_front::Governed>, Box<sacred_error::Error>> {
+) -> laye_peer::Result<Option<laye_front::Governed>> {
     let Some(at) = at else {
         return Ok(None);
     };
@@ -110,15 +101,7 @@ struct Qntx {
     did: String,
 }
 
-fn fail(error: &sacred_error::Error) -> ! {
-    match serde_json::to_string(error) {
-        Ok(line) => eprintln!("{line}"),
-        Err(e) => eprintln!("{error:?}; and it did not serialize: {e}"),
-    }
-    std::process::exit(1)
-}
-
-fn settings() -> Result<File, Box<sacred_error::Error>> {
+fn settings() -> laye_peer::Result<File> {
     let path = std::env::args().nth(1).ok_or_else(|| {
         laye_peer::error(
             "args",
@@ -142,51 +125,66 @@ fn settings() -> Result<File, Box<sacred_error::Error>> {
     })
 }
 
+/// 「[Opus 5.6] Why laye does not start, or stopped, leaves before the program does: it is told while who」
+/// 「[Opus 5.6] reports it is still there, and that one is waited for.」
 #[tokio::main]
-async fn main() {
-    let file = settings().unwrap_or_else(|e| fail(&e));
-    let _reporting = sacred_error::report::report(sacred_error::report::Reporting {
-        node: errors_at(&file.qntx.origin),
+async fn main() -> ExitCode {
+    let file = match settings() {
+        Ok(file) => file,
+        Err(why) => {
+            why.tell();
+            return ExitCode::FAILURE;
+        }
+    };
+    let reporting = sacred_error::report::report(sacred_error::report::Reporting {
+        node: laye_peer::errors_at("laye", &file.qntx.origin),
         dsn: file.sentry.clone().unwrap_or_default(),
         environment: Some("laye-front".into()),
         keep_in: file.errors_kept_in.clone(),
         ..Default::default()
     })
-    .unwrap_or_else(|why| {
-        fail(&laye_peer::error(
-            "sentry",
-            "where laye's errors go is no DSN",
-            why,
-        ))
-    });
-    let listen = file.listen.parse().unwrap_or_else(|e| {
-        fail(&laye_peer::error(
+    .map_err(|why| laye_peer::error("sentry", "where laye's errors go is no DSN", why));
+    let ran = match &reporting {
+        Ok(_) => runs(file).await,
+        Err(why) => Err(why.clone()),
+    };
+    let Err(why) = ran else {
+        return ExitCode::SUCCESS;
+    };
+    why.tell();
+    drop(reporting);
+    ExitCode::FAILURE
+}
+
+async fn runs(file: File) -> laye_peer::Result<()> {
+    let listen = file.listen.parse().map_err(|e| {
+        laye_peer::error(
             "settings",
             "listen is not an address",
             format!("{}: {e}", file.listen),
-        ))
-    });
-    let key = laye_peer::key_at(&file.key).unwrap_or_else(|e| fail(&e));
-    let governed = governed(file.governed_by.as_ref()).unwrap_or_else(|e| fail(&e));
+        )
+    })?;
+    let key = laye_peer::key_at(&file.key)?;
+    let governed = governed(file.governed_by.as_ref())?;
     if let Some(hours) = file.wait_hours
         && (hours == 0 || !laye_front::collected::keep_wait(hours * 3600))
     {
-        fail(&laye_peer::error(
+        return Err(laye_peer::error(
             "wait_hours",
             "wait_hours is not held",
             format!("{hours}: at least 1, and said once"),
         ));
     }
     if let Some(zone) = &file.night_zone {
-        let night = zone.parse::<chrono_tz::Tz>().unwrap_or_else(|e| {
-            fail(&laye_peer::error(
+        let night = zone.parse::<chrono_tz::Tz>().map_err(|e| {
+            laye_peer::error(
                 "night_zone",
                 "night_zone is no zone the IANA names",
                 format!("{zone}: {e}"),
-            ))
-        });
+            )
+        })?;
         if !laye_front::collected::keep_night(night) {
-            fail(&laye_peer::error(
+            return Err(laye_peer::error(
                 "night_zone",
                 "the person's zone was held twice",
                 zone.clone(),
@@ -226,29 +224,11 @@ async fn main() {
         },
         key,
     )
-    .await
-    .unwrap_or_else(|e| fail(&e));
+    .await?;
     println!(
         "{}",
         serde_json::json!({ "did": front.did, "listening": front.addr.to_string() })
     );
-    if let Err(e) = run.await {
-        fail(&laye_peer::error("run", "laye stopped", e.to_string()));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::errors_at;
-
-    // "so what if that dsn is our own node, and it forwards?"
-    /// 「[Opus 5.5] laye sends as laye, to the node it stands in front of.」
-    #[test]
-    fn laye_sends_as_laye_to_the_node_it_stands_in_front_of() {
-        assert_eq!(
-            errors_at("http://127.0.0.1:8770/"),
-            format!("http://laye{}127.0.0.1:8770/ix/sentry/1", '\u{40}')
-        );
-        assert_eq!(errors_at("no origin"), "");
-    }
+    run.await
+        .map_err(|e| laye_peer::error("run", "laye stopped", e.to_string()))
 }

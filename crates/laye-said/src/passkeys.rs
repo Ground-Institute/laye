@@ -7,6 +7,8 @@
 // 「[Opus 5.6] beside it, so a sign-in re-verifies it: its signature, its signer still trusted, the account」
 // 「[Opus 5.6] still a root or still let in.」
 
+use sacred_error::Error;
+use crate::{Refusable, Result, broke};
 use std::collections::BTreeMap;
 
 use base64::Engine;
@@ -93,9 +95,9 @@ pub struct Shown {
 }
 
 /// 「[Opus 5.6] What a person is shown as here, by the passkeys kept: nothing where none says.」
-pub async fn shown_by_passkey<K: Store>(kept: &K, person: &str) -> Result<Shown, String> {
+pub async fn shown_by_passkey<K: Store>(kept: &K, person: &str) -> Result<Shown> {
     for (key, kv) in kept.under(PASSKEYS).await? {
-        let passkey: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+        let passkey: Passkey = serde_json::from_slice(&kv.value).map_err(|e| broke(format!("{key} does not read: {e}")))?;
         if passkey.person == person
             && let Some(shown) = passkey.shown
         {
@@ -112,28 +114,29 @@ pub struct Answer {
     pub session: Option<String>,
 }
 
-pub fn refused(status: u16, why: impl Into<String>) -> Answer {
+/// 「[Opus 5.6] Said in its words, with the id it is found under.」
+pub fn refused(status: u16, why: Error) -> Answer {
     Answer {
         status,
-        body: json!({ "error": why.into() }),
+        body: crate::Words::of(status, why).json(),
         session: None,
     }
 }
 
 /// 「[Opus 5.6] A response's base64url field, decoded.」
-pub fn field(v: &serde_json::Value, path: &[&str]) -> Result<Vec<u8>, String> {
+pub fn field(v: &serde_json::Value, path: &[&str]) -> Result<Vec<u8>> {
     let mut at = v;
     for name in path {
         at = at
             .get(name)
-            .ok_or_else(|| format!("the response carries no {}", path.join(".")))?;
+            .ok_or_else(|| broke(format!("the response carries no {}", path.join("."))))?;
     }
     let text = at
         .as_str()
-        .ok_or_else(|| format!("{} is not a string", path.join(".")))?;
+        .ok_or_else(|| broke(format!("{} is not a string", path.join("."))))?;
     B64URL
         .decode(text.trim_end_matches('='))
-        .map_err(|e| format!("{} is not base64url: {e}", path.join(".")))
+        .map_err(|e| broke(format!("{} is not base64url: {e}", path.join("."))))
 }
 
 /// 「[Opus 5.6] What a ceremony's client data says, held to what laye asked: the kind, a」
@@ -143,7 +146,7 @@ pub struct ClientData {
     hash: [u8; 32],
 }
 
-pub fn client_data(raw: &[u8], kind: &str, origins: &[String]) -> Result<ClientData, String> {
+pub fn client_data(raw: &[u8], kind: &str, origins: &[String]) -> Result<ClientData> {
     #[derive(Deserialize)]
     struct Said {
         #[serde(rename = "type")]
@@ -154,18 +157,18 @@ pub fn client_data(raw: &[u8], kind: &str, origins: &[String]) -> Result<ClientD
         cross_origin: bool,
     }
     let said: Said =
-        serde_json::from_slice(raw).map_err(|e| format!("the client data does not read: {e}"))?;
+        serde_json::from_slice(raw).map_err(|e| broke(format!("the client data does not read: {e}")))?;
     if said.kind != kind {
-        return Err(format!("the client data is a {}, not a {kind}", said.kind));
+        return Err(broke(format!("the client data is a {}, not a {kind}", said.kind)));
     }
     if !origins.contains(&said.origin) {
-        return Err(format!(
+        return Err(broke(format!(
             "{} is not an origin laye's passkeys answer at",
             said.origin
-        ));
+        )));
     }
     if said.cross_origin {
-        return Err("the passkey answered inside a frame of another origin".into());
+        return Err(broke("the passkey answered inside a frame of another origin"));
     }
     Ok(ClientData {
         challenge: said.challenge,
@@ -182,16 +185,16 @@ pub struct AuthData<'a> {
     pub rest: &'a [u8],
 }
 
-pub fn auth_data(raw: &[u8]) -> Result<AuthData<'_>, String> {
+pub fn auth_data(raw: &[u8]) -> Result<AuthData<'_>> {
     if raw.len() < 37 {
-        return Err("the authenticator data is shorter than 37 bytes".into());
+        return Err(broke("the authenticator data is shorter than 37 bytes"));
     }
     let (rp_id_hash, rest) = raw.split_at(32);
     let flags = rest.first().copied().unwrap_or_default();
     let count: [u8; 4] = rest
-        .get(1..5)
-        .and_then(|c| c.try_into().ok())
-        .ok_or("the authenticator data has no counter")?;
+        .get(1..)
+        .and_then(|after| after.first_chunk().copied())
+        .ok_or_else(|| broke("the authenticator data has no counter"))?;
     Ok(AuthData {
         rp_id_hash,
         flags,
@@ -200,29 +203,28 @@ pub fn auth_data(raw: &[u8]) -> Result<AuthData<'_>, String> {
     })
 }
 
-/// 「[Opus 5.6] Whether `signature` is the key's over `message`.」
-fn verifies(alg: i64, key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+/// 「[Opus 5.6] `signature` is the key's over `message`, or why not.」
+fn verifies(alg: i64, key: &[u8], message: &[u8], signature: &[u8]) -> Result<()> {
+    let not = |why: String| broke(format!("the signature is not this passkey's: {why}"));
     match alg {
-        EDDSA => libp2p_identity::ed25519::PublicKey::try_from_bytes(key)
-            .is_ok_and(|k| k.verify(message, signature)),
+        EDDSA => {
+            let key = libp2p_identity::ed25519::PublicKey::try_from_bytes(key).map_err(|e| not(e.to_string()))?;
+            if key.verify(message, signature) { Ok(()) } else { Err(not("ed25519 does not verify it".into())) }
+        }
         ES256 => {
             use p256::ecdsa::signature::Verifier;
-            let (Ok(k), Ok(s)) = (
-                p256::ecdsa::VerifyingKey::from_sec1_bytes(key),
-                p256::ecdsa::Signature::from_der(signature),
-            ) else {
-                return false;
-            };
-            k.verify(message, &s).is_ok()
+            let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(key).map_err(|e| not(crate::whole(&e)))?;
+            let signature = p256::ecdsa::Signature::from_der(signature).map_err(|e| not(crate::whole(&e)))?;
+            key.verify(message, &signature).map_err(|e| not(crate::whole(&e)))
         }
-        _ => false,
+        other => Err(not(format!("laye knows no algorithm {other}"))),
     }
 }
 
 /// 「[Opus 5.6] The key a device derived from the passkey, proven by its signature over」
 /// 「[Opus 5.6] the challenge as laye sent it (QNTX `verifiedOwnerDID`). None when the」
 /// 「[Opus 5.6] browser offered none.」
-pub fn owner_of(body: &serde_json::Value, challenge: &str) -> Result<Option<String>, String> {
+pub fn owner_of(body: &serde_json::Value, challenge: &str) -> Result<Option<String>> {
     let Some(did) = body
         .get("user_did")
         .and_then(|d| d.as_str())
@@ -231,23 +233,23 @@ pub fn owner_of(body: &serde_json::Value, challenge: &str) -> Result<Option<Stri
         return Ok(None);
     };
     let signature = field(body, &["user_did_signature"])?;
-    let key = laye_me::didkey::decode(did).map_err(|e| format!("{did} is not a did:key: {e}"))?;
+    let key = laye_me::didkey::decode(did).map_err(|e| broke(format!("{did} is not a did:key: {e}")))?;
     let public = libp2p_identity::ed25519::PublicKey::try_from_bytes(&key)
-        .map_err(|e| format!("{did} is not an ed25519 key: {e}"))?;
+        .map_err(|e| broke(format!("{did} is not an ed25519 key: {e}")))?;
     if !public.verify(challenge.as_bytes(), &signature) {
-        return Err(format!("the signature is not {did}'s over the challenge"));
+        return Err(broke(format!("the signature is not {did}'s over the challenge")));
     }
     Ok(Some(did.to_string()))
 }
 
 /// 「[Opus 5.6] Whether an authenticator answered for laye's relying party, and verified the person.」
-pub fn for_us(at: &PasskeysAt, auth: &AuthData<'_>) -> Result<(), String> {
+pub fn for_us(at: &PasskeysAt, auth: &AuthData<'_>) -> Result<()> {
     let ours: [u8; 32] = Sha256::digest(at.rp_id.as_bytes()).into();
     if auth.rp_id_hash != ours {
-        return Err(format!("the passkey is not {}'s", at.rp_id));
+        return Err(broke(format!("the passkey is not {}'s", at.rp_id)));
     }
     if auth.flags & USER_PRESENT == 0 || auth.flags & USER_VERIFIED == 0 {
-        return Err("the authenticator did not verify the person".into());
+        return Err(broke("the authenticator did not verify the person"));
     }
     Ok(())
 }
@@ -261,9 +263,9 @@ fn sign_in(rp_id: &str) -> String {
 
 /// 「[Opus 5.6] Whether an answer is to a sign-in a laye of `begun_by` began, by its challenge alone: asked」
 /// 「[Opus 5.6] before anything that is kept is.」
-pub fn is_to_one_begun(body: &[u8], at: &PasskeysAt, begun_by: &[String], now: u64) -> Result<(), String> {
+pub fn is_to_one_begun(body: &[u8], at: &PasskeysAt, begun_by: &[String], now: u64) -> Result<()> {
     let body: serde_json::Value =
-        serde_json::from_slice(body).map_err(|e| format!("the response does not read: {e}"))?;
+        serde_json::from_slice(body).map_err(|e| broke(format!("the response does not read: {e}")))?;
     let raw = field(&body, &["response", "clientDataJSON"])?;
     let client = client_data(&raw, "webauthn.get", &at.origins)?;
     begun::read(&client.challenge, &sign_in(&at.rp_id), begun_by, now).map(|_| ())
@@ -289,10 +291,10 @@ pub async fn begin<K: Store>(kept: &K, at: &PasskeysAt, key: &Keypair, body: &[u
 
 /// 「[Opus 5.6] The passkeys kept for one relying party: a person's own laye keeps its own beside those of the」
 /// 「[Opus 5.6] laye it is asked through.」
-async fn of_party<K: Store>(kept: &K, rp_id: &str) -> Result<Vec<String>, String> {
+async fn of_party<K: Store>(kept: &K, rp_id: &str) -> Result<Vec<String>> {
     let mut ids = Vec::new();
     for (key, kv) in kept.under(PASSKEYS).await? {
-        let passkey: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+        let passkey: Passkey = serde_json::from_slice(&kv.value).map_err(|e| broke(format!("{key} does not read: {e}")))?;
         if passkey.rp_id == rp_id {
             ids.push(key.strip_prefix(PASSKEYS).unwrap_or(&key).to_string());
         }
@@ -308,14 +310,22 @@ pub fn named_in(body: &[u8]) -> Vec<String> {
         #[serde(default)]
         ids: Vec<String>,
     }
-    serde_json::from_slice::<Named>(body).unwrap_or_default().ids
+    if body.is_empty() {
+        return Vec::new();
+    }
+    crate::theirs(serde_json::from_slice::<Named>(body).map_err(|e| crate::asked_wrong(format!("the passkeys this browser names do not read: {e}"))))
+        .unwrap_or_default()
+        .ids
 }
 
 /// 「[Opus 5.6] A sign-in begun for these passkeys.」
 pub fn begin_for(ids: &[String], at: &PasskeysAt, key: &Keypair, now: u64) -> Answer {
     let allowed: Vec<serde_json::Value> = ids
         .iter()
-        .filter(|id| B64URL.decode(id.as_bytes()).is_ok())
+        .filter(|id| {
+            let read = B64URL.decode(id.as_bytes()).map_err(|e| broke(format!("{id:?} is no passkey's id: {e}")));
+            crate::theirs(read).is_some()
+        })
         .map(|id| json!({ "type": "public-key", "id": id, "transports": ["internal", "hybrid"] }))
         .collect();
     let challenge = match begun::begin(key, &sign_in(&at.rp_id), CEREMONY_LIFE, now) {
@@ -344,14 +354,14 @@ pub async fn finish<K: Store>(
     at: &PasskeysAt,
     begun_by: &[String],
     body: &[u8],
-    still: impl Fn(&Passkey) -> Result<(), String>,
+    still: impl Fn(&Passkey) -> Result<()>,
     now: u64,
-) -> Result<Passkey, (u16, String)> {
+) -> Refusable<Passkey> {
     let relying = at;
     let body: serde_json::Value = serde_json::from_slice(body)
-        .map_err(|e| (400, format!("the response does not read: {e}")))?;
+        .map_err(|e| (400, broke(format!("the response does not read: {e}"))))?;
     let body = &body;
-    let bad = |why: String| (400, why);
+    let bad = |why: Error| (400, why);
     let raw_client = field(body, &["response", "clientDataJSON"]).map_err(bad)?;
     let client = client_data(&raw_client, "webauthn.get", &relying.origins).map_err(bad)?;
     let begun = begun::read(&client.challenge, &sign_in(&relying.rp_id), begun_by, now).map_err(|why| (401, why))?;
@@ -369,28 +379,26 @@ pub async fn finish<K: Store>(
     signed.extend_from_slice(&client.hash);
     for _ in 0..TRIES {
         if store.get(&answered).await.map_err(|why| (503, why))?.is_some() {
-            return Err((401, "this sign-in was answered already".into()));
+            return Err((401, broke("this sign-in was answered already")));
         }
         let Some(held) = store.get(&at).await.map_err(|why| (503, why))? else {
-            return Err((401, "laye keeps no such passkey".into()));
+            return Err((401, broke("laye keeps no such passkey")));
         };
         let mut kept: Passkey = serde_json::from_slice(&held.value)
-            .map_err(|e| (500, format!("the passkey kept at {at} does not read: {e}")))?;
+            .map_err(|e| (500, broke(format!("the passkey kept at {at} does not read: {e}"))))?;
         if kept.rp_id != relying.rp_id {
-            return Err((401, format!("this passkey is {}'s, and not {}'s", kept.rp_id, relying.rp_id)));
+            return Err((401, broke(format!("this passkey is {}'s, and not {}'s", kept.rp_id, relying.rp_id))));
         }
         let public_key = B64
             .decode(&kept.public_key)
-            .map_err(|e| (500, format!("the key kept at {at} is not base64: {e}")))?;
-        if !verifies(kept.alg, &public_key, &signed, &signature) {
-            return Err((401, "the signature is not this passkey's".into()));
-        }
+            .map_err(|e| (500, broke(format!("the key kept at {at} is not base64: {e}"))))?;
+        verifies(kept.alg, &public_key, &signed, &signature).map_err(|why| (401, why))?;
         // 「[Opus 5.6] §7.2 step 22: a counter that did not advance is a sign it was copied.」
         if (auth.sign_count != 0 || kept.sign_count != 0) && auth.sign_count <= kept.sign_count
         {
             return Err((
                 401,
-                "this passkey's counter did not advance, a sign it was copied".into(),
+                broke("this passkey's counter did not advance, a sign it was copied"),
             ));
         }
         still(&kept).map_err(|why| (403, why))?;
@@ -401,7 +409,7 @@ pub async fn finish<K: Store>(
         {
             kept.owners.push(owner.clone());
         }
-        let value = serde_json::to_vec(&kept).map_err(|e| (500, e.to_string()))?;
+        let value = serde_json::to_vec(&kept).map_err(|e| (500, broke(e.to_string())))?;
         // 「[Opus 5.6] The passkey and that it answered are written at once: of two that present one」
         // 「[Opus 5.6] answer, one signs in.」
         match store
@@ -419,7 +427,7 @@ pub async fn finish<K: Store>(
             Err(why) => return Err((503, why)),
         }
     }
-    Err((503, format!("{at} kept changing under laye")))
+    Err((503, broke(format!("{at} kept changing under laye"))))
 }
 
 /// 「[Opus 5.6] Who signs in here is who these passkeys are of, and nobody else: each by its credential id.」
@@ -429,18 +437,18 @@ pub async fn finish<K: Store>(
 ///
 /// 「[Opus 5.6] What this laye made for its own name (`own`) is not theirs to say: it stays, and one said to be」
 /// 「[Opus 5.6] for that name is refused.」
-pub async fn only_these<K: Store>(kept: &K, own: Option<&str>, these: &BTreeMap<String, Passkey>) -> Result<(usize, usize), String> {
+pub async fn only_these<K: Store>(kept: &K, own: Option<&str>, these: &BTreeMap<String, Passkey>) -> Result<(usize, usize)> {
     // 「[Opus 5.6] A laye that read none of its own does not say that nobody is let in.」
     if these.is_empty() {
-        return Err("no passkey was said, and who signs in here stays as it was".into());
+        return Err(broke("no passkey was said, and who signs in here stays as it was"));
     }
     if let Some(own) = own.filter(|own| these.values().any(|one| one.rp_id == *own)) {
-        return Err(format!("who signs in at {own} is said by {own} alone"));
+        return Err(broke(format!("who signs in at {own} is said by {own} alone")));
     }
     for _ in 0..TRIES {
         let mut held = Vec::new();
         for (key, kv) in kept.under(PASSKEYS).await? {
-            let was: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+            let was: Passkey = serde_json::from_slice(&kv.value).map_err(|e| broke(format!("{key} does not read: {e}")))?;
             if own != Some(was.rp_id.as_str()) {
                 held.push((key, kv));
             }
@@ -459,7 +467,7 @@ pub async fn only_these<K: Store>(kept: &K, own: Option<&str>, these: &BTreeMap<
             let mut now = (*passkey).clone();
             let before = held.iter().find(|(held, _)| held == key);
             if let Some((_, kv)) = before {
-                let was: Passkey = serde_json::from_slice(&kv.value).map_err(|e| format!("{key} does not read: {e}"))?;
+                let was: Passkey = serde_json::from_slice(&kv.value).map_err(|e| broke(format!("{key} does not read: {e}")))?;
                 now.sign_count = now.sign_count.max(was.sign_count);
                 for owner in was.owners {
                     if !now.owners.contains(&owner) {
@@ -470,7 +478,7 @@ pub async fn only_these<K: Store>(kept: &K, own: Option<&str>, these: &BTreeMap<
                 unchanged.push((key, 0));
                 came += 1;
             }
-            let value = serde_json::to_vec(&now).map_err(|e| e.to_string())?;
+            let value = serde_json::to_vec(&now).map_err(|e| broke(e.to_string()))?;
             if before.is_none_or(|(_, kv)| kv.value != value) {
                 ops.push(Op::Put(key.clone(), value, Stays::UntilTakenOut));
             }
@@ -479,7 +487,7 @@ pub async fn only_these<K: Store>(kept: &K, own: Option<&str>, these: &BTreeMap<
             return Ok((came, went));
         }
     }
-    Err("who signs in here kept changing".into())
+    Err(broke("who signs in here kept changing"))
 }
 
 /// 「[Opus 5.6] The answer to a passkey that was taken, and its session.」
@@ -495,12 +503,12 @@ pub fn session_for(kept: &Passkey, laye: &str, key: &Keypair, now: u64, how: &st
             }),
             session: Some(token),
         },
-        Err(why) => refused(500, format!("the session was not signed: {why}")),
+        Err(why) => refused(500, why.pass("the session was not signed")),
     }
 }
 
 /// 「[Opus 5.6] A person's session: laye's signature naming them, for laye, short-lived.」
-fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String, String> {
+fn session(kept: &Passkey, laye: &str, key: &Keypair, now: u64) -> Result<String> {
     session_of(
         &kept.person,
         &kept.person,
@@ -537,7 +545,7 @@ pub fn session_of(
     key: &Keypair,
     now: u64,
     life: u64,
-) -> Result<String, String> {
+) -> Result<String> {
     jwt::sign(
         key,
         &jwt::Claims {
@@ -551,7 +559,7 @@ pub fn session_of(
             route: route.to_string(),
         },
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| broke(e.to_string()))
 }
 
 #[cfg(test)]
@@ -611,7 +619,7 @@ mod tests {
         .into_bytes()
     }
 
-    fn finished(held: &Held, by: &[&Keypair], body: &[u8], now: u64) -> Result<String, (u16, String)> {
+    fn finished(held: &Held, by: &[&Keypair], body: &[u8], now: u64) -> Refusable<String> {
         let by: Vec<String> = by.iter().map(|key| did(key)).collect();
         done(finish(held, &at(), &by, body, |_| Ok(()), now)).map(|kept| kept.person)
     }
@@ -632,7 +640,7 @@ mod tests {
         let body = answers(&passkey, &begun(&held, &c));
         finished(&held, &[&c], &body, NOW + 1).unwrap();
         let again = finished(&held, &[&c], &body, NOW + 2).unwrap_err();
-        assert_eq!((again.0, again.1.contains("already")), (401, true), "{again:?}");
+        assert_eq!((again.0, again.1.title().contains("already")), (401, true), "{again:?}");
     }
 
     #[test]
@@ -647,7 +655,7 @@ mod tests {
         assert!(is_to_one_begun(&theirs, &at(), &by, NOW + 1).is_err());
         assert!(is_to_one_begun(&made_up, &at(), &by, NOW + 1).is_err());
         let over = NOW + CEREMONY_LIFE;
-        assert!(is_to_one_begun(&ours, &at(), &by, over).unwrap_err().contains("over"));
+        assert!(is_to_one_begun(&ours, &at(), &by, over).unwrap_err().title().contains("over"));
         assert_eq!(finished(&held, &[&c], &ours, over).unwrap_err().0, 401);
         assert_eq!(finished(&held, &[&c], &theirs, NOW + 1).unwrap_err().0, 401);
     }
@@ -694,7 +702,7 @@ mod tests {
         let (c, passkey) = (laye_me::fresh(), laye_me::fresh());
         let held = holding(&passkey);
         let body = answers(&passkey, &begun(&held, &c));
-        let refused = done(finish(&held, &at(), &[did(&c)], &body, |_| Err("no longer a root".into()), NOW + 1));
+        let refused = done(finish(&held, &at(), &[did(&c)], &body, |_| Err(broke("no longer a root")), NOW + 1));
         assert_eq!(refused.unwrap_err().0, 403);
         assert_eq!(finished(&held, &[&c], &body, NOW + 1).unwrap(), "github:1", "a refusal used the answer up");
     }

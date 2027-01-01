@@ -16,6 +16,7 @@ use a2a::{
     JsonRpcId, JsonRpcRequest, JsonRpcResponse, SendMessageRequest, SendMessageResponse,
     TRANSPORT_PROTOCOL_HTTP_JSON, TRANSPORT_PROTOCOL_JSONRPC, Task, TaskState, TaskStatus,
 };
+use laye_said::{broke, theirs};
 use serde_json::{Value, json};
 
 /// Where a card is served (A2A §8.2).
@@ -73,11 +74,16 @@ fn beneath<'a>(path: &'a str, at: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with('/')).then_some(rest)
 }
 
+/// 「[Opus 5.6] `said` as what it is taken to be. None: it is something else.」
+fn read<T: serde::de::DeserializeOwned>(said: Value) -> Option<T> {
+    theirs(serde_json::from_value(said).map_err(|e| broke(e.to_string())))
+}
+
 /// The send a POST to `path` is: in the version whose base is the deepest
 /// that holds it, over the binding that takes it. None is no send laye takes.
 pub fn send_of(path: &str, body: &[u8]) -> Option<Send> {
     let path = path.split_once('?').map_or(path, |(p, _)| p);
-    let body: Value = serde_json::from_slice(body).ok()?;
+    let body: Value = theirs(laye_said::kept_as("what was sent", body))?;
     let spoken = SPOKEN
         .iter()
         .filter(|s| beneath(path, s.base).is_some())
@@ -86,7 +92,7 @@ pub fn send_of(path: &str, body: &[u8]) -> Option<Send> {
     spoken.bindings.iter().find_map(|binding| {
         let context = taken(spoken.version, binding, under, &body)?;
         let rpc = if *binding == TRANSPORT_PROTOCOL_JSONRPC {
-            serde_json::from_value::<JsonRpcId>(body.get("id").cloned().unwrap_or(Value::Null)).ok()
+            read::<JsonRpcId>(body.get("id").cloned().unwrap_or(Value::Null))
         } else {
             None
         };
@@ -109,15 +115,15 @@ fn taken(version: &str, binding: &str, beneath: &str, body: &Value) -> Option<Op
             if tenant.matches('/').count() > 1 {
                 return None;
             }
-            let send = serde_json::from_value::<SendMessageRequest>(body.clone()).ok()?;
+            let send = read::<SendMessageRequest>(body.clone())?;
             Some(send.message.context_id)
         }
         (a2a::VERSION, TRANSPORT_PROTOCOL_JSONRPC) => {
-            let rpc = serde_json::from_value::<JsonRpcRequest>(body.clone()).ok()?;
+            let rpc = read::<JsonRpcRequest>(body.clone())?;
             if !beneath.is_empty() || rpc.method != a2a::methods::SEND_MESSAGE {
                 return None;
             }
-            let send = serde_json::from_value::<SendMessageRequest>(rpc.params?).ok()?;
+            let send = read::<SendMessageRequest>(rpc.params?)?;
             Some(send.message.context_id)
         }
         ("0.3", TRANSPORT_PROTOCOL_HTTP_JSON) => {
@@ -144,11 +150,11 @@ fn context_in(message: &Value) -> Option<String> {
 /// binding.
 pub fn submitted(send: &Send, id: &str) -> String {
     let rpc = |result: Value| {
-        serde_json::to_string(&JsonRpcResponse::success(
+        let answer = JsonRpcResponse::success(
             send.rpc.clone().unwrap_or(JsonRpcId::Null),
             result,
-        ))
-        .unwrap_or_default()
+        );
+        serde_json::json!(answer).to_string()
     };
     match (send.version.as_str(), send.binding.as_str()) {
         (a2a::VERSION, binding) => {
@@ -164,7 +170,7 @@ pub fn submitted(send: &Send, id: &str) -> String {
                 history: None,
                 metadata: None,
             });
-            let task = serde_json::to_value(&task).unwrap_or_default();
+            let task = serde_json::json!(task);
             if binding == TRANSPORT_PROTOCOL_JSONRPC {
                 rpc(task)
             } else {

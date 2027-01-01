@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 laye-net = { path = "../laye-net" }
 laye-me = { path = "../laye-me" }
-sacred-error.workspace = true
+laye-said = { path = "../laye-said" }
+sacred-error = { workspace = true, features = ["report"] }
 serde_json = "=1.0.143"
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "macros", "time"] }

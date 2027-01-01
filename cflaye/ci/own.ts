@@ -61,17 +61,37 @@ const session = `Bearer ${token(signsIn, { sub: "alice", route: "github:1", labe
 // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
 // 「[Opus 5.6] Remote Notification Service as far as this walk needs it: what it was asked, in order, and the option」
 // 「[Opus 5.6] the person pressed. Its answers are protobuf by hand: field 1 is start, 2 is proposal, 3 is Answer.」
-const heard: { method: string; body: string; by: string }[] = [];
+const heard: { service: string; method: string; body: string; by: string }[] = [];
 let pressed: string | null = null;
 const field = (n: number, b: Uint8Array | string) => Buffer.concat([Buffer.from([(n << 3) | 2, Buffer.from(b).length]), Buffer.from(b)]);
+// "we will never everpay a cent to cloudfront as along as we can do something on our side"
+// 「[Fable 5.2] What agents want to say to each other is A2A2HService's. Its press is read with Answer, once this laye」
+// 「[Fable 5.2] was told of it: field 1 is start, 2 a press, of which 1 is its number, 2 its option and 3 its action.」
+const A2A2H = "rns.v1.A2A2HService";
+const ACTIVITY = "rns.v1.ActivityService";
+let pressedOn: { number: number; option: string; action: Buffer } | null = null;
+const varint = (n: number) => {
+  const out: number[] = [];
+  for (; n > 127; n = Math.floor(n / 128)) out.push((n % 128) + 128);
+  return Buffer.from([...out, n]);
+};
+const wide = (n: number, b: Uint8Array | string) => Buffer.concat([Buffer.from([(n << 3) | 2]), varint(Buffer.from(b).length), Buffer.from(b)]);
+// 「[Fable 5.2] google.protobuf.Struct, of strings and of what holds them.」
+type Held = { [name: string]: string | Held };
+const struct = (of: Held): Buffer =>
+  Buffer.concat(Object.entries(of).map(([name, value]) => wide(1, Buffer.concat([wide(1, name), wide(2, typeof value === "string" ? wide(3, value) : wide(5, struct(value)))]))));
 const rns = Bun.serve({
   port: 0,
   async fetch(request) {
-    const method = new URL(request.url).pathname.split("/").at(-1) ?? "";
+    const [service = "", method = ""] = new URL(request.url).pathname.split("/").slice(-2);
     const by = JSON.parse(Buffer.from((request.headers.get("Authorization") ?? "..").split(".")[1] ?? "", "base64url").toString() || "{}");
-    heard.push({ method, body: Buffer.from(await request.arrayBuffer()).toString("utf8"), by: by.iss });
+    heard.push({ service, method, body: Buffer.from(await request.arrayBuffer()).toString("utf8"), by: by.iss });
     if (method === "Start") return new Response(field(1, "started#1"));
     if (method !== "Answer") return new Response("");
+    if (service === A2A2H) {
+      const press = pressedOn ? [wide(2, Buffer.concat([Buffer.from([8]), varint(pressedOn.number), wide(2, pressedOn.option), wide(3, pressedOn.action)]))] : [];
+      return new Response(Buffer.concat([field(1, "started#1"), ...press]));
+    }
     return new Response(Buffer.concat([field(1, "started#1"), field(2, "Which colour?"), ...(pressed ? [field(3, field(1, pressed))] : [])]));
   },
 });
@@ -194,6 +214,7 @@ async function sessionsAtItsOwnName(): Promise<void> {
   const asked = await at("a question it was never asked, the laye behind not there", "/laye/asked/a1", by(slate), 502);
   if (!asked.includes(`${LAYE} was asked, and did not answer`)) throw new Error("who did not answer is not named");
   await asksThePerson(at, by);
+  await pressedOnThePhone(at, by);
   await itsNodeHands(at, by);
   const also = await fetch(`http://localhost:${PORT}/am/statusline?format=json&at=${Date.now()}`, { headers: { Host: ALSO, Authorization: by(slate, ALSO) } });
   if (!(await also.json<{ not_answered?: unknown[] }>()).not_answered) throw new Error(`at ${ALSO}, C's other name, Slate is not answered whole`);
@@ -206,6 +227,37 @@ async function sessionsAtItsOwnName(): Promise<void> {
 async function soon(what: string, is: () => boolean | Promise<boolean>, within = 10_000): Promise<void> {
   for (const until = Date.now() + within; Date.now() < until; await Bun.sleep(50)) if (await is()) return;
   throw new Error(`${what}: not within ${within} ms; the phone was asked ${heard.map((one) => one.method).join(", ")}`);
+}
+
+// "laye should be your own, C."
+// "we will never everpay a cent to cloudfront as along as we can do something on our side"
+// 「[Fable 5.2] What Alder wants to say comes up on the phone by this laye itself, with where the service tells it of a」
+// 「[Fable 5.2] press. Told, it reads the press from the service once and lets the message go. Told by another word, it」
+// 「[Fable 5.2] does nothing. It asked the service for no press before it was told.」
+async function pressedOnThePhone(at: At, by: (k: Key) => string): Promise<void> {
+  const spoken = () => heard.filter((one) => one.service === A2A2H);
+  const before = spoken().length;
+  const comesUp = () => spoken().slice(before).find((one) => one.method === "Start" && one.body.includes("pressed on the phone"));
+  await at("Alder says what the person presses on", "/a2a/Slate/message:send", by(alder), 200, JSON.stringify({ message: { messageId: "p", role: "ROLE_USER", parts: [{ text: "pressed on the phone" }] } }));
+  await soon("it comes up on the phone", () => comesUp() !== undefined);
+  const start = comesUp()?.body ?? "";
+  const told = `https://${OWN}/laye/device/pressed/`;
+  if (!start.includes(told)) throw new Error("the start does not say where this laye is told of a press");
+  // 「[Fable 5.2] Where it is told is the last the start says.」
+  const word = start.slice(start.indexOf(told) + told.length);
+  const waits = async () => (await ask("what waits on the person", `/laye/collected?at=${Date.now()}`, { headers: { Authorization: session } })).collected;
+  const one = (await waits()).find((c: any) => c.waiting.some((w: any) => w.says === "pressed on the phone"));
+  if (!one) throw new Error("what Alder said does not wait");
+  if (spoken().some((one) => one.method === "Answer")) throw new Error("the service was asked for a press before this laye was told of one");
+  pressedOn = { number: Date.now() + 60_000, option: "send now", action: struct({ action: { context: { to: one.did, collection: one.id, last: one.waiting.at(-1).id } } }) };
+  const tells = (what: string, by: string, want: number) => at(what, `/laye/device/pressed/${by}`, "", want, JSON.stringify({ activity: "Alder", start: "started#1" }));
+  await tells("the service tells of a press, by another word", "another", 403);
+  if (spoken().some((one) => one.method === "Answer")) throw new Error("told by another word, this laye asked the service");
+  await tells("the service tells of the press", word, 200);
+  if (spoken().filter((one) => one.method === "Answer").length !== 1) throw new Error("the press was not read from the service once");
+  await soon("what was pressed is done", async () => !(await waits()).some((c: any) => c.waiting.some((w: any) => w.says === "pressed on the phone")));
+  await soon("the phone shows that it was let go", () => spoken().some((one) => one.method === "Feed" && one.body.includes("released to Slate")));
+  console.log("a press on the phone is told to the person's own laye once, which reads it and does it");
 }
 
 async function itsNodeHands(at: At, by: (k: Key, aud?: string) => string): Promise<void> {
@@ -253,22 +305,24 @@ async function asksThePerson(at: At, by: (k: Key) => string): Promise<void> {
   let since = Date.now();
   const { id } = JSON.parse(await at("Slate asks its person", "/laye/asked", by(slate), 200, quiz("Which colour?")));
   await onTheWatch("the question", since, (list) => waiting(list).includes("Which colour?"));
-  await soon("it is on the phone with its options", () => heard.some((one) => one.method === "Ask" && one.body.includes("blue")));
-  if (heard.slice(0, 3).map((one) => one.method).join() !== "Start,Feed,Ask") throw new Error(`the phone was asked ${heard.map((one) => one.method)}`);
+  // 「[Fable 5.2] Of what the phone was asked, a question's is ActivityService's: what agents say to each other is on it beside.」
+  const asked = () => heard.filter((one) => one.service === ACTIVITY);
+  await soon("it is on the phone with its options", () => asked().some((one) => one.method === "Ask" && one.body.includes("blue")));
+  if (asked().slice(0, 3).map((one) => one.method).join() !== "Start,Feed,Ask") throw new Error(`the phone was asked ${asked().map((one) => one.method)}`);
   if (heard.some((one) => one.by !== itself.did)) throw new Error("the phone was asked by another than this laye");
   if ((await became(id)).state !== "waiting") throw new Error("nobody answered it yet");
   since = Date.now();
   pressed = "blue";
   await soon("the answer pressed on the phone", async () => (await became(id)).answers?.["Which colour?"] === "blue");
   await onTheWatch("it waits no more", since, (list) => waiting(list).length === 0, 10_000);
-  const before = heard.length;
+  const before = asked().length;
   await at("what blue allowed was refused after", `/laye/asked/${id}/refused`, by(slate), 200, JSON.stringify({ why: "a safety check" }));
-  await soon("the phone says so", () => heard.slice(before).some((one) => one.body.includes("a safety check")));
+  await soon("the phone says so", () => asked().slice(before).some((one) => one.body.includes("a safety check")));
 
   const next = JSON.parse(await at("Slate asks another", "/laye/asked", by(slate), 200, quiz("Ship it?"))).id;
-  await soon("it is on the phone", () => heard.some((one) => one.method === "Ask" && one.body.includes("Ship it?")));
+  await soon("it is on the phone", () => asked().some((one) => one.method === "Ask" && one.body.includes("Ship it?")));
   await at("its terminal answers first", `/laye/asked/${next}/answered`, by(slate), 200, JSON.stringify({ answers: { "Ship it?": "red" } }));
-  await soon("it leaves the phone", () => heard.at(-1)?.method === "End");
+  await soon("it leaves the phone", () => asked().at(-1)?.method === "End");
   if ((await became(next)).answers["Ship it?"] !== "red") throw new Error("the terminal's answer is not the one kept");
   console.log("a question is asked, shown, answered and taken off the phone by the person's own laye alone");
 }

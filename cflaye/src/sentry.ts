@@ -8,16 +8,16 @@
 // 「[Opus 5.6] as Proxies, which Sentry's wrappers cannot set their context on, so the Rust」
 // Peer is held inside a plain class rather than wrapped itself.」
 
-import { from } from "sacred-error";
-import { durableObject, shown, worker } from "sacred-error/cloudflare";
+import { from, type SacredError } from "sacred-error";
+import { durableObject, Told, worker, type Storing } from "sacred-error/cloudflare";
 import { DurableObject } from "cloudflare:workers";
 // "but these are' layes' what  if laye adds another one"
 // 「[Opus 5.5] What at laye's name is C's, as laye names it once (laye-said at_c, src/lib.rs AtC).」
 // @ts-expect-error 「[Opus 5.5] worker-build's output, made at deploy (wrangler.jsonc build), has no types.」
 import { AtC, Peer as RustPeer } from "../build/index.js";
 import { getActiveSpan } from "@sentry/cloudflare";
-import { administers, whyNot, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, ownFailure, remembersNotHeld, rowAsJson } from "./front";
-import type { Asks, Collected, Row } from "./front";
+import { administers, whyNot, asksItsOwn, itsName, signsInElsewhere, askedBehind, saysWhy, HANDS_ON, KEPT_WHY, WATCH, Watched, atItsName, inTime, inTurn, whoIsAsked, own, Kept, NotHeld, keeps, whoAsks, cAnswered, events, handedOn, handedOnByC, halves, notAnswered, refused, BEHIND, merged, onTheRow, remembersNotHeld, routeOf, rowAsJson } from "./front";
+import type { Asks, Collected, Heard, Row } from "./front";
 
 // "C will still be my C,"
 // "the one of Brandon."
@@ -25,7 +25,7 @@ import type { Asks, Collected, Row } from "./front";
 // 「[Opus 5.6] What one deployment is and another is not: each names itself, and says where it answers」
 // 「[Opus 5.6] and whom it takes, in its own wrangler.jsonc. Nothing of any one of them is in here.」
 type Env = {
-  PEER: DurableObjectNamespace;
+  PEER: DurableObjectNamespace<HeldPeer>;
   NAME: string;
   LAYE?: string;
   ADMITTERS?: string;
@@ -62,31 +62,115 @@ function sentAs(dsn: string | undefined, key: string): string | undefined {
   return at.href;
 }
 
+// "make it structurally impossible, to drop this shit."
+// "it means everything should be inspectable, the thing should not be a black box,"
+// 「[Opus 5.6] What is thrown here, as an Error of this laye's: at the line it was thrown from.」
+function thrown(name: string, title: string, why: unknown): SacredError {
+  const threw = why instanceof Error ? why : undefined;
+  return from(name).make({ severity: "error", context: { surface: name }, title, why: String(why), js_stack: threw?.stack });
+}
+
+type Tells = (error: SacredError) => void;
+
+const failed = (error: SacredError) => Response.json(error, { status: 500 });
+
+// 「[Opus 5.6] Where C's Rust is told whether what its Worker asked answers. Only its own Worker reaches it, by reached.」
+const OF_ITSELF = "/of-itself/reached";
+
+// 「[Opus 5.6] Where C keeps what broke the last time it woke and broke.」
+const BROKE_ON = "broke-on";
+
+// 「[Opus 5.6] How long after C did not do all it woke for it wakes again, in ms.」
+const WOKEN_AGAIN = 600_000;
+
 class HeldPeer extends DurableObject<Env> {
-  private peer: { fetch(request: Request): Promise<Response>; alarm(): Promise<unknown> };
-  // 「[Opus 5.5] C, as the layer that receives what its peer answered (src/said.rs C).」
-  private here: ReturnType<typeof from>;
+  private peer: { fetch(request: Request): Promise<Response>; alarm(): Promise<Response> };
+  // 「[Opus 5.6] This laye's Errors, kept until the node or Sentry has each.」
+  private told: Told;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.peer = new RustPeer(ctx, env);
-    this.here = from(env.NAME);
+    this.told = new Told(ctx.storage, reporting(env));
+    AtC.taken_by(() => this.tells());
   }
 
   // "Errors are sacred. Never collapsed, dropped, swallowed or suppressed."
   // 「[Opus 5.5] What is C's own failure is reported, whole, as the asker is answered it.」
   async fetch(request: Request): Promise<Response> {
-    const answered = await this.peer.fetch(request);
-    const own = await ownFailure(answered);
-    if (own !== null) shown(this.here.receive(`${this.env.NAME}'s peer`, own));
-    return answered;
+    const { pathname } = new URL(request.url);
+    try {
+      if (pathname === OF_ITSELF) return Response.json(from(this.env.NAME).make({ severity: "warn", context: { surface: this.env.NAME }, title: "nobody asks this from outside", why: "" }), { status: 404 });
+      return await this.peer.fetch(request);
+    } catch (why) {
+      const error = thrown(this.env.NAME, `${this.env.NAME} did not answer ${routeOf(pathname)}`, why);
+      this.tells([error]);
+      return failed(error);
+    } finally {
+      this.tells();
+    }
+  }
+
+  // 「[Opus 5.6] Asked by this Worker alone: no request from outside reaches what is not fetch.」
+  async tell(errors: string[]): Promise<void> {
+    await this.told.tell(errors.map((error) => from(this.env.NAME).receive(this.env.NAME, error)));
+  }
+
+  // "connectivity is state btw."
+  // 「[Opus 5.6] Whether what the Worker asked answers: the id of the Error it is while it does not.」
+  async reached(what: string, why: string | null): Promise<string | null> {
+    const said = new Request(`https://c${OF_ITSELF}`, { method: "POST", body: JSON.stringify({ what, why }) });
+    try {
+      const kept = await this.peer.fetch(said);
+      if (!kept.ok) throw new Error(await kept.text());
+      return (await kept.json<{ id: string | null }>()).id;
+    } finally {
+      this.tells();
+    }
+  }
+
+  async errors(): Promise<Awaited<ReturnType<Told["standing"]>>> {
+    return this.told.standing();
+  }
+
+  // 「[Opus 5.6] What the Rust let go of (src/told.rs), and what was thrown here. Nobody waits for it to leave.」
+  private tells(thrown: SacredError[] = []) {
+    const gone = [...AtC.let_go(), ...thrown.map((error) => JSON.stringify(error))];
+    if (gone.length > 0) this.ctx.waitUntil(this.tell(gone));
   }
 
   // "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
-  // 「[Opus 5.6] C wakes to take out what is over (src/kept.rs). What fails is thrown on: it is」
-  // 「[Opus 5.6] reported, and Cloudflare wakes C for it again.」
+  // 「[Opus 5.6] C wakes to take out what is over (src/kept.rs), and for the Errors nobody has yet. Cloudflare wakes」
+  // 「[Opus 5.6] it again for an alarm that threw six times, and then no more: what failed is told, and C asks itself.」
   async alarm(): Promise<void> {
-    await this.peer.alarm();
+    let did = false;
+    try {
+      did = (await this.peer.alarm()).ok;
+      if ((await this.ctx.storage.get(BROKE_ON)) !== undefined) await this.ctx.storage.delete(BROKE_ON);
+    } catch (why) {
+      await this.lasts(thrown(this.env.NAME, `${this.env.NAME} woke, and did not do all it woke for`, why));
+    }
+    if (!did) await this.wakesAgain();
+    this.tells();
+    await this.told.again();
+  }
+
+  // "connectivity is state btw."
+  // 「[Opus 5.6] C wakes for the same again and again: what it breaks on is told once, until it breaks on another.」
+  private async lasts(error: SacredError) {
+    try {
+      if ((await this.ctx.storage.get(BROKE_ON)) === error.why) return;
+      await this.ctx.storage.put(BROKE_ON, error.why);
+    } catch (why) {
+      this.tells([thrown(this.env.NAME, `what ${this.env.NAME} broke on as it woke was not kept`, why)]);
+    }
+    this.tells([error]);
+  }
+
+  private async wakesAgain() {
+    const at = Date.now() + WOKEN_AGAIN;
+    const asked = await this.ctx.storage.getAlarm();
+    if (asked === null || asked > at) await this.ctx.storage.setAlarm(at);
   }
 
   // 「[Opus 5.5] A watch of what waits on a person is a WebSocket C keeps while it sleeps」
@@ -94,14 +178,24 @@ class HeldPeer extends DurableObject<Env> {
   webSocketMessage() {}
 
   webSocketClose(ws: WebSocket, code: number, reason: string) {
-    try {
-      ws.close(code, reason);
-    } catch {
-      // 「[Opus 5.5] Closed already.」
-    }
+    closes(ws, code, reason, (error) => this.tells([error]), this.env.NAME);
   }
 
-  webSocketError() {}
+  // 「[Opus 5.6] Cloudflare calls this for what is no disconnection.」
+  webSocketError(_ws: WebSocket, why: unknown) {
+    this.tells([thrown(this.env.NAME, "a watch broke", why)]);
+  }
+}
+
+// 「[Opus 5.6] Closed from this side too, unless it is already. 1005, 1006 and 1015 say how a socket ended, and may」
+// 「[Opus 5.6] not be sent.」
+function closes(ws: WebSocket, code: number, reason: string, tells: Tells, name: string) {
+  if (ws.readyState === WebSocket.CLOSED) return;
+  try {
+    ws.close([1005, 1006, 1015].includes(code) ? 1000 : code, reason);
+  } catch (why) {
+    tells(thrown(name, "a watch was not closed", why));
+  }
 }
 
 // 「[Opus 5.5] How often a watch says it is still there with nothing new: mycelia takes a」
@@ -113,7 +207,7 @@ const STILL_THERE = 25_000;
 // 「[Opus 5.5] each event what waits on them whole, C's and the laye behind C's, merged.」
 // 「[Opus 5.6] At a person's own laye the watch is held whether or not the laye behind it answers. At C's own」
 // 「[Opus 5.6] name there is none behind it: the laye that holds the person's phone watches there.」
-async function watched(request: Request, asks: Asks[], name: string, stands: "alone" | "before another" | "with another"): Promise<Response> {
+async function watched(request: Request, tells: Tells, asks: Asks[], name: string, stands: "alone" | "before another" | "with another"): Promise<Response> {
   const authorization = request.headers.get("Authorization") || "";
   const open = () => Promise.all(asks.map((ask) => ask(new Request(request.url, { headers: { Upgrade: "websocket", Authorization: authorization } }))));
   let behind: Promise<Response> | null = null;
@@ -145,14 +239,9 @@ async function watched(request: Request, asks: Asks[], name: string, stands: "al
     if (!held) return;
     held = false;
     clearInterval(still);
-    writer.close().catch(() => {});
-    for (const ws of sockets) {
-      try {
-        ws.close(1000, "the watch ended");
-      } catch {
-        // 「[Opus 5.5] Closed already.」
-      }
-    }
+    // 「[Opus 5.6] null: the asker went away, and there is nobody to end it for.」
+    if (writer.desiredSize !== null) writer.close().catch((why: unknown) => tells(thrown(name, "a watch was not ended", why)));
+    for (const ws of sockets) closes(ws, 1000, "the watch ended", tells, name);
   };
 
   sockets.forEach((ws, one) => {
@@ -161,7 +250,7 @@ async function watched(request: Request, asks: Asks[], name: string, stands: "al
         says.atC(one, JSON.parse(String(e.data)));
       } catch (why) {
         // 「[Opus 5.6] What C handed is not what waits: kept as it was, and said.」
-        shown(from(name).receive(`${name}'s watch`, String(why)));
+        tells(thrown(name, `what ${name} said on a watch did not read`, why));
       }
     });
     ws.addEventListener("close", end);
@@ -191,14 +280,18 @@ async function watched(request: Request, asks: Asks[], name: string, stands: "al
             says.fromBehind(JSON.parse(data));
           } catch (why) {
             // 「[Opus 5.6] What the laye behind C said is not what waits: kept as it was, and said.」
-            shown(from(name).receive(`${name}'s watch`, String(why)));
+            tells(thrown(name, `what ${BEHIND} said on a watch did not read`, why));
           }
         }
       }
       // 「[Opus 5.5] The laye behind C ended its watch, as it does after its hour: this one」
       // 「[Opus 5.5] ends too, and mycelia opens both again.」
       end();
-    })().catch(end);
+    })().catch((why: unknown) => {
+      // 「[Opus 5.6] The asker went away: that is how a watch ends, and nothing broke.」
+      if (held) tells(thrown(name, `the watch at ${BEHIND} broke off`, why));
+      end();
+    });
   }
 
   return new Response(readable, {
@@ -214,16 +307,85 @@ const notHeld = new NotHeld();
 // 「[Opus 5.5] What C answered the same ask, for this isolate (src/front.js Kept).」
 let kept: Kept | null = null;
 const keptBy = (env: Env): Kept =>
-  (kept ??= new Kept(Date.now, typeof caches === "undefined" ? null : caches.default, (why) => shown(from(env.NAME).receive(`${env.NAME}'s kept answers`, String(why)))));
+  (kept ??= new Kept(Date.now, typeof caches === "undefined" ? null : caches.default, (why) => {
+    gone.push(JSON.stringify(thrown(env.NAME, `what ${env.NAME} answered was not kept to answer again`, why)));
+  }));
+
+// 「[Opus 5.6] What is let go of beside any one request, for this isolate: it goes with the next that ends.」
+const gone: string[] = [];
+
+const itself = (env: Env) => env.PEER.get(env.PEER.idFromName(env.NAME));
+
+// 「[Opus 5.6] A Worker keeps nothing: its Errors are its Durable Object's to keep and send. Where that takes none,」
+// 「[Opus 5.6] they are sent from here, and said in the log.」
+async function handsOver(env: Env, errors: string[]): Promise<void> {
+  try {
+    await itself(env).tell(errors);
+  } catch (why) {
+    const all = [thrown(env.NAME, `${env.NAME} took no Errors of its Worker`, why), ...errors.map((error) => from(env.NAME).receive(env.NAME, error))];
+    await new Told(NOWHERE, reporting(env)).tell(all);
+  }
+}
+
+const NOWHERE: Storing = {
+  get: async () => undefined,
+  put: async () => Promise.reject(new Error("a Worker has no storage")),
+  delete: async () => false,
+  list: async () => new Map(),
+  getAlarm: async () => null,
+  setAlarm: async () => {},
+};
+
+// "connectivity is state btw."
+// 「[Opus 5.6] Whether the laye behind answers, as this isolate last heard it. This laye's Durable Object holds it」
+// 「[Opus 5.6] (src/told.rs Standings), and is told as it changes, and each minute while it is down.」
+const heardOf = new Map<string, { why: string | null; id: string | undefined; at: number }>();
+const SAID_AGAIN = 60_000;
+// 「[Opus 5.6] That it answers is said again too: another isolate may have said since that it does not.」
+const ANSWERS_AGAIN = 600_000;
+
+function hears(env: Env, what: string, tells: Tells, waits: (on: Promise<unknown>) => void): Heard {
+  const says = async (why: string | null): Promise<string | undefined> => {
+    try {
+      const id = (await itself(env).reached(what, why)) ?? undefined;
+      heardOf.set(what, { why, id, at: Date.now() });
+      return id;
+    } catch (unheard) {
+      const error = thrown(env.NAME, `whether ${what} answers was not kept`, `${unheard}${why ? `, and it does not: ${why}` : ""}`);
+      tells(error);
+      return error.id;
+    }
+  };
+  return async (why) => {
+    const was = heardOf.get(what);
+    if (was && was.why === why && Date.now() - was.at < (why === null ? ANSWERS_AGAIN : SAID_AGAIN)) return was.id;
+    if (why !== null) return says(why);
+    heardOf.set(what, { why, id: undefined, at: Date.now() });
+    waits(says(null));
+    return undefined;
+  };
+}
 
 // 「[Opus 5.5] Who signed an ask, by the origins C's Durable Object takes signatures for.」
 const signerOf = (env: Env) => (authorization: string): string | null => AtC.signer(authorization, env.LAYE || "", env.SIGNED_AT_TOO || "") ?? null;
 
 export default worker(reporting, {
-  async fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    AtC.named_as(env.NAME);
+    const waits = (on: Promise<unknown>) => ctx.waitUntil(on);
+    const tells: Tells = (error) => waits(handsOver(env, [JSON.stringify(error)]));
     // "stop writing loglines for banale things"
     // 「[Opus 5.5] No line from here: what C fails at reaches the node, and Sentry, whole.」
-    return answer(request, env);
+    try {
+      return await answer(request, env, tells, hears(env, env.LAYE || BEHIND, tells, waits));
+    } catch (why) {
+      const error = thrown(env.NAME, `${env.NAME} did not answer ${routeOf(new URL(request.url).pathname)}`, why);
+      tells(error);
+      return failed(error);
+    } finally {
+      const let_go = [...gone.splice(0), ...AtC.let_go()];
+      if (let_go.length > 0) waits(handsOver(env, let_go));
+    }
   },
 });
 
@@ -275,13 +437,17 @@ async function signingIn(request: Request, env: Env, url: URL): Promise<Response
   return null;
 }
 
-async function answer(request: Request, env: Env): Promise<Response> {
+async function answer(request: Request, env: Env, tells: Tells, heard: Heard): Promise<Response> {
   const kept = keptBy(env);
   const url = new URL(request.url);
   // "ok, so i want C to be the one"
   // 「[Fable 5.2] At laye's own name C stands in front: what it does not answer itself」
   // 「[Fable 5.2] goes on, as it came, to the laye that name's record points at.」
-  const peer = env.PEER.get(env.PEER.idFromName(env.NAME));
+  const peer = itself(env);
+  // "we will never everpay a cent to cloudfront as along as we can do something on our side"
+  // 「[Fable 5.2] A press the service tells of is this laye's own to read and do: no laye behind it is asked」
+  // 「[Fable 5.2] (src/lib.rs told_of_a_press).」
+  if (request.method === "POST" && url.pathname.startsWith("/laye/device/pressed/")) return peer.fetch(request);
   // 「[Opus 5.6] At C's own name too: there it is asked by the CFLaye in front of it (src/front.ts inTurn).」
   const elsewhere = signsInElsewhere(url, request.method, env.OWN_NAME, env.ALSO_NAMED);
   if (elsewhere) return Response.redirect(elsewhere, 302);
@@ -293,8 +459,8 @@ async function answer(request: Request, env: Env): Promise<Response> {
   const signedForIt = () => AtC.signer(request.headers.get("Authorization") ?? "", name ?? "", "") !== undefined;
   const itsOwn = !!env.LAYE && asksItsOwn(url, name, signedForIt, AtC.at_c(request.method, url.pathname));
   if (itsOwn || handedOn(url, env.LAYE)) {
-    const behindIt: Asks = itsOwn ? askedBehind(env.LAYE ?? "", (asked) => fetch(asked)) : (asked) => fetch(asked);
-    const passOn = saysWhy(env.LAYE ?? "", behindIt);
+    const behindIt: Asks = itsOwn ? askedBehind(env.LAYE ?? "", (asked) => fetch(asked), heard) : (asked) => fetch(asked);
+    const passOn = itsOwn ? behindIt : saysWhy(env.LAYE ?? "", behindIt, heard);
     const here: Asks = (asked) => peer.fetch(asked);
     const { NEXT, NEXT_AT } = env;
     const next: Asks | null = NEXT && NEXT_AT ? (asked) => NEXT.fetch(atItsName(asked, NEXT_AT)) : null;
@@ -303,7 +469,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
     const keepsOwn = env.KEEPS_OWN === "yes";
     // "but my messages should be C not lgi"
     // 「[Opus 5.6] What a person's own laye keeps is shown as that laye says it, though it was asked through another.」
-    if (request.method === "GET" && url.pathname === WATCH) return watched(request, each, env.NAME, keepsOwn || next ? "before another" : "with another");
+    if (request.method === "GET" && url.pathname === WATCH) return watched(request, tells, each, env.NAME, keepsOwn || next ? "before another" : "with another");
     // 「[Opus 5.5] The row a session reads its news off: the laye behind C's, with C's.」
     if (rowAsJson(url, request.method)) {
       const key = Kept.key(request, whoAsks(request.headers.get("Authorization"), signerOf(env)), true);
@@ -313,7 +479,11 @@ async function answer(request: Request, env: Env): Promise<Response> {
       const [behind, ...rows] = await Promise.all([inTime((signal) => behindIt(new Request(asIt, { signal }))), ...each.map((one) => one(request.clone()))]);
       const left = rows.filter((row) => row.ok && !row.headers.has(HANDS_ON));
       if (left.length === 0) return saysWhy(env.LAYE ?? "", async () => behind)(asIt);
-      let row = behind.ok ? await behind.json<Row>().catch(() => null) : null;
+      const unread = (why: unknown) => {
+        tells(thrown(env.NAME, `the row at ${BEHIND} did not read`, why));
+        return null;
+      };
+      let row = behind.ok ? await behind.json<Row>().catch(unread) : null;
       for (const one of left) row = onTheRow(row, await one.json<Row>());
       return kept.keep(key, Response.json(behind.ok ? row : { ...row, not_answered: [await whyNot(BEHIND, behind)] }));
     }
@@ -349,10 +519,11 @@ async function answer(request: Request, env: Env): Promise<Response> {
   }
   if (url.pathname === "/health") {
     const said = await (await peer.fetch("https://c/peer")).json();
-    return Response.json({ [env.NAME]: "up", peer: said });
+    // "nothing you create is a black box"
+    return Response.json({ [env.NAME]: "up", peer: said, errors: await peer.errors() });
   }
   if (request.method === "GET" && url.pathname === WATCH && request.headers.get("Upgrade") !== "websocket") {
-    return watched(request, [(asked) => peer.fetch(asked)], env.NAME, "alone");
+    return watched(request, tells, [(asked) => peer.fetch(asked)], env.NAME, "alone");
   }
   // "c should not care about a bad sender"
   // 「[Opus 5.5] At C's own name too, the same ask is one ask of C's Durable Object.」

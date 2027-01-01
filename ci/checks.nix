@@ -56,6 +56,16 @@ in
             echo "$PWD/nats-server-v2.14.6-linux-amd64" >> "$GITHUB_PATH"
           '';
         }
+        # "like, i expect laye from now on, to be more communicative about what doesnt work."
+        # 「[Opus 5.6] clippy.toml refuses what loses an error; crates/laye-refuses, among the tests, refuses the rest.」
+        {
+          name = "No error is lost";
+          run = "cargo clippy --locked --workspace";
+        }
+        {
+          name = "No error is lost in the browser";
+          run = "cargo clippy --locked -p laye-p2p --target wasm32-unknown-unknown";
+        }
         {
           name = "Every crate's tests";
           run = "cargo test --workspace";

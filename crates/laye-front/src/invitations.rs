@@ -6,6 +6,7 @@
 // "my did is one of the did's that is allowed to hold authority over invites, because its like part of laye deployment code. which is a different repo from the public laye repo"
 // "for inviting someone, the user story already exists in a way"
 
+use laye_said::{Refusable, Result, broke};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -109,8 +110,9 @@ impl Invitation {
 
     /// 「[Fable 5.2] How many more may claim the link. A kicked one's seat stays taken.」
     pub fn seats_left(&self) -> u32 {
-        let taken = u32::try_from(self.claimed.len()).unwrap_or(u32::MAX);
-        self.seats.unwrap_or(0).saturating_sub(taken)
+        self.claimed
+            .iter()
+            .fold(self.seats.unwrap_or(0), |left, _| left.saturating_sub(1))
     }
 
     /// 「[Fable 5.2] Whether this invitation still lets this account be in: the one it」
@@ -159,15 +161,15 @@ pub(crate) struct Invitations {
 }
 
 impl Invitations {
-    pub(crate) fn load(at: &Path) -> Result<Self, String> {
+    pub(crate) fn load(at: &Path) -> Result<Self> {
         let held = match std::fs::read_to_string(at) {
             Ok(text) => text
                 .lines()
                 .filter(|l| !l.trim().is_empty())
-                .map(|l| serde_json::from_str(l).map_err(|e| format!("{}: {e}", at.display())))
-                .collect::<Result<Vec<_>, _>>()?,
+                .map(|l| serde_json::from_str(l).map_err(|e| broke(format!("{}: {e}", at.display()))))
+                .collect::<Result<Vec<_>>>()?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(format!("{}: {e}", at.display())),
+            Err(e) => return Err(broke(format!("{}: {e}", at.display()))),
         };
         Ok(Self {
             at: at.to_path_buf(),
@@ -175,27 +177,28 @@ impl Invitations {
         })
     }
 
-    fn save(&self, all: &[Invitation]) -> Result<(), String> {
+    fn save(&self, all: &[Invitation]) -> Result<()> {
         let mut text = String::new();
         for inv in all {
-            text.push_str(&serde_json::to_string(inv).map_err(|e| e.to_string())?);
+            text.push_str(&serde_json::to_string(inv).map_err(|e| broke(e.to_string()))?);
             text.push('\n');
         }
         let mut beside = self.at.as_os_str().to_owned();
         beside.push(".new");
-        std::fs::write(&beside, text).map_err(|e| format!("{}: {e}", self.at.display()))?;
-        std::fs::rename(&beside, &self.at).map_err(|e| format!("{}: {e}", self.at.display()))
+        std::fs::write(&beside, text).map_err(|e| broke(format!("{}: {e}", self.at.display())))?;
+        std::fs::rename(&beside, &self.at).map_err(|e| broke(format!("{}: {e}", self.at.display())))
     }
 
     /// Changes all that is held, and keeps it, or leaves it as it was.
     fn change<T>(
         &self,
-        f: impl FnOnce(&mut Vec<Invitation>) -> Result<T, String>,
-    ) -> Result<T, String> {
+        f: impl FnOnce(&mut Vec<Invitation>) -> Result<T>,
+    ) -> Refusable<T> {
         let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
         let mut next = held.clone();
-        let out = f(&mut next)?;
-        self.save(&next)?;
+        let out = f(&mut next).map_err(|why| (400, why))?;
+        // 「[Opus 5.6] Not kept is laye's own, and not how it was asked.」
+        self.save(&next).map_err(|why| (500, why))?;
         *held = next;
         Ok(out)
     }
@@ -220,22 +223,20 @@ impl Invitations {
         seats: Option<u32>,
         email: Option<String>,
         now: u64,
-    ) -> Result<Invitation, String> {
+    ) -> Refusable<Invitation> {
         // "invitation link with max x who can claim"
         // 「[Fable 5.2] An invitation names the accounts it lets in, or is a link with seats.」
         let say = laye_said::governance::say;
         match seats {
-            Some(0) => return Err(say("a-link-has-at-least-one-seat", &[])),
-            Some(_) if !accounts.is_empty() => return Err(say("a-link-names-no-accounts", &[])),
+            Some(0) => return Err((400, broke(say("a-link-has-at-least-one-seat", &[])))),
+            Some(_) if !accounts.is_empty() => return Err((400, broke(say("a-link-names-no-accounts", &[])))),
             Some(_) => {}
             None if accounts.is_empty()
                 || accounts
                     .iter()
                     .any(|a| a.provider.is_empty() || a.account.is_empty()) =>
             {
-                return Err(
-                    "an invitation names at least one provider and the account there".into(),
-                );
+                return Err((400, broke("an invitation names at least one provider and the account there")));
             }
             None => {}
         }
@@ -246,7 +247,7 @@ impl Invitations {
             .as_deref()
             .is_some_and(|e| !e.contains('@') || e.chars().any(char::is_whitespace))
         {
-            return Err("email is the invited person's e-mail address".into());
+            return Err((400, broke("email is the invited person's e-mail address")));
         }
         let linked = seats.is_some();
         let mut inv = Invitation {
@@ -288,22 +289,22 @@ impl Invitations {
         id: &str,
         account: Option<&str>,
         now: u64,
-    ) -> Result<Invitation, String> {
+    ) -> Refusable<Invitation> {
         let say = laye_said::governance::say;
         self.change(|all| {
             let inv = all
                 .iter_mut()
                 .find(|i| i.id == id)
-                .ok_or_else(|| format!("laye holds no invitation {id}"))?;
+                .ok_or_else(|| broke(format!("laye holds no invitation {id}")))?;
             if let Some(account) = account {
                 let named = [("account", account), ("id", id)];
                 let seat = inv
                     .claimed
                     .iter_mut()
                     .find(|c| c.account == account)
-                    .ok_or_else(|| say("claimed-no-seat-of-invitation", &named))?;
+                    .ok_or_else(|| broke(say("claimed-no-seat-of-invitation", &named)))?;
                 if seat.kicked_at.is_some() {
-                    return Err(say("is-kicked-from-invitation-already", &named));
+                    return Err(broke(say("is-kicked-from-invitation-already", &named)));
                 }
                 seat.kicked_at = Some(now);
                 return Ok(inv.clone());
@@ -311,7 +312,7 @@ impl Invitations {
             match inv.state(now) {
                 "open" | "full" | "expired" if inv.claimed.is_empty() => inv.cancelled_at = Some(now),
                 "open" | "full" | "claimed" | "accepted" => inv.kicked_at = Some(now),
-                state => return Err(format!("invitation {id} is {state} already")),
+                state => return Err(broke(format!("invitation {id} is {state} already"))),
             }
             Ok(inv.clone())
         })
@@ -327,7 +328,7 @@ impl Invitations {
         vouched: &[&SignedBinding],
         code: Option<&str>,
         now: u64,
-    ) -> Result<Admitted, String> {
+    ) -> Result<Admitted> {
         let say = laye_said::governance::say;
         self.change(|all| {
             for inv in all.iter_mut() {
@@ -389,6 +390,7 @@ impl Invitations {
             });
             Ok(Admitted::In(account))
         })
+        .map_err(|(_, why)| why)
     }
 }
 
@@ -417,6 +419,16 @@ mod tests {
             signature: Vec::new(),
             signer_pubkey: [0; 32],
         }
+    }
+
+    // "make it structurally impossible, to drop this shit."
+    #[test]
+    fn what_laye_could_not_keep_is_its_own_and_not_how_it_was_asked() {
+        let none = held("nowhere");
+        let (asked, _) = none.invite("root", Vec::new(), Some(0), None, 1).expect_err("a link without a seat");
+        let gone = Invitations { at: std::env::temp_dir().join("no-such-place/at-all"), held: Default::default() };
+        let (ours, _) = gone.invite("root", Vec::new(), Some(1), None, 1).expect_err("nothing was kept");
+        assert_eq!((asked, ours), (400, 500));
     }
 
     // "It expires after a week. Always a week."

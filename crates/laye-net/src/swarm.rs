@@ -36,11 +36,14 @@ pub(crate) enum Cmd {
     Unsubscribe(Topic),
 }
 
+/// 「[Opus 5.6] A swarm, and what did not go as it should while it still began.」
+pub(crate) type Begun = (Swarm<LayeBehaviour>, Option<NetError>);
+
 pub(crate) fn build_swarm(
     keypair: libp2p::identity::Keypair,
     identify_protocol: String,
     listening: bool,
-) -> Result<Swarm<LayeBehaviour>, NetError> {
+) -> Result<Begun, NetError> {
     let behaviour = build_behaviour(&keypair, identify_protocol, listening)?;
     build_swarm_with_transport(keypair, behaviour)
 }
@@ -138,7 +141,7 @@ fn build_behaviour(
 fn build_swarm_with_transport(
     keypair: libp2p::identity::Keypair,
     behaviour: LayeBehaviour,
-) -> Result<Swarm<LayeBehaviour>, NetError> {
+) -> Result<Begun, NetError> {
     let noise = libp2p::noise::Config::new(&keypair).map_err(|e| NetError::ProviderInternal {
         reason: format!("noise config from keypair: {e}"),
     })?;
@@ -162,14 +165,14 @@ fn build_swarm_with_transport(
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
         .with_connection_timeout(Duration::from_secs(60))
         .build();
-    Ok(swarm)
+    Ok((swarm, None))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn build_swarm_with_transport(
     keypair: libp2p::identity::Keypair,
     behaviour: LayeBehaviour,
-) -> Result<Swarm<LayeBehaviour>, NetError> {
+) -> Result<Begun, NetError> {
     let noise = libp2p::noise::Config::new(&keypair).map_err(|e| NetError::ProviderInternal {
         reason: format!("noise config from keypair: {e}"),
     })?;
@@ -179,13 +182,18 @@ fn build_swarm_with_transport(
     // sandbox) resolves with hickory's own, and its hosts file, rather than
     // not starting at all.
     let tcp = || libp2p::tcp::tokio::Transport::new(libp2p::tcp::Config::default());
-    let named = libp2p::dns::tokio::Transport::system(tcp()).unwrap_or_else(|_| {
-        libp2p::dns::tokio::Transport::custom(
-            tcp(),
-            libp2p::dns::ResolverConfig::default(),
-            libp2p::dns::ResolverOpts::default(),
-        )
-    });
+    let (named, unnamed) = match libp2p::dns::tokio::Transport::system(tcp()) {
+        Ok(named) => (named, None),
+        Err(e) => {
+            let own = libp2p::dns::tokio::Transport::custom(
+                tcp(),
+                libp2p::dns::ResolverConfig::default(),
+                libp2p::dns::ResolverOpts::default(),
+            );
+            let reason = format!("this host names no resolver, and names are resolved with the built-in one: {e}");
+            (own, Some(NetError::ProviderInternal { reason }))
+        }
+    };
     let swarm = SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_other_transport(move |_key| {
@@ -203,7 +211,7 @@ fn build_swarm_with_transport(
         })?
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
         .build();
-    Ok(swarm)
+    Ok((swarm, unnamed))
 }
 
 pub(crate) async fn drive_swarm(
@@ -546,13 +554,14 @@ fn handle_swarm_event(event: SwarmEvent<LayeBehaviourEvent>, events: &Arc<Mutex<
 /// The did:key a peer id names. An ed25519 peer id carries its public key
 /// inline (an identity multihash), so the key is read out of it, not looked up.
 pub(crate) fn did_of(peer: &libp2p::PeerId) -> Option<String> {
-    let multihash = libp2p::multihash::Multihash::<64>::from_bytes(&peer.to_bytes()).ok()?;
+    let multihash: &libp2p::multihash::Multihash<64> = peer.as_ref();
     if multihash.code() != 0 {
         return None;
     }
-    let public = libp2p::identity::PublicKey::try_decode_protobuf(multihash.digest()).ok()?;
-    let ed25519 = public.try_into_ed25519().ok()?;
-    Some(laye_me::didkey::encode(&ed25519.to_bytes()))
+    // 「[Opus 5.6] The key as libp2p writes it in protobuf: type 1, ed25519, and its 32 bytes. Any other is none.」
+    let key = multihash.digest().strip_prefix(&[8, 1, 18, 32])?;
+    let key = key.first_chunk::<32>().filter(|_| key.len() == 32)?;
+    Some(laye_me::didkey::encode(key))
 }
 
 /// Walks the error chain via `std::error::Error::source()`, extracting
@@ -593,12 +602,12 @@ fn now_ms() -> u64 {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::disallowed_methods, reason = "a clock set before 1970 is at 0")]
 fn now_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .map_or(0, |since| since.as_millis() as u64)
 }
 
 #[cfg(test)]

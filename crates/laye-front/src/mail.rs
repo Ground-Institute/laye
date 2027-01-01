@@ -5,8 +5,9 @@
 // "A mail actually goes out to both me and my friend"
 // "the MAIL ROOT received has a button for cancelling the invitation"
 
+use laye_said::{Result, broke};
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{Full};
 use hyper::Request;
 
 use crate::invitations::Invitation;
@@ -97,7 +98,7 @@ pub(crate) fn invited(inv: &Invitation, laye: &str) -> Option<serde_json::Value>
 
 /// QNTX mails the invitation, asked by laye signing as itself. Err is why it
 /// did not.
-pub(crate) async fn send(inner: &Inner, asked: serde_json::Value) -> Result<(), String> {
+pub(crate) async fn send(inner: &Inner, asked: serde_json::Value) -> Result<()> {
     let now = crate::now();
     let signed = jwt::sign(
         &inner.key,
@@ -112,27 +113,18 @@ pub(crate) async fn send(inner: &Inner, asked: serde_json::Value) -> Result<(), 
             ..Default::default()
         },
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| broke(format!("the ask of a mail was not signed: {e}")))?;
     let req = Request::post(format!("{}{INVITED}", inner.config.qntx))
         .header(hyper::header::AUTHORIZATION, format!("Signed {signed}"))
         .header(hyper::header::CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(asked.to_string())))
-        .map_err(|e| e.to_string())?;
-    let resp = inner
-        .client
-        .request(req)
-        .await
-        .map_err(|e| format!("QNTX did not answer: {e}"))?;
+        .map_err(|e| broke(e.to_string()))?;
+    let resp = inner.ask_qntx(&inner.client, req).await?;
     let status = resp.status();
-    let said = resp
-        .into_body()
-        .collect()
-        .await
-        .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
-        .unwrap_or_default();
+    let said = crate::words_of(resp).await;
     if status.is_success() {
         Ok(())
     } else {
-        Err(format!("QNTX answered {status}: {said}"))
+        Err(broke(format!("QNTX answered {status}: {said}")))
     }
 }

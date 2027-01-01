@@ -10,6 +10,7 @@
 // 「[Opus 5.6] a2a-lf's Part has A2A's own mediaType beside metadata, which the A2UI SDK」
 // 「[Opus 5.6] sets to the same (python/a2ui_a2a/src/a2ui/a2a/_compat.py make_data_part).」
 
+use crate::{Result, broke};
 use serde_json::Value;
 
 /// 「[Opus 5.6] The MIME type of a part that carries A2UI v1.0 messages.」
@@ -23,21 +24,21 @@ pub fn is_a2ui(part: &Value) -> bool {
 
 /// 「[Opus 5.6] Every A2UI message among `parts`, in the order said; or why what a part」
 /// 「[Opus 5.6] says is A2UI is no list of A2UI messages, by the part's place among them.」
-pub fn messages_of(parts: &[Value]) -> Result<Vec<Value>, String> {
+pub fn messages_of(parts: &[Value]) -> Result<Vec<Value>> {
     let mut messages = Vec::new();
     for (at, part) in parts.iter().enumerate() {
         if !is_a2ui(part) {
             continue;
         }
         let Some(said) = part.get("data").and_then(Value::as_array) else {
-            return Err(format!(
+            return Err(broke(format!(
                 "A2UI data is a list of A2UI messages, and part {at}'s is not"
-            ));
+            )));
         };
         if let Some(i) = said.iter().position(|m| !m.is_object()) {
-            return Err(format!(
+            return Err(broke(format!(
                 "A2UI data is a list of A2UI messages, and part {at}'s message {i} is no object"
-            ));
+            )));
         }
         messages.extend(said.iter().cloned());
     }

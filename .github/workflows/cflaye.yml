@@ -72,6 +72,11 @@
           "working-directory": "cflaye"
         },
         {
+          "name": "what stands beside the Rust loses no error",
+          "run": "bun test src/loses-no-error.test.ts",
+          "working-directory": "cflaye"
+        },
+        {
           "name": "its TypeScript is typed",
           "run": "npx tsc -p .",
           "working-directory": "cflaye"
@@ -84,6 +89,11 @@
         {
           "name": "with nothing behind it, it holds what is said",
           "run": "timeout 600 bun ci/alone.ts",
+          "working-directory": "cflaye"
+        },
+        {
+          "name": "an Error nobody takes waits, and arrives under the id it was shown by",
+          "run": "timeout 300 bun ci/told.ts",
           "working-directory": "cflaye"
         },
         {

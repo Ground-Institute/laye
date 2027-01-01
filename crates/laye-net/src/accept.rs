@@ -26,19 +26,23 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{MessageEvent, WebSocket};
 
+use crate::NetError;
+
 /// Where a host hands in the WebSockets it took. Each is one connection.
 #[derive(Clone)]
 pub struct Accepting(mpsc::UnboundedSender<Accepted>);
 
 impl Accepting {
-    /// Hand in a WebSocket before the host accepts it. False when the peer is
-    /// gone.
+    /// 「[Opus 5.6] Hand in a WebSocket before the host accepts it. It is not taken when the」
+    /// 「[Opus 5.6] peer is gone, or when the socket takes no listener: no byte would come.」
     ///
     /// A message that arrives with no listener on the socket is dropped, and
     /// the first bytes a dialer sends come at once, so the socket is listened
     /// to here, before it is accepted, and not when the swarm reaches it.
-    pub fn accept(&self, socket: WebSocket) -> bool {
-        self.0.unbounded_send(Accepted::new(socket)).is_ok()
+    pub fn accept(&self, socket: WebSocket) -> Result<(), NetError> {
+        self.0
+            .unbounded_send(Accepted::new(socket)?)
+            .map_err(|e| NetError::ProviderInternal { reason: format!("the peer is gone: {e}") })
     }
 }
 
@@ -145,7 +149,7 @@ struct Inner {
 }
 
 impl Accepted {
-    fn new(socket: WebSocket) -> Self {
+    fn new(socket: WebSocket) -> Result<Self, NetError> {
         // A binary frame arrives as whatever binaryType says; only an
         // ArrayBuffer reads as bytes. Nothing else read as bytes reads as 0.
         socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
@@ -171,20 +175,16 @@ impl Accepted {
                 waker.wake();
             }
         });
-        // A socket that takes no listener is one no byte comes through, so
-        // the connection is closed from the start.
-        let listened = socket
+        socket
             .add_event_listener_with_callback("message", on_message.as_ref().unchecked_ref())
             .and_then(|()| {
                 socket.add_event_listener_with_callback("close", on_close.as_ref().unchecked_ref())
             })
             .and_then(|()| {
                 socket.add_event_listener_with_callback("error", on_close.as_ref().unchecked_ref())
-            });
-        if listened.is_err() {
-            *closed.lock().unwrap_or_else(|p| p.into_inner()) = true;
-        }
-        Self {
+            })
+            .map_err(|e| NetError::ProviderInternal { reason: format!("the socket takes no listener: {e:?}") })?;
+        Ok(Self {
             inner: SendWrapper::new(Inner {
                 socket,
                 read,
@@ -193,7 +193,7 @@ impl Accepted {
                 _on_message: on_message,
                 _on_close: on_close,
             }),
-        }
+        })
     }
 }
 

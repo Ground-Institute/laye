@@ -8,6 +8,8 @@
 // 「[Opus 5.6] What an agent or a person said is never inside a control, so it reaches the agent」
 // 「[Opus 5.6] whatever a control is changed to, or taken out.」
 
+use crate::broke;
+use crate::Result;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -24,7 +26,7 @@ const WRITTEN: [(&str, &str); 5] = [
 
 type Controls = HashMap<String, String>;
 
-static CONTROLS: LazyLock<Result<Controls, String>> = LazyLock::new(|| read(&WRITTEN));
+static CONTROLS: LazyLock<Result<Controls>> = LazyLock::new(|| read(&WRITTEN));
 
 /// 「[Opus 5.6] What the control called `name` says, each `${key}` in it the value given with that」
 /// 「[Opus 5.6] key. One that was taken out says nothing. Where the pbt does not read, that is what」
@@ -35,7 +37,7 @@ pub fn say(name: &str, values: &[(&str, &str)]) -> String {
             .get(name)
             .map(|msg| filled(msg, values))
             .unwrap_or_default(),
-        Err(why) => why.clone(),
+        Err(why) => why.title().to_string(),
     }
 }
 
@@ -69,7 +71,7 @@ fn filled(msg: &str, values: &[(&str, &str)]) -> String {
     out
 }
 
-fn read(files: &[(&str, &str)]) -> Result<Controls, String> {
+fn read(files: &[(&str, &str)]) -> Result<Controls> {
     let mut all = Controls::new();
     for (file, text) in files {
         let mut reader = Reader {
@@ -96,10 +98,10 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn wrong(&self, what: &str) -> String {
+    fn wrong(&self, what: &str) -> sacred_error::Error {
         let read = self.text.len() - self.rest.len();
         let line = 1 + self.text.bytes().take(read).filter(|b| *b == b'\n').count();
-        format!("governance/{}:{line}: {what}", self.file)
+        broke(format!("governance/{}:{line}: {what}", self.file))
     }
 
     fn between(&mut self) {
@@ -133,7 +135,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn value(&mut self) -> Result<String, String> {
+    fn value(&mut self) -> Result<String> {
         self.between();
         for quote in ['"', '`'] {
             if let Some(from) = self.rest.strip_prefix(quote) {
@@ -148,7 +150,7 @@ impl<'a> Reader<'a> {
     }
 
     /// 「[Opus 5.6] The next control, its name and its msg; None at the end of the file.」
-    fn control(&mut self) -> Result<Option<(String, String)>, String> {
+    fn control(&mut self) -> Result<Option<(String, String)>> {
         self.between();
         if self.rest.is_empty() {
             return Ok(None);
@@ -228,7 +230,7 @@ mod tests {
                 "governance/a.pbt:1: a control is what stands here, and this is scope",
             ),
         ] {
-            assert_eq!(read(&[("a.pbt", text)]), Err(why.to_string()));
+            assert_eq!(read(&[("a.pbt", text)]).unwrap_err().title(), why);
         }
     }
 

@@ -8,6 +8,7 @@
 //! 「[Opus 5.5] hands nothing on: what C does not hold it answers with HANDS_ON, and this」
 //! 「[Opus 5.5] laye answers it as it did before.」
 
+use laye_said::{Result, broke};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -32,6 +33,12 @@ pub struct Answered {
 /// 「[Opus 5.5] C, at its own name.」
 pub struct C {
     at: Origin,
+}
+
+impl C {
+    pub(crate) fn reached(&self) -> &laye_said::reached::Reached {
+        &self.at.reached
+    }
 }
 
 /// 「[Opus 5.5] Whether a request is C's to answer first: an admission, a name, what is」
@@ -85,9 +92,9 @@ fn answered_by_c(status: StatusCode) -> bool {
 
 impl C {
     /// 「[Opus 5.5] C at origin, https://c.sbvh.nl.」
-    pub fn new(origin: &str) -> Result<Self, String> {
+    pub fn new(origin: &str) -> Result<Self> {
         if !origin.starts_with("https://") {
-            return Err(format!("C is asked over https, and {origin} is not"));
+            return Err(broke(format!("C is asked over https, and {origin} is not")));
         }
         Ok(Self {
             at: Origin::new(origin)?,
@@ -102,10 +109,10 @@ impl C {
         path_and_query: &str,
         headers: &HeaderMap,
         body: Bytes,
-    ) -> Result<Option<Answered>, String> {
+    ) -> Result<Option<Answered>> {
         tokio::time::timeout(WAIT, self.asked(method, path_and_query, headers, body))
             .await
-            .map_err(|elapsed| format!("{} did not answer: {elapsed}", self.at.host()))?
+            .map_err(|elapsed| self.at.reached.silent(crate::now(), broke(format!("{} did not answer: {elapsed}", self.at.host()))))?
     }
 
     async fn asked(
@@ -114,7 +121,7 @@ impl C {
         path_and_query: &str,
         headers: &HeaderMap,
         body: Bytes,
-    ) -> Result<Option<Answered>, String> {
+    ) -> Result<Option<Answered>> {
         let host = self.at.host();
         let mut req = Request::builder()
             .method(method.clone())
@@ -127,7 +134,7 @@ impl C {
         }
         let req = req
             .body(Full::new(body))
-            .map_err(|e| format!("the request to {host} was not made: {e}"))?;
+            .map_err(|e| broke(format!("the request to {host} was not made: {e}")))?;
         let resp = self.at.ask(req).await?;
         if resp.headers().contains_key(HANDS_ON) {
             return Ok(None);
@@ -136,29 +143,25 @@ impl C {
         let content_type = resp
             .headers()
             .get(hyper::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
+            .and_then(crate::in_words)
             .map(str::to_string);
         let body = resp
             .into_body()
             .collect()
             .await
-            .map_err(|e| format!("{host}'s answer did not arrive: {e}"))?
+            .map_err(|e| broke(format!("{host}'s answer did not arrive: {e}")))?
             .to_bytes();
         if !answered_by_c(status) {
-            return Err(format!(
+            return Err(broke(format!(
                 "{host} failed at it, {status}: {}",
                 String::from_utf8_lossy(&body)
-            ));
+            )));
         }
         Ok(Some(Answered {
             status,
             content_type,
             body,
         }))
-    }
-
-    pub(crate) fn at(&self) -> &Origin {
-        &self.at
     }
 
     /// 「[Opus 5.5] C's origin, as this laye reaches it.」
@@ -175,54 +178,54 @@ impl C {
         did: &str,
         these: &std::collections::BTreeMap<String, String>,
         now: u64,
-    ) -> Result<String, String> {
+    ) -> Result<String> {
         let signed = signed_for(key, did, &self.origin(), now)?;
         let mut headers = HeaderMap::new();
         headers.insert(
             hyper::header::AUTHORIZATION,
             format!("Signed {signed}")
                 .parse()
-                .map_err(|e| format!("the signature is no header: {e}"))?,
+                .map_err(|e| broke(format!("the signature is no header: {e}")))?,
         );
         headers.insert(
             hyper::header::CONTENT_TYPE,
             hyper::header::HeaderValue::from_static("application/json"),
         );
-        let body = serde_json::to_vec(these).map_err(|e| e.to_string())?;
+        let body = serde_json::to_vec(these).map_err(|e| broke(e.to_string()))?;
         self.handed("/laye/kept/import", &headers, body).await
     }
 
     // "and users and login"
     /// 「[Opus 5.6] Says C whose passkeys sign in there, whole: whoever is not said is out. Answered with」
     /// 「[Opus 5.6] C's did:key, whose sessions are taken here from then on.」
-    pub async fn let_in(&self, key: &laye_me::Keypair, did: &str, these: &[u8], now: u64) -> Result<String, String> {
+    pub async fn let_in(&self, key: &laye_me::Keypair, did: &str, these: &[u8], now: u64) -> Result<String> {
         let signed = signed_for(key, did, &self.origin(), now)?;
         let mut headers = HeaderMap::new();
         headers.insert(
             hyper::header::AUTHORIZATION,
             format!("Signed {signed}")
                 .parse()
-                .map_err(|e| format!("the signature is no header: {e}"))?,
+                .map_err(|e| broke(format!("the signature is no header: {e}")))?,
         );
         let said = self.handed("/laye/kept/let-in", &headers, these.to_vec()).await?;
-        let read: serde_json::Value = serde_json::from_str(&said).map_err(|e| format!("C's answer does not read: {e}"))?;
+        let read: serde_json::Value = serde_json::from_str(&said).map_err(|e| broke(format!("C's answer does not read: {e}")))?;
         read.get("signs")
             .and_then(|signs| signs.as_str())
             .map(str::to_string)
-            .ok_or_else(|| format!("C did not say who signs its sessions: {said}"))
+            .ok_or_else(|| broke(format!("C did not say who signs its sessions: {said}")))
     }
 
-    async fn handed(&self, path: &str, headers: &HeaderMap, body: Vec<u8>) -> Result<String, String> {
+    async fn handed(&self, path: &str, headers: &HeaderMap, body: Vec<u8>) -> Result<String> {
         match self.ask(&Method::POST, path, headers, body.into()).await? {
             Some(answered) if answered.status == StatusCode::OK => {
                 Ok(String::from_utf8_lossy(&answered.body).into_owned())
             }
-            Some(answered) => Err(format!(
+            Some(answered) => Err(broke(format!(
                 "C answered {}: {}",
                 answered.status,
                 String::from_utf8_lossy(&answered.body)
-            )),
-            None => Err("C took none of it: it handed them on".into()),
+            ))),
+            None => Err(broke("C took none of it: it handed them on")),
         }
     }
 
@@ -234,14 +237,14 @@ impl C {
         key: &laye_me::Keypair,
         did: &str,
         now: u64,
-    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+    ) -> Result<std::collections::BTreeMap<String, String>> {
         let signed = signed_for(key, did, &self.origin(), now)?;
         let mut headers = HeaderMap::new();
         headers.insert(
             hyper::header::AUTHORIZATION,
             format!("Signed {signed}")
                 .parse()
-                .map_err(|e| format!("the signature is no header: {e}"))?,
+                .map_err(|e| broke(format!("the signature is no header: {e}")))?,
         );
         match self
             .ask(&Method::POST, "/laye/kept/export", &headers, Bytes::new())
@@ -249,20 +252,20 @@ impl C {
         {
             Some(answered) if answered.status == StatusCode::OK => {
                 serde_json::from_slice(&answered.body)
-                    .map_err(|e| format!("what C handed is not what it admitted: {e}"))
+                    .map_err(|e| broke(format!("what C handed is not what it admitted: {e}")))
             }
-            Some(answered) => Err(format!(
+            Some(answered) => Err(broke(format!(
                 "C answered {}: {}",
                 answered.status,
                 String::from_utf8_lossy(&answered.body)
-            )),
-            None => Err("C handed nothing of what it admitted: it handed the ask on".into()),
+            ))),
+            None => Err(broke("C handed nothing of what it admitted: it handed the ask on")),
         }
     }
 }
 
 /// 「[Opus 5.5] A signature by `key`, as itself, for `origin`, for one request.」
-fn signed_for(key: &laye_me::Keypair, did: &str, origin: &str, now: u64) -> Result<String, String> {
+fn signed_for(key: &laye_me::Keypair, did: &str, origin: &str, now: u64) -> Result<String> {
     let claims = laye_said::jwt::Claims {
         iss: did.to_string(),
         sub: did.to_string(),
@@ -272,7 +275,7 @@ fn signed_for(key: &laye_me::Keypair, did: &str, origin: &str, now: u64) -> Resu
         jti: laye_said::jwt::fresh_jti(),
         ..Default::default()
     };
-    laye_said::jwt::sign(key, &claims).map_err(|e| e.to_string())
+    laye_said::jwt::sign(key, &claims).map_err(|e| broke(e.to_string()))
 }
 
 #[cfg(test)]
@@ -281,9 +284,9 @@ mod tests {
 
     // "laye decides who a person is, by one id"
     #[test]
-    fn what_laye_brings_c_is_signed_as_c_reads_a_signature() -> Result<(), String> {
+    fn what_laye_brings_c_is_signed_as_c_reads_a_signature() -> Result<()> {
         let key = laye_me::fresh();
-        let did = laye_peer::did_of(&key).ok_or("the key has no did")?;
+        let did = laye_peer::did_of(&key)?;
         let now = 1_795_000_000;
         let signed = signed_for(&key, &did, "https://c.sbvh.nl", now)?;
         let claims = laye_said::jwt::signer(&signed, &["https://c.sbvh.nl".to_string()], now)?;

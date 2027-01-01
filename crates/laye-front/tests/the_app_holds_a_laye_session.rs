@@ -13,9 +13,6 @@
 // a real etcd, the `etcd` on PATH or the one $ETCD names.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -26,102 +23,13 @@ use hyper_util::rt::TokioIo;
 use laye_front::passkeys::PasskeysAt;
 use laye_front::{Config, NamesAt};
 use laye_me::Keypair;
-use tokio::net::TcpListener;
 
 const RP: &str = "laye.example";
 const AT_RP: &str = "https://laye.example";
 const AT_L: &str = "https://l.example";
 
-struct Etcd {
-    child: Child,
-    at: String,
-    data: PathBuf,
-}
-
-impl Drop for Etcd {
-    fn drop(&mut self) {
-        if let Err(e) = self.child.kill() {
-            eprintln!("the etcd of this test was not stopped: {e}");
-        }
-        if let Err(e) = self.child.wait() {
-            eprintln!("the etcd of this test did not end: {e}");
-        }
-        if let Err(e) = std::fs::remove_dir_all(&self.data) {
-            eprintln!("{} was not removed: {e}", self.data.display());
-        }
-    }
-}
-
-async fn free_addr() -> SocketAddr {
-    let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    held.local_addr().unwrap()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("laye-passkeys-{name}-{}", std::process::id()));
-    if let Err(e) = std::fs::remove_dir_all(&dir) {
-        assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
-    }
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-async fn etcd(name: &str) -> Etcd {
-    let binary = std::env::var("ETCD").unwrap_or_else(|_| "etcd".into());
-    let client = free_addr().await;
-    let peer = free_addr().await;
-    let data = scratch(&format!("{name}-etcd"));
-    // "Make sure that nothing you create is a black box."
-    // 「[Fable 5.2] What etcd itself said is kept, and said when it never answers: on lq's」
-    // 「[Fable 5.2] build, 2026-12-06, one never answered and nothing said why.」
-    let said = scratch(&format!("{name}-etcd-said")).join("stderr");
-    let child = Command::new(&binary)
-        .args(["--name", "t", "--data-dir"])
-        .arg(&data)
-        .args([
-            "--listen-client-urls",
-            &format!("http://{client}"),
-            "--advertise-client-urls",
-            &format!("http://{client}"),
-            "--listen-peer-urls",
-            &format!("http://{peer}"),
-            "--initial-advertise-peer-urls",
-            &format!("http://{peer}"),
-            "--initial-cluster",
-            &format!("t=http://{peer}"),
-        ])
-        .stdout(Stdio::null())
-        .stderr(std::fs::File::create(&said).unwrap_or_else(|e| panic!("{}: {e}", said.display())))
-        .spawn()
-        .unwrap_or_else(|e| panic!("{binary} did not start; these tests run a real etcd: {e}"));
-    let etcd = Etcd {
-        child,
-        at: format!("http://{client}"),
-        data,
-    };
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if let Ok(answer) = ask(
-            client,
-            "127.0.0.1",
-            "POST",
-            "/v3/kv/range",
-            "",
-            r#"{"key":"AA=="}"#,
-        )
-        .await
-            && answer.status == 200
-        {
-            return etcd;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "etcd at {client} never answered; it said: {}",
-            std::fs::read_to_string(&said).unwrap_or_else(|e| e.to_string())
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
+mod an_etcd;
+use an_etcd::{etcd, free_addr, scratch};
 
 struct Answer {
     status: u16,

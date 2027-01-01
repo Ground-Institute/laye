@@ -139,9 +139,9 @@ impl Id {
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use fmt::Write;
-        let letter = |five: u32| match u8::try_from(five & 31).unwrap_or_default() {
-            n @ 0..26 => char::from(b'a' + n),
-            n => char::from(b'2' + n - 26),
+        let letter = |five: u32| {
+            let [low, ..] = (five & 31).to_le_bytes();
+            char::from(if low < 26 { b'a' + low } else { b'2' + low - 26 })
         };
         f.write_char('b')?;
         let (mut held, mut bits) = (0u32, 0);
@@ -184,11 +184,11 @@ fn bytes(out: &mut Vec<u8>, held: &[u8]) {
 
 /// 「[Opus 5.6] What follows, and how long it is: nothing here is longer than the did:key of an ed25519 key.」
 fn head(out: &mut Vec<u8>, major: u8, len: usize) {
-    match u8::try_from(len) {
-        Ok(short @ 0..24) => out.push(major | short),
-        Ok(long) => out.extend_from_slice(&[major | 24, long]),
+    match len.to_le_bytes() {
+        [short @ 0..24, 0, ..] => out.push(major | short),
+        [long, 0, ..] => out.extend_from_slice(&[major | 24, long]),
         // 「[Opus 5.6] No such did:key: what is written is then no line that anybody signed.」
-        Err(_) => out.push(0xff),
+        _ => out.push(0xff),
     }
 }
 

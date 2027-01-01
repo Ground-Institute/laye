@@ -12,15 +12,16 @@ use std::time::Duration;
 
 use base64::Engine;
 use laye_net::{Accepting, Net, NetEvent, Topic};
+use laye_said::broke;
 use worker::{
-    DurableObject, Env, Request, Response, Result, State, WebSocketPair, console_error,
-    durable_object,
+    DurableObject, Env, Request, Response, Result, State, WebSocketPair, durable_object,
 };
 
 mod kept;
 mod node;
 mod phone;
 mod said;
+mod told;
 
 /// 「[Opus 5.5] The header C answers with when a request at laye's name is not C's to」
 /// 「[Opus 5.5] answer: src/sentry.js hands it on, as it came, to the laye behind C.」
@@ -78,48 +79,46 @@ impl AtC {
     /// 「[Opus 5.5] so the Worker keeps C's answer by who asked (src/front.js whoAsks).」
     pub fn signer(authorization: &str, laye: &str, too: &str) -> Option<String> {
         let token = authorization.strip_prefix("Signed ")?.trim();
-        let now = (js_sys::Date::now() / 1000.0) as u64;
-        laye_said::jwt::signer(token, &signed_at(laye, too), now)
-            .ok()
-            .map(|claims| claims.iss)
+        let now = seconds();
+        laye_said::theirs(laye_said::jwt::signer(token, &signed_at(laye, too), now)).map(|claims| claims.iss)
     }
 
     // "c should not care about a bad sender"
     /// 「[Opus 5.6] Why an answer to a sign-in is none C or the laye behind it began, by its challenge」
     /// 「[Opus 5.6] alone: refused here, C is not woken for it.」
     pub fn no_sign_in(body: &str, origin: &str, of: &str, at: &str, own_name: &str, c_key: &str, behind: &str) -> Option<String> {
-        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let now = seconds();
         let own = match own_of(c_key) {
             Ok(own) => own,
-            Err(why) => return Some(why),
+            Err(why) => return Some(laye_said::Words::of(500, why).says),
         };
         let (at, by) = asked_at(origin, of, at, own_name, &own.did, behind);
-        laye_said::passkeys::is_to_one_begun(body.as_bytes(), &at, &by, now).err()
+        not_theirs(laye_said::passkeys::is_to_one_begun(body.as_bytes(), &at, &by, now))
     }
 
     /// 「[Opus 5.6] A journey from mycelia's door, begun: the cookie that carries it. None for a door laye sends」
     /// 「[Opus 5.6] nobody back to.」
     pub fn journey(door: &str, own_name: &str, c_key: &str) -> Option<String> {
-        let own = own_of(c_key).ok()?;
-        let now = (js_sys::Date::now() / 1000.0) as u64;
-        let ticket = laye_said::door::open(&own.keypair, &doors_of(own_name), door, now).ok()?;
+        let own = laye_said::told(own_of(c_key))?;
+        let now = seconds();
+        let ticket = laye_said::theirs(laye_said::door::open(&own.keypair, &doors_of(own_name), door, now))?;
         Some(laye_said::door::cookie(Some(&ticket)))
     }
 
     /// 「[Opus 5.6] Why a request on the way to being signed in is nobody's, by what it carries alone: a session」
     /// 「[Opus 5.6] or a journey no laye taken here signed. C is not woken for it.」
     pub fn nobodys(path: &str, cookies: &str, ticket: &str, own_name: &str, c_key: &str, behind: &str) -> Option<String> {
-        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let now = seconds();
         let own = match own_of(c_key) {
             Ok(own) => own,
-            Err(why) => return Some(why),
+            Err(why) => return Some(laye_said::Words::of(500, why).says),
         };
         let taken = layes(&own.did, behind);
         if path == "/laye/door/home/result" {
             let to = doors_of(own_name);
-            return laye_said::door::opened(ticket, &laye_said::door::Doors { to: &to, begun_by: &taken }, now).err();
+            return not_theirs(laye_said::door::opened(ticket, &laye_said::door::Doors { to: &to, begun_by: &taken }, now));
         }
-        said::who_in_cookies(cookies, &taken, now).err()
+        not_theirs(said::who_in_cookies(cookies, &taken, now))
     }
 
     /// 「[Opus 5.6] A sign-in begun for the passkeys the browser says are its own. None when it names none:」
@@ -129,11 +128,43 @@ impl AtC {
         if ids.is_empty() {
             return None;
         }
-        let own = own_of(c_key).ok()?;
-        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let own = laye_said::told(own_of(c_key))?;
+        let now = seconds();
         let begun = laye_said::passkeys::begin_for(&ids, &asked_at(origin, of, at, own_name, &own.did, "").0, &own.keypair, now);
         (begun.status == 200).then(|| begun.body.to_string())
     }
+
+    /// 「[Opus 5.6] The Worker is another isolate than its Durable Object may be, and makes Errors too.」
+    pub fn named_as(name: String) {
+        laye_said::named_as(&name);
+    }
+
+    // "make it structurally impossible, to drop this shit."
+    /// 「[Opus 5.6] Each Error let go of here since this was last asked, whole (src/told.rs).」
+    pub fn let_go() -> Vec<String> {
+        told::let_go()
+    }
+
+    /// 「[Opus 5.6] `takes` is called where there are some and no request ends to take them.」
+    pub fn taken_by(takes: js_sys::Function) {
+        told::taken_by(takes);
+    }
+}
+
+fn seconds() -> u64 {
+    (js_sys::Date::now() / 1000.0) as u64
+}
+
+/// 「[Opus 5.6] Why what somebody sent is not taken, in words for them alone.」
+fn not_theirs<T>(read: laye_said::Result<T>) -> Option<String> {
+    read.err().map(|why| laye_said::Words::of(401, why).says)
+}
+
+/// 「[Opus 5.6] What the deployment says of itself as `name`. Unset, as most are somewhere, is none.」
+fn var(env: &Env, name: &str) -> Option<String> {
+    let said = js_sys::Reflect::get(env, &name.into());
+    let said = laye_said::told(said.map_err(|why| broke(format!("{name} was not read: {why:?}"))))?;
+    said.as_string().filter(|said| !said.is_empty())
 }
 
 fn listed(these: &str) -> Vec<String> {
@@ -148,7 +179,8 @@ fn passkeys_at(of: &str, at: &str) -> laye_said::passkeys::PasskeysAt {
 /// 「[Opus 5.6] laye's own name its own passkeys and nobody else's word, else those of the laye it is asked through.」
 fn asked_at(origin: &str, of: &str, at: &str, own_name: &str, own: &str, behind: &str) -> (laye_said::passkeys::PasskeysAt, Vec<String>) {
     // 「[Opus 5.6] By its name alone: the origin whole is under the passkey's signature, and read there.」
-    let from = worker::Url::parse(origin).ok().and_then(|url| url.host_str().map(str::to_string));
+    let from = laye_said::theirs(worker::Url::parse(origin).map_err(|e| broke(format!("{origin:?} is no origin: {e}"))));
+    let from = from.and_then(|url| url.host_str().map(str::to_string));
     if !own_name.is_empty() && from.as_deref() == Some(own_name) {
         return (passkeys_at(own_name, &format!("https://{own_name}")), vec![own.to_string()]);
     }
@@ -187,6 +219,8 @@ pub struct Peer {
     held: Rc<RefCell<Option<Held>>>,
     /// 「[Opus 5.6] When each question on the phone is looked at next (src/phone.rs).」
     stands: phone::Stands,
+    /// 「[Opus 5.6] Whether what this laye asks answers (src/told.rs).」
+    standings: told::Standings,
 }
 
 /// 「[Opus 5.6] The peer, held only while somebody is connected to it: its timers and its connections keep」
@@ -226,16 +260,16 @@ fn keep(recent: &Recent, line: String) {
 }
 
 /// 「[Opus 5.6] Who a laye is, by its key: the same in the Worker and in its Durable Object.」
-fn own_of(c_key: &str) -> std::result::Result<Own, String> {
+fn own_of(c_key: &str) -> laye_said::Result<Own> {
     let key = base64::engine::general_purpose::STANDARD
         .decode(c_key.trim())
-        .map_err(|e| format!("C_KEY is not base64: {e}"))?;
-    let keypair = laye_me::load(&key).map_err(|e| format!("C_KEY is not a laye key: {e}"))?;
+        .map_err(|e| broke(format!("C_KEY is not base64: {e}")))?;
+    let keypair = laye_me::load(&key).map_err(|e| broke(format!("C_KEY is not a laye key: {e}")))?;
     let did = keypair
         .public()
         .try_into_ed25519()
         .map(|public| laye_me::didkey::encode(&public.to_bytes()))
-        .map_err(|e| format!("C_KEY is not an ed25519 key: {e}"))?;
+        .map_err(|e| broke(format!("C_KEY is not an ed25519 key: {e}")))?;
     Ok(Own {
         peer: keypair.public().to_peer_id().to_string(),
         keypair,
@@ -244,21 +278,29 @@ fn own_of(c_key: &str) -> std::result::Result<Own, String> {
 }
 
 impl Peer {
-    fn own(&self) -> Result<Own> {
-        own_of(&self.env.secret("C_KEY")?.to_string()).map_err(worker::Error::RustError)
+    fn own(&self) -> laye_said::Result<Own> {
+        let none = || broke("C_KEY is not set");
+        own_of(&var(&self.env, "C_KEY").ok_or_else(none)?).map_err(|why| why.pass("this laye has no key of its own"))
+    }
+
+    fn kept(&self) -> kept::Kept<kept::InStorage> {
+        kept::Kept(kept::InStorage(self.state.storage()))
+    }
+
+    /// 「[Opus 5.6] What the deployment says of itself as `name`, and nothing where it does not.」
+    fn var(&self, name: &str) -> String {
+        var(&self.env, name).unwrap_or_default()
     }
 
     /// 「[Opus 5.6] The peer, started when somebody dials and nobody was connected.」
-    fn started(&self) -> Result<()> {
+    fn started(&self) -> laye_said::Result<()> {
         if self.held.borrow().is_some() {
             return Ok(());
         }
         let keypair = self.own()?.keypair;
-        let listen = self.env.var("LISTEN")?.to_string();
+        let listen = self.var("LISTEN");
         let topics = self
-            .env
-            .var("TOPICS")?
-            .to_string()
+            .var("TOPICS")
             .split(',')
             .map(str::trim)
             .filter(|t| !t.is_empty())
@@ -266,7 +308,7 @@ impl Peer {
             .collect();
         let (net, drive, accepting) =
             laye_net::new_accepting(keypair, IDENTIFY.into(), listen, topics)
-                .map_err(|e| worker::Error::RustError(format!("the peer did not start: {e}")))?;
+                .map_err(|e| broke(format!("the peer did not start: {e}")))?;
         wasm_bindgen_futures::spawn_local(drive);
         let recent: Recent = Rc::new(RefCell::new(VecDeque::new()));
         let handed = Rc::new(Cell::new(js_sys::Date::now()));
@@ -293,7 +335,7 @@ impl Peer {
     async fn said(&self, req: &mut Request, asked: said::Asked<'_>) -> Result<Response> {
         let own = match self.own() {
             Ok(own) => own,
-            Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+            Err(why) => return failure(500, why),
         };
         if let said::Asked::SignIn(asked) = asked {
             return self.signing_in(req, &own, asked).await;
@@ -302,10 +344,10 @@ impl Peer {
             return self.saying_fine(req, &own, asked).await;
         }
         let did = own.did;
-        let kept = kept::Kept(kept::InStorage(self.state.storage()));
-        let too = self.env.var("SIGNED_AT_TOO").map(|t| t.to_string()).unwrap_or_default();
-        let origins = signed_at(&self.env.var("LAYE")?.to_string(), &too);
-        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let kept = self.kept();
+        let too = self.var("SIGNED_AT_TOO");
+        let origins = signed_at(&self.var("LAYE"), &too);
+        let now = seconds();
         let authorization = req.headers().get("Authorization")?;
         // "ok, i agree with the plan"
         // 「[Opus 5.5] A person's own: their session, as the laye that signed them in issued」
@@ -317,10 +359,10 @@ impl Peer {
             else {
                 return handed_on("1");
             };
-            let from = layes(&did, &self.env.var("SESSIONS_FROM")?.to_string());
+            let from = layes(&did, &self.var("SESSIONS_FROM"));
             let who = match said::who_bears_of(bearer.trim(), &from, now) {
                 Ok(who) => who,
-                Err(why) => return failure(401, said::made(401, "the session was not taken", why)),
+                Err(why) => return failure(401, why.pass("the session was not taken")),
             };
             let held = laye_said::collected::Collections {
                 kept: &kept,
@@ -359,15 +401,7 @@ impl Peer {
         };
         // "ok, i agree with the plan"
         // 「[Opus 5.5] The keys whose signature admits a session's key.」
-        let admitters = self
-            .env
-            .var("ADMITTERS")?
-            .to_string()
-            .split(',')
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-            .map(str::to_string)
-            .collect();
+        let admitters = listed(&self.var("ADMITTERS"));
         let names = laye_said::names::Names {
             kept: &kept,
             admitters,
@@ -386,7 +420,8 @@ impl Peer {
         if matches!(asked, said::Asked::Row) {
             let (again, not) = held.waits_again(now).await;
             for why in not {
-                console_error!("what nobody took does not wait again: {why}");
+                let what = why.title().to_string();
+                told::once(&kept, &what, why.pass("what nobody took does not wait again"), now).await;
             }
             if again > 0 {
                 self.tell_watchers(&held).await;
@@ -402,8 +437,8 @@ impl Peer {
             _ => None,
         };
         let answer = if matches!(asked, said::Asked::LetIn) {
-            let own_name = self.env.var(OWN_NAME).ok().map(|name| name.to_string());
-            let signs_people_in = listed(&self.env.var("SESSIONS_FROM")?.to_string());
+            let own_name = var(&self.env, OWN_NAME);
+            let signs_people_in = listed(&self.var("SESSIONS_FROM"));
             said::let_in(&kept, &signed.subject, &signs_people_in, &did, own_name.as_deref(), &body).await
         } else if let said::Asked::Person { rest } = asked {
             self.person(&held, &signed.subject, &method, rest, &body, now).await
@@ -438,7 +473,7 @@ impl Peer {
             (Some(name), said::Answer::Said(200, _)) => {
                 match said::kept_because(&held, name, &signed.subject).await {
                     Ok(why) => why.map(str::to_string),
-                    Err(unread) => Some(format!("why was not read: {unread}")),
+                    Err(unread) => Some(format!("why was not read: {}", laye_said::Words::of(500, unread).says)),
                 }
             }
             _ => None,
@@ -454,15 +489,15 @@ impl Peer {
     /// 「[Opus 5.6] A person signs in at C with their passkey: begun, or answered. Where C signs nobody in, it」
     /// 「[Opus 5.6] is the laye behind it that does.」
     async fn signing_in(&self, req: &mut Request, own: &Own, asked: said::SignIn) -> Result<Response> {
-        let (Ok(of), Ok(at)) = (self.env.var(PASSKEYS_OF), self.env.var(PASSKEYS_AT)) else {
+        let (Some(of), Some(at)) = (var(&self.env, PASSKEYS_OF), var(&self.env, PASSKEYS_AT)) else {
             return handed_on("1");
         };
-        let own_name = self.env.var(OWN_NAME).map(|name| name.to_string()).unwrap_or_default();
+        let own_name = self.var(OWN_NAME);
         let origin = req.headers().get("Origin")?.unwrap_or_default();
-        let behind = self.env.var("SESSIONS_FROM")?.to_string();
-        let (at, by) = asked_at(&origin, &of.to_string(), &at.to_string(), &own_name, &own.did, &behind);
-        let kept = kept::Kept(kept::InStorage(self.state.storage()));
-        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let behind = self.var("SESSIONS_FROM");
+        let (at, by) = asked_at(&origin, &of, &at, &own_name, &own.did, &behind);
+        let kept = self.kept();
+        let now = seconds();
         let body = req.bytes().await?;
         let taken = layes(&own.did, &behind);
         let to = doors_of(&own_name);
@@ -474,15 +509,15 @@ impl Peer {
             url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned()).unwrap_or_default()
         };
         let mut set_door = None;
-        let operator = self.env.var(OPERATOR).map(|who| who.to_string()).unwrap_or_default();
+        let operator = self.var(OPERATOR);
         let its = laye_said::own::Own { at: &at, operator: &operator, laye: &own.did, key: &own.keypair };
         let answer = match asked {
             // 「[Opus 5.6] A passkey is made here for this laye's own name alone, and asked for from there.」
             said::SignIn::Own | said::SignIn::Made if own_name.is_empty() || at.rp_id != own_name => {
-                laye_said::passkeys::refused(404, format!("no passkey is made here for {origin:?}"))
+                laye_said::passkeys::refused(404, broke(format!("no passkey is made here for {origin:?}")))
             }
             said::SignIn::Own => {
-                let ticket: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let ticket: serde_json::Value = laye_said::theirs(laye_said::kept_as("what was sent", &body)).unwrap_or_default();
                 its.begin(&kept, ticket["home"].as_str().unwrap_or_default(), now).await
             }
             said::SignIn::Made => match its.finish(&kept, &body, now).await {
@@ -527,7 +562,7 @@ impl Peer {
 
     /// 「[Opus 5.6] The name a person's own laye signs its operator in at, and who that is. None where it is nobody's own.」
     fn operated(&self) -> Option<(String, String)> {
-        let said = |name: &str| self.env.var(name).ok().map(|said| said.to_string()).filter(|said| !said.is_empty());
+        let said = |name: &str| Some(self.var(name)).filter(|said| !said.is_empty());
         Some((said(OWN_NAME)?, said(OPERATOR)?))
     }
 
@@ -545,13 +580,13 @@ impl Peer {
         let cookies = req.headers().get("Cookie")?.unwrap_or_default();
         let who = match said::who_in_cookies(&cookies, std::slice::from_ref(&own.did), now) {
             Ok(who) => who,
-            Err(why) => return failure(401, said::made(401, "the session was not taken", why)),
+            Err(why) => return failure(401, why.pass("the session was not taken")),
         };
-        let kept = kept::Kept(kept::InStorage(self.state.storage()));
+        let kept = self.kept();
         match laye_said::people::same(&kept, &who.route, &operator).await {
             Ok(true) => {}
             Ok(false) => return failure(403, said::made(403, format!("{} does not operate {name}", who.route), "")),
-            Err(why) => return failure(503, said::made(503, "whether they operate this laye was not read", why)),
+            Err(why) => return failure(503, why.pass("whether they operate this laye was not read")),
         }
         let body = req.bytes().await?;
         // 「[Opus 5.6] What is said here is of agents this laye let in, whichever key did.」
@@ -583,10 +618,10 @@ impl Peer {
     async fn handed(&self, req: &mut Request, hands: laye_said::node::Hands<'_>) -> Result<Response> {
         let own = match self.own() {
             Ok(own) => own,
-            Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+            Err(why) => return failure(500, why),
         };
-        let kept = kept::Kept(kept::InStorage(self.state.storage()));
-        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let kept = self.kept();
+        let now = seconds();
         let authorization = req.headers().get("Authorization")?;
         let signed = match said::signer(&kept, authorization.as_deref(), &node::own_names(&self.env), now).await {
             Ok(Some(signed)) => signed,
@@ -598,7 +633,7 @@ impl Peer {
             kept: &kept,
             laye: &own.did,
         };
-        let operator = self.env.var(OPERATOR).map(|who| who.to_string()).unwrap_or_default();
+        let operator = self.var(OPERATOR);
         let answer = node::answer(&held, &node::Nodes::of(&self.env), &signed.subject, &operator, hands, &body, now).await;
         if matches!(answer, said::Answer::Said(..)) {
             if let Err(refused) = said::took(&kept, &signed, now).await {
@@ -612,34 +647,33 @@ impl Peer {
     }
 
     fn keeps_own(&self) -> bool {
-        self.env.var(KEEPS_OWN).is_ok_and(|v| v.to_string() == "yes")
+        self.var(KEEPS_OWN) == "yes"
     }
 
     /// 「[Opus 5.6] What waits changed: each who watches is handed it, and C wakes when the next of it is due.」
     async fn changed(&self, held: &Held_<'_>, now: u64) {
         self.tell_watchers(held).await;
-        if self.keeps_own()
-            && let Err(why) = self.deliver_due(held, now).await
-        {
-            console_error!("what is due does not go by itself: {why}");
+        if self.keeps_own() {
+            laye_said::told(self.deliver_due(held, now).await.map_err(|why| why.pass("what is due does not go by itself")));
         }
     }
 
     // "It releases by itself. Everything A said reaches agent B."
     /// 「[Opus 5.6] What is due goes, and C asks to be woken for the next. It sleeps until then.」
-    async fn deliver_due(&self, held: &Held_<'_>, now: u64) -> std::result::Result<(), String> {
+    async fn deliver_due(&self, held: &Held_<'_>, now: u64) -> laye_said::Result<()> {
         let due = said::deliver_own_due(held, now).await;
-        for why in &due.not {
-            console_error!("what was collected and due was not delivered: {why}");
+        for (what, why) in due.not {
+            told::once(held.kept, &what, why.pass("what was collected and due was not delivered"), now).await;
         }
         if due.gone > 0 {
             self.tell_watchers(held).await;
         }
-        let back = node::hand_back(held.kept, &node::Nodes::of(&self.env), &self.own().map_err(|e| e.to_string())?, now).await;
-        for why in &back {
-            console_error!("what was let go for a node's agent was not handed to it: {why}");
+        let back = node::hand_back(held.kept, &node::Nodes::of(&self.env), &self.standings, &self.own()?, now).await;
+        let again = !back.is_empty();
+        for (what, why) in back {
+            told::once(held.kept, &what, why, now).await;
         }
-        if !back.is_empty() {
+        if again {
             kept::InStorage(self.state.storage())
                 .wakes_by((now + said::TRIED_AGAIN).saturating_mul(1000))
                 .await?;
@@ -650,8 +684,57 @@ impl Peer {
         }
     }
 
+    // "laye should be your own, C."
+    /// 「[Fable 5.2] What waits changed: each who watches is handed it, and this laye brings its person's phone up to」
+    /// 「[Fable 5.2] date itself (src/phone.rs speaks).」
     async fn tell_watchers(&self, held: &Held_<'_>) {
         tell_watchers(&self.state, held).await;
+        match self.own() {
+            Ok(own) => {
+                if let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, &self.standings, own) {
+                    asks.speaks_beside();
+                }
+            }
+            Err(why) => why.pass("nothing of what waits is brought to a phone").tell(),
+        }
+    }
+
+    // "we will never everpay a cent to cloudfront as along as we can do something on our side"
+    /// 「[Fable 5.2] The service tells this laye that something was pressed on what one of its agents wants to say. This」
+    /// 「[Fable 5.2] laye reads the press from the service and does it. What failed is answered, so the phone that pressed」
+    /// 「[Fable 5.2] is told why by the service.」
+    async fn told_of_a_press(&self, req: &mut Request, word: &str) -> Result<Response> {
+        #[derive(serde::Deserialize)]
+        struct Told {
+            activity: String,
+        }
+        let own = match self.own() {
+            Ok(own) => own,
+            Err(why) => return failure(500, why),
+        };
+        let did = own.did.clone();
+        let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, &self.standings, own) else {
+            return failure(404, said::made(404, "this laye puts nothing on a phone", "no service is named to it"));
+        };
+        let told: Told = match req.json().await {
+            Ok(told) => told,
+            Err(why) => return failure(400, said::made(400, "what the service told of a press did not read", why.to_string())),
+        };
+        let pressed = match asks.pressed(word, &told.activity).await {
+            Ok(pressed) => pressed,
+            Err((status, refused)) => return failure(status, refused),
+        };
+        if pressed.changed {
+            let kept = self.kept();
+            let held = laye_said::collected::Collections { kept: &kept, laye: &did };
+            self.changed(&held, seconds()).await;
+        } else {
+            asks.speaks_beside();
+        }
+        match pressed.failed {
+            Some(failed) => failure(500, failed),
+            None => Response::ok("done"),
+        }
     }
 
     // "it arrives to me on my phone / via laye / as a live activity / and i answer from my phone"
@@ -659,8 +742,8 @@ impl Peer {
     /// 「[Opus 5.6] behind this one, or as a key this one never admitted, is that one's to answer.」
     async fn person(&self, held: &Held_<'_>, subject: &str, method: &str, rest: &str, body: &[u8], now: u64) -> said::Answer {
         let asks = match self.own() {
-            Ok(own) => phone::Asks::of(&self.state, &self.env, &self.stands, own),
-            Err(why) => return said::Answer::Failed(500, Box::new(said::made(500, "this laye has no key of its own", why.to_string()))),
+            Ok(own) => phone::Asks::of(&self.state, &self.env, &self.stands, &self.standings, own),
+            Err(why) => return said::Answer::failed(500, why),
         };
         let has_behind = self.has_behind();
         if asks.is_none() && has_behind {
@@ -687,25 +770,27 @@ impl Peer {
                 }
                 said::Answer::Said(200, answer.to_string())
             }
-            Err((403 | 404, _)) if has_behind => said::Answer::HandOn,
-            Err((status, why)) => said::Answer::Failed(status, Box::new(said::made(status, "this laye did not take the question", why))),
+            Err((status @ (403 | 404), why)) if has_behind => {
+                laye_said::in_front(status, &why);
+                said::Answer::HandOn
+            }
+            Err((status, why)) => said::Answer::failed(status, why.pass("this laye did not take the question")),
         }
     }
 
     fn has_behind(&self) -> bool {
-        self.env.var("LAYE").is_ok_and(|laye| !laye.to_string().is_empty())
+        var(&self.env, "LAYE").is_some()
     }
 }
 
 /// 「[Opus 5.5] Each person watching is handed what waits on them, whole, as it is now.」
 async fn tell_watchers(state: &State, held: &Held_<'_>) {
     for ws in state.get_websockets_with_tag(WATCH) {
-        let Ok(Some(who)) = ws.deserialize_attachment::<Watcher>() else {
-            continue;
-        };
+        let who = ws.deserialize_attachment::<Watcher>().map_err(|e| broke(format!("whose a watch is was not read: {e}")));
+        let Some(who) = laye_said::told(who).flatten() else { continue };
         let said = waits_on(held, &who.person, &who.level).await;
         if let Err(e) = ws.send_with_str(said) {
-            console_error!("what waits on {} was not handed to its watch: {e}", who.person);
+            broke(format!("what waits on {} was not handed to its watch: {e}", who.person)).tell();
         }
     }
 }
@@ -714,10 +799,7 @@ async fn tell_watchers(state: &State, held: &Held_<'_>) {
 async fn waits_on(held: &Held_<'_>, person: &str, level: &str) -> String {
     match held.shown_to(person, level).await {
         Ok(seen) => serde_json::json!({ "collected": seen }),
-        Err(why) => {
-            console_error!("what waits on {person} was not read: {why}");
-            serde_json::json!({ "error": why })
-        }
+        Err(why) => laye_said::Words::of(503, why.pass(format!("what waits on {person} was not read"))).json(),
     }
     .to_string()
 }
@@ -750,9 +832,9 @@ fn answered(answer: said::Answer) -> Result<Response> {
 }
 
 // "Errors are sacred. Never collapsed, dropped, swallowed or suppressed."
-/// 「[Opus 5.5] What C did not do, answered with the Error whole: src/sentry.js reports what is C's own,」
-/// 「[Opus 5.5] from 500, to the node first.」
+/// 「[Opus 5.5] What C did not do, answered with the Error whole. What is C's own, from 500, is told.」
 fn failure(status: u16, error: sacred_error::Error) -> Result<Response> {
+    laye_said::in_front(status, &error);
     Ok(Response::from_json(&error)?.with_status(status))
 }
 
@@ -763,23 +845,44 @@ fn handed_on(whose: &str) -> Result<Response> {
     Ok(resp)
 }
 
-// "there is no erason why need more than 10K log lines per day"
-const LINES_AN_HOUR: u32 = 10_000 / 24;
+/// 「[Opus 5.6] What that C did not do what it woke for is told as (src/told.rs once).」
+const WOKE: &str = "woke";
 
+// "a bad sender should not be able to echaust the free tier,"
+/// 「[Opus 5.6] What went wrong between C and who dials it, by its kind: one Error an hour for each, and each」
+/// 「[Opus 5.6] event itself in /health. There are as many kinds as laye-net names, whoever dials.」
 #[derive(Default)]
-struct Lines {
-    hour: u64,
-    written: u32,
+struct Wrong(std::collections::BTreeMap<String, (u64, String)>);
+
+impl Wrong {
+    fn tell(&mut self, kind: &str, line: &str, hour: u64) {
+        let why = said::made(500, format!("the peer: {kind}"), line);
+        match self.0.get(kind) {
+            Some((at, id)) if *at == hour => why.repeats(id),
+            _ => {
+                self.0.insert(kind.to_string(), (hour, why.id().to_string()));
+                why.tell();
+            }
+        }
+    }
 }
 
-impl Lines {
-    fn room(&mut self, hour: u64) -> bool {
-        if hour != self.hour {
-            self.hour = hour;
-            self.written = 0;
-        }
-        self.written = self.written.saturating_add(1);
-        self.written <= LINES_AN_HOUR
+/// 「[Opus 5.6] The name laye-net has for what an event is, and for which failure where it is one.」
+fn kind_of(event: &serde_json::Value) -> String {
+    let named = |it: &serde_json::Value| match it {
+        serde_json::Value::String(name) => Some(name.clone()),
+        serde_json::Value::Object(of) => of
+            .get("type")
+            .or_else(|| of.get("kind"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .or_else(|| of.keys().next().cloned()),
+        _ => None,
+    };
+    let Some(name) = named(event) else { return "an event without a name".into() };
+    match event.get(&name).and_then(named) {
+        Some(under) => format!("{name} {under}"),
+        None => name,
     }
 }
 
@@ -787,11 +890,7 @@ impl Lines {
 /// 「[Opus 5.6] It ends, and hands Net back, when nobody has been connected for NOBODY_FOR.」
 async fn said(net: Net, recent: Recent, handed: Rc<Cell<f64>>) -> Net {
     let mut connected = HashSet::new();
-    // "stop writing loglines for banale things"
-    // 「[Opus 5.5] A line only for what went wrong,」
-    // "over an hour i cant believe we need more than x loglines"
-    // 「[Opus 5.5] and no more of them an hour than 10,000 a day allows.」
-    let mut lines = Lines::default();
+    let mut wrong = Wrong::default();
     loop {
         let hour = (js_sys::Date::now() / 3_600_000.0) as u64;
         for event in net.poll_events() {
@@ -805,21 +904,18 @@ async fn said(net: Net, recent: Recent, handed: Rc<Cell<f64>>) -> Net {
                 }
                 _ => {}
             }
-            match serde_json::to_string(&event) {
-                Ok(line) => {
-                    let wrong = matches!(event, NetEvent::Error(_) | NetEvent::Unreachable { .. });
-                    if wrong && lines.room(hour) {
-                        console_error!("{line}")
+            match serde_json::to_value(&event) {
+                Ok(said) => {
+                    let line = said.to_string();
+                    if matches!(event, NetEvent::Error(_) | NetEvent::Unreachable { .. }) {
+                        wrong.tell(&kind_of(&said), &line, hour);
                     }
                     keep(&recent, line);
                 }
-                Err(e) => {
-                    if lines.room(hour) {
-                        console_error!("a laye event did not serialize: {e}")
-                    }
-                }
+                Err(e) => wrong.tell("a laye event did not serialize", &e.to_string(), hour),
             }
         }
+        told::handed_over();
         if is_let_go(connected.len(), handed.get(), js_sys::Date::now()) {
             return net;
         }
@@ -829,28 +925,30 @@ async fn said(net: Net, recent: Recent, handed: Rc<Cell<f64>>) -> Net {
 
 impl DurableObject for Peer {
     fn new(state: State, env: Env) -> Self {
-        if let Ok(name) = env.var("NAME") {
-            said::named_as(&name.to_string());
+        if let Some(name) = var(&env, "NAME") {
+            laye_said::named_as(&name);
         }
         // 「[Opus 5.6] One isolate is one deployment, so the zone it holds already is this one.」
-        if let Ok(zone) = env.var(NIGHT_ZONE) {
-            match zone.to_string().parse() {
+        if let Some(zone) = var(&env, NIGHT_ZONE) {
+            match zone.parse() {
                 Ok(zone) => {
                     laye_said::collected::keep_night(zone);
                 }
-                Err(why) => console_error!("{NIGHT_ZONE} is no zone, and nothing waits for the morning: {why}"),
+                Err(why) => broke(format!("{NIGHT_ZONE} is no zone, and nothing waits for the morning: {why}")).tell(),
             }
         }
-        if let Ok(wait) = env.var(WAIT_SECONDS) {
-            match wait.to_string().parse() {
+        if let Some(wait) = var(&env, WAIT_SECONDS) {
+            match wait.parse() {
                 Ok(seconds) => {
                     laye_said::collected::keep_wait(seconds);
                 }
-                Err(why) => console_error!("{WAIT_SECONDS} is no number of seconds, and laye's own stands: {why}"),
+                Err(why) => broke(format!("{WAIT_SECONDS} is no number of seconds, and laye's own stands: {why}")).tell(),
             }
         }
+        let state = Rc::new(state);
         Self {
-            state: Rc::new(state),
+            standings: told::Standings::of(&state),
+            state,
             env,
             held: Rc::new(RefCell::new(None)),
             stands: phone::Stands::default(),
@@ -860,40 +958,61 @@ impl DurableObject for Peer {
     // "if we want to keep things longer that is an intentional act, not something the system should decide to just linger on."
     /// 「[Opus 5.6] C wakes to take out what is over. What it could not is said, and Cloudflare asks again.」
     async fn alarm(&self) -> Result<Response> {
-        if self.keeps_own() {
-            let did = self.own()?.did;
-            let kept = kept::Kept(kept::InStorage(self.state.storage()));
-            let held = laye_said::collected::Collections {
-                kept: &kept,
-                laye: &did,
-            };
-            let now = (js_sys::Date::now() / 1000.0) as u64;
-            if let Err(why) = self.deliver_due(&held, now).await {
-                console_error!("C was not asked to wake for what is due: {why}");
-                return Err(worker::Error::RustError(why));
+        let woke = self.wakes().await;
+        match woke {
+            Ok(pass) => {
+                told::over(&self.kept(), WOKE).await;
+                Response::ok(format!("{} read, {} taken out", pass.read, pass.out))
             }
-        }
-        if let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, self.own()?)
-            && let Err(why) = asks.wakes().await
-        {
-            console_error!("the questions on the phone were not read: {why}");
-            return Err(worker::Error::RustError(why));
-        }
-        match kept::InStorage(self.state.storage()).take_out_over().await {
-            Ok(pass) => Response::ok(format!("{} read, {} taken out", pass.read, pass.out)),
             Err(why) => {
-                worker::console_error!("cflaye: what is over was not all taken out: {why}");
-                Err(worker::Error::RustError(why))
+                let why = why.pass("this laye woke, and did not do all it woke for");
+                told::once(&self.kept(), WOKE, why.clone(), seconds()).await;
+                failure(500, why)
             }
         }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
+        let path = req.path();
+        match self.answers(&mut req).await {
+            Ok(answered) => Ok(answered),
+            Err(e) => failure(500, broke(format!("this laye did not answer {}: {e}", laye_said::route_of(&path)))),
+        }
+    }
+}
+
+impl Peer {
+    async fn wakes(&self) -> laye_said::Result<kept::Pass> {
+        if self.keeps_own() {
+            let did = self.own()?.did;
+            let kept = self.kept();
+            let held = laye_said::collected::Collections {
+                kept: &kept,
+                laye: &did,
+            };
+            let now = seconds();
+            self.deliver_due(&held, now).await?;
+        }
+        if let Some(asks) = phone::Asks::of(&self.state, &self.env, &self.stands, &self.standings, self.own()?) {
+            asks.wakes().await.map_err(|why| why.pass("the questions on the phone were not read"))?;
+            // 「[Fable 5.2] Its time came: what is about to go is alerted once more, and what was answered goes.」
+            asks.speaks().await;
+        }
+        let pass = kept::InStorage(self.state.storage()).take_out_over().await;
+        pass.map_err(|why| why.pass("what is over was not all taken out"))
+    }
+
+    async fn answers(&self, req: &mut Request) -> Result<Response> {
         let method = req.method().to_string();
         let path = req.path();
+        if method == "POST"
+            && let Some(word) = path.strip_prefix(laye_rns::speaks::TOLD)
+        {
+            return self.told_of_a_press(req, word).await;
+        }
         if let Some(asked) = said::asked(&method, &path) {
             let nobody_has = said::nobody_has(&asked);
-            let answered = self.said(&mut req, asked).await?;
+            let answered = self.said(req, asked).await?;
             if self.has_behind() || !answered.headers().has(HANDS_ON)? {
                 return Ok(answered);
             }
@@ -907,40 +1026,58 @@ impl DurableObject for Peer {
         if self.keeps_own()
             && let Some(hands) = laye_said::node::hands(&method, &path)
         {
-            return self.handed(&mut req, hands).await;
+            return self.handed(req, hands).await;
         }
         // "The Node should state their own name right?"
         // 「[Opus 5.6] A node takes back only what the laye it hands to signed, by the key that laye says here.」
         if self.keeps_own() && method == "GET" && path == laye_said::itself::PATH {
             return match self.own() {
                 Ok(own) => Response::from_json(&laye_said::itself::document(&own.did)),
-                Err(why) => failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+                Err(why) => failure(500, why),
             };
+        }
+        // "connectivity is state btw."
+        // 「[Opus 5.6] Told by src/sentry.ts reached alone, which lets no such request in from outside.」
+        if path == "/of-itself/reached" {
+            #[derive(serde::Deserialize)]
+            struct Asked {
+                what: String,
+                why: Option<String>,
+            }
+            let asked: Asked = req.json().await?;
+            let done = asked.why.map_or(Ok(()), |why| Err(broke(why)));
+            let id = self.standings.heard(&asked.what, seconds(), done).await.err().map(|why| why.id().to_string());
+            return Response::from_json(&serde_json::json!({ "id": id }));
         }
         if req.path() == "/peer" {
             let peer = match self.own() {
                 Ok(own) => own.peer,
-                Err(why) => return failure(500, said::made(500, "this laye has no key of its own", why.to_string())),
+                Err(why) => return failure(500, why),
             };
-            let dial = format!("{}/p2p/{peer}", self.env.var("LISTEN")?);
+            let dial = format!("{}/p2p/{peer}", self.var("LISTEN"));
             // "nothing you create is a black box"
             // 「[Opus 5.6] How far C is in taking out what is over (src/kept.rs Pass), or why that was not read.」
             let over = match kept::InStorage(self.state.storage()).pass().await {
                 Ok(pass) => serde_json::json!({ "read": pass.read, "out": pass.out, "whole": pass.is_whole() }),
-                Err(why) => serde_json::json!({ "error": why }),
+                Err(why) => laye_said::Words::of(500, why).json(),
+            };
+            // "connectivity is state btw."
+            let asks = match self.standings.each().await {
+                Ok(each) => serde_json::json!(each),
+                Err(why) => laye_said::Words::of(500, why).json(),
             };
             let held = self.held.borrow();
             let recent = held.as_ref().map(|held| held.recent.borrow().clone()).unwrap_or_default();
             // 「[Opus 5.6] awake: whether the peer is held, which keeps the Durable Object awake with it.」
             return Response::from_json(
-                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "over": over, "recent": recent }),
+                &serde_json::json!({ "peer": peer, "dial": dial, "awake": held.is_some(), "over": over, "asks": asks, "recent": recent }),
             );
         }
         if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
             return failure(426, said::made(426, "a peer dials here with a WebSocket", ""));
         }
         if let Err(why) = self.started() {
-            return failure(500, said::made(500, "the peer did not start", why.to_string()));
+            return failure(500, why.pass("the peer did not start"));
         }
         let pair = WebSocketPair::new()?;
         let socket: &web_sys::WebSocket = pair.server.as_ref();
@@ -949,12 +1086,13 @@ impl DurableObject for Peer {
             .held
             .borrow()
             .as_ref()
-            .is_some_and(|held| {
+            .ok_or_else(|| broke("the peer is gone"))
+            .and_then(|held| {
                 held.handed.set(js_sys::Date::now());
-                held.accepting.accept(socket.clone())
+                held.accepting.accept(socket.clone()).map_err(|e| broke(format!("the WebSocket was not handed to the peer: {e}")))
             });
-        if !taken {
-            return failure(503, said::made(503, "the peer is gone", ""));
+        if let Err(why) = taken {
+            return failure(503, why);
         }
         pair.server.accept()?;
         if let Some(held) = self.held.borrow().as_ref() {
@@ -969,14 +1107,18 @@ mod tests {
     use super::*;
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    // "over an hour i cant believe we need more than x loglines"
+    // "a bad sender should not be able to echaust the free tier,"
     #[wasm_bindgen_test]
-    fn no_more_lines_an_hour_than_10k_a_day_allows() {
-        let mut lines = Lines::default();
-        let room: Vec<bool> = (0..=LINES_AN_HOUR).map(|_| lines.room(7)).collect();
-        assert_eq!(room.iter().filter(|r| **r).count() as u32, LINES_AN_HOUR);
-        assert!(!room[LINES_AN_HOUR as usize]);
-        assert!(lines.room(8), "a new hour has room again");
+    fn what_a_dialer_does_wrong_over_and_over_is_one_error_an_hour() {
+        told::let_go();
+        let mut wrong = Wrong::default();
+        for n in 0..1000 {
+            wrong.tell("Error NotConnected", &format!("dialer {n}"), 7);
+        }
+        assert_eq!(told::let_go().len(), 1);
+        wrong.tell("Error NotConnected", "another hour", 8);
+        wrong.tell("Unreachable", "another kind", 8);
+        assert_eq!(told::let_go().len(), 2);
     }
 
     #[wasm_bindgen_test]
@@ -999,7 +1141,7 @@ mod tests {
     fn the_worker_keeps_by_who_signed_as_the_durable_object_reads_it() {
         let key = laye_me::fresh();
         let did = laye_me::didkey::encode(&key.public().try_into_ed25519().expect("ed25519").to_bytes());
-        let now = (js_sys::Date::now() / 1000.0) as u64;
+        let now = seconds();
         let sign = |aud: &str| {
             laye_said::jwt::sign(
                 &key,

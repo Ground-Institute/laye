@@ -21,7 +21,8 @@ use serde_json::json;
 use crate::governance::say;
 use crate::passkeys::{Answer, PASSKEYS, Passkey, refused};
 use crate::people::Humans;
-use crate::{Op, Stays, Store, devices, first};
+use crate::{Op, Refusable, Result, Stays, Store, asked_wrong, devices, first};
+use sacred_error::Error;
 
 /// 「[Opus 5.6] Each line that is of an agent, but the one kept with its admission: `/lines/<did>/<its id>`.」
 const LINES: &str = "/lines/";
@@ -73,27 +74,25 @@ struct Somebody {
 /// 「[Opus 5.6] First lines that are what they have to be, and not kept yet.」
 pub struct Firsts(Vec<(String, Kept)>);
 
-type Refused = (u16, String);
-
-fn unread(why: String) -> Refused {
+fn unread(why: Error) -> (u16, Error) {
     (503, why)
 }
 
 impl<K: Store> Fine<'_, K> {
-    async fn passkeys(&self) -> Result<Vec<Passkey>, String> {
+    async fn passkeys(&self) -> Result<Vec<Passkey>> {
         let kept = self.kept.under(PASSKEYS).await?;
         kept.iter().map(|(key, kv)| reads(key, &kv.value)).collect()
     }
 
     /// 「[Opus 5.6] The keys the operator says it with.」
-    async fn signs(&self) -> Result<Vec<String>, String> {
+    async fn signs(&self) -> Result<Vec<String>> {
         let own = self.passkeys().await?.into_iter().filter(|one| one.rp_id == self.name);
         Ok(own.flat_map(|one| one.owners).collect())
     }
 
     /// 「[Opus 5.6] The keys an agent that `machine` lets in signs its first line for, besides the machine's own.」
     /// 「[Opus 5.6] None where the machine is not the operator's: its agents are not theirs to say anything of.」
-    async fn also_read_by(&self, machine: &str) -> Result<Vec<String>, String> {
+    async fn also_read_by(&self, machine: &str) -> Result<Vec<String>> {
         let theirs = self.admitters.iter().any(|one| one == machine)
             || match devices::whose(self.kept, machine).await? {
                 Some(yes) => crate::people::same(self.kept, &yes.person, self.operator).await?,
@@ -103,7 +102,7 @@ impl<K: Store> Fine<'_, K> {
     }
 
     /// 「[Opus 5.6] Those of them that `agent`, let in by `machine`, has signed none for yet.」
-    pub async fn lacks(&self, machine: &str, agent: &str) -> Result<Vec<String>, String> {
+    pub async fn lacks(&self, machine: &str, agent: &str) -> Result<Vec<String>> {
         let mut also = self.also_read_by(machine).await?;
         if !also.is_empty() {
             let had = self.lines_of(agent).await?;
@@ -113,25 +112,27 @@ impl<K: Store> Fine<'_, K> {
     }
 
     /// 「[Opus 5.6] The first lines `agent` signed for those keys, held to be that. `keep` keeps them.」
-    pub async fn firsts(&self, machine: &str, agent: &str, ucans: &[String], now: u64) -> Result<Firsts, Refused> {
+    pub async fn firsts(&self, machine: &str, agent: &str, ucans: &[String], now: u64) -> Refusable<Firsts> {
         let mut firsts = Firsts(Vec::new());
         if ucans.is_empty() {
             return Ok(firsts);
         }
         let readers = self.also_read_by(machine).await.map_err(unread)?;
         for ucan in ucans {
-            let Some(aud) = readers.iter().find(|reader| first::check(ucan, reader, agent).is_ok()) else {
-                return Err((400, say("the-ucan-is-of-no-key-here", &[("agent", agent)])));
+            let sealed = decoded(ucan)?;
+            let readers = readers.iter().map(String::as_str);
+            let Some(aud) = one_said(readers, |reader| (agent, first::says(&sealed, reader, agent)))? else {
+                return Err((400, asked_wrong(say("the-ucan-is-of-no-key-here", &[("agent", agent)]))));
             };
-            let at = format!("{LINES}{agent}/{}", Id::of(&decoded(ucan)?));
-            let line = Kept { aud: aud.clone(), iss: agent.into(), ucan: ucan.clone(), at: now, to: None, back: None };
+            let at = format!("{LINES}{agent}/{}", Id::of(&sealed));
+            let line = Kept { aud: aud.into(), iss: agent.into(), ucan: ucan.clone(), at: now, to: None, back: None };
             firsts.0.push((at, line));
         }
         Ok(firsts)
     }
 
     /// 「[Opus 5.6] One for each key: what an agent signed before stands.」
-    pub async fn keep(&self, agent: &str, firsts: Firsts) -> Result<(), String> {
+    pub async fn keep(&self, agent: &str, firsts: Firsts) -> Result<()> {
         if firsts.0.is_empty() {
             return Ok(());
         }
@@ -144,14 +145,14 @@ impl<K: Store> Fine<'_, K> {
         Ok(())
     }
 
-    async fn lines_of(&self, agent: &str) -> Result<Vec<(String, Kept, i64)>, String> {
+    async fn lines_of(&self, agent: &str) -> Result<Vec<(String, Kept, i64)>> {
         let kept = self.kept.under(&format!("{LINES}{agent}/")).await?;
         kept.into_iter().map(|(key, kv)| Ok((key.clone(), reads(&key, &kv.value)?, kv.mod_revision))).collect()
     }
 
     /// 「[Opus 5.6] Everybody laye knows but the operator, each with every key it knows them by: what their」
     /// 「[Opus 5.6] passkeys give them, and those they said yes to.」
-    async fn others(&self) -> Result<BTreeMap<String, Somebody>, String> {
+    async fn others(&self) -> Result<BTreeMap<String, Somebody>> {
         let mut humans = Humans::of(self.kept);
         let mut others: BTreeMap<String, Somebody> = BTreeMap::new();
         for passkey in self.passkeys().await? {
@@ -190,7 +191,7 @@ impl<K: Store> Fine<'_, K> {
         }
     }
 
-    async fn all(&self) -> Result<serde_json::Value, String> {
+    async fn all(&self) -> Result<serde_json::Value> {
         let signs = self.signs().await?;
         let mut of: BTreeMap<String, Vec<(String, Kept)>> = BTreeMap::new();
         for (key, kv) in self.kept.under(LINES).await? {
@@ -233,7 +234,7 @@ impl<K: Store> Fine<'_, K> {
     }
 
     /// 「[Opus 5.6] What each agent goes by, read once for all of them.」
-    async fn names(&self) -> Result<BTreeMap<String, String>, String> {
+    async fn names(&self) -> Result<BTreeMap<String, String>> {
         #[derive(Deserialize)]
         struct Held {
             name: String,
@@ -251,7 +252,7 @@ impl<K: Store> Fine<'_, K> {
         }
     }
 
-    async fn said(&self, body: &[u8], now: u64) -> Result<(), Refused> {
+    async fn said(&self, body: &[u8], now: u64) -> Refusable<()> {
         #[derive(Deserialize)]
         struct Said {
             agent: String,
@@ -265,11 +266,11 @@ impl<K: Store> Fine<'_, K> {
         }
         let said: Said = asked(body)?;
         if said.lines.is_empty() {
-            return Err((400, say("nothing-was-signed", &[])));
+            return Err((400, asked_wrong(say("nothing-was-signed", &[]))));
         }
         let others = self.others().await.map_err(unread)?;
         let Some(somebody) = others.get(&said.person) else {
-            return Err((404, say("nobody-here-is", &[("person", &said.person)])));
+            return Err((404, asked_wrong(say("nobody-here-is", &[("person", &said.person)]))));
         };
         let signs = self.signs().await.map_err(unread)?;
         let had = self.lines_of(&said.agent).await.map_err(unread)?;
@@ -280,31 +281,30 @@ impl<K: Store> Fine<'_, K> {
             .map(|line| line.aud.as_str())
             .collect();
         if by.is_empty() {
-            return Err((409, say("an-agent-signed-no-line-for-you", &[("agent", &said.agent)])));
+            return Err((409, asked_wrong(say("an-agent-signed-no-line-for-you", &[("agent", &said.agent)]))));
         }
         let to = To { person: said.person.clone(), name: somebody.name.clone() };
         let mut new = BTreeMap::new();
         for one in &said.lines {
             if !somebody.keys.contains(&one.aud) {
-                return Err((400, say("is-no-key-of", &[("key", &one.aud), ("name", &to.name)])));
+                return Err((400, asked_wrong(say("is-no-key-of", &[("key", &one.aud), ("name", &to.name)]))));
             }
             let sealed = decoded(&one.ucan)?;
-            let is_by = |iss: &str| {
+            let Some(iss) = one_said(by.iter().copied(), |iss| {
                 let line = Line { aud: &one.aud, cmd: "/read", sub: &said.agent, iss };
-                is_said(&sealed, iss, |nonce| line.to_sign(nonce)).is_ok()
-            };
-            let Some(iss) = by.iter().find(|iss| is_by(iss)) else {
-                return Err((400, say("the-line-is-not-that-one", &[("name", &to.name), ("agent", &said.agent)])));
+                (iss, is_said(&sealed, iss, |nonce| line.to_sign(nonce)))
+            })? else {
+                return Err((400, asked_wrong(say("the-line-is-not-that-one", &[("name", &to.name), ("agent", &said.agent)]))));
             };
             let at = format!("{LINES}{}/{}", said.agent, Id::of(&sealed));
             // 「[Opus 5.6] A line is known by its bytes: brought twice it is the same one, and one taken back stays so.」
             if had.iter().any(|(key, ..)| *key == at) {
                 continue;
             }
-            let (aud, iss, ucan) = (one.aud.clone(), (*iss).to_string(), one.ucan.clone());
+            let (aud, iss, ucan) = (one.aud.clone(), iss.to_string(), one.ucan.clone());
             new.insert(at, Kept { aud, iss, ucan, at: now, to: Some(to.clone()), back: None });
         }
-        let ops = new.iter().map(|(at, line)| put(at, line)).collect::<Result<Vec<_>, _>>().map_err(|e| (500, e))?;
+        let ops = new.iter().map(|(at, line)| put(at, line)).collect::<Result<Vec<_>>>().map_err(|why| (500, why))?;
         self.written(new.keys().map(|at| (at.as_str(), 0)).collect(), ops).await
     }
 
@@ -316,7 +316,7 @@ impl<K: Store> Fine<'_, K> {
         }
     }
 
-    async fn taken_back(&self, body: &[u8], now: u64) -> Result<(), Refused> {
+    async fn taken_back(&self, body: &[u8], now: u64) -> Refusable<()> {
         #[derive(Deserialize)]
         struct Said {
             agent: String,
@@ -329,14 +329,14 @@ impl<K: Store> Fine<'_, K> {
         }
         let said: Said = asked(body)?;
         if said.lines.is_empty() {
-            return Err((400, say("nothing-was-signed", &[])));
+            return Err((400, asked_wrong(say("nothing-was-signed", &[]))));
         }
         let had = self.lines_of(&said.agent).await.map_err(unread)?;
         let mut new = BTreeMap::new();
         for one in &said.lines {
             let at = format!("{LINES}{}/{}", said.agent, one.id);
             let Some((key, line, revision)) = had.iter().find(|(key, line, _)| *key == at && line.to.is_some()) else {
-                return Err((404, say("no-such-line-was-given", &[("id", &one.id), ("agent", &said.agent)])));
+                return Err((404, asked_wrong(say("no-such-line-was-given", &[("id", &one.id), ("agent", &said.agent)]))));
             };
             if line.back.is_some() {
                 continue;
@@ -345,40 +345,57 @@ impl<K: Store> Fine<'_, K> {
             let back = TakenBack { line: &id, iss: &line.iss };
             is_said(&decoded(&one.ucan)?, &line.iss, |nonce| back.to_sign(nonce)).map_err(|not| match not {
                 // 「[Opus 5.6] Another device may give another key, and QNTX has it taken back by who gave it alone.」
-                NotSaid::Another => (400, say("it-is-not-its-taking-back", &[("id", &one.id), ("by", &line.iss)])),
-                NotSaid::NotSigned(error) => (400, say("the-ucan-is-not-signed-by", &[("agent", &line.iss), ("error", &error)])),
+                NotSaid::Another => (400, asked_wrong(say("it-is-not-its-taking-back", &[("id", &one.id), ("by", &line.iss)]))),
+                NotSaid::NotSigned(error) => (400, asked_wrong(say("the-ucan-is-not-signed-by", &[("agent", &line.iss), ("error", &error)]))),
             })?;
             let (aud, iss, ucan, to) = (line.aud.clone(), line.iss.clone(), line.ucan.clone(), line.to.clone());
             let back = Some(Back { ucan: one.ucan.clone(), at: now });
             new.insert(key.as_str(), (*revision, Kept { aud, iss, ucan, at: line.at, to, back }));
         }
-        let ops = new.iter().map(|(at, (_, line))| put(at, line)).collect::<Result<Vec<_>, _>>().map_err(|e| (500, e))?;
+        let ops = new.iter().map(|(at, (_, line))| put(at, line)).collect::<Result<Vec<_>>>().map_err(|why| (500, why))?;
         self.written(new.iter().map(|(at, (revision, _))| (*at, *revision)).collect(), ops).await
     }
 
-    async fn written(&self, unchanged: Vec<(&str, i64)>, ops: Vec<Op>) -> Result<(), Refused> {
+    async fn written(&self, unchanged: Vec<(&str, i64)>, ops: Vec<Op>) -> Refusable<()> {
         if ops.is_empty() || self.kept.txn(&unchanged, ops).await.map_err(unread)? {
             return Ok(());
         }
-        Err((409, say("it-changed-meanwhile", &[])))
+        Err((409, asked_wrong(say("it-changed-meanwhile", &[]))))
     }
 }
 
-fn reads<T: for<'de> Deserialize<'de>>(key: &str, value: &[u8]) -> Result<T, String> {
-    serde_json::from_slice(value).map_err(|e| say("what-is-kept-at-does-not-read", &[("at", key), ("error", &e.to_string())]))
+fn reads<T: for<'de> Deserialize<'de>>(key: &str, value: &[u8]) -> Result<T> {
+    crate::kept_as(key, value)
 }
 
-fn put(at: &str, line: &Kept) -> Result<Op, String> {
-    let value = serde_json::to_vec(line).map_err(|e| e.to_string())?;
-    Ok(Op::Put(at.into(), value, Stays::UntilTakenOut))
+fn put(at: &str, line: &Kept) -> Result<Op> {
+    Ok(Op::Put(at.into(), crate::written(at, line)?, Stays::UntilTakenOut))
 }
 
-fn asked<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, Refused> {
-    serde_json::from_slice(body).map_err(|e| (400, say("what-was-signed-does-not-read", &[("error", &e.to_string())])))
+/// 「[Opus 5.6] Which of `these` a line says, where `says` gives who is to have signed it and whether it is that one.」
+/// 「[Opus 5.6] One that says it, and is not signed by them, is refused with why.」
+fn one_said<'a>(
+    these: impl Iterator<Item = &'a str>,
+    says: impl Fn(&'a str) -> (&'a str, core::result::Result<(), NotSaid>),
+) -> Refusable<Option<&'a str>> {
+    for one in these {
+        match says(one) {
+            (_, Ok(())) => return Ok(Some(one)),
+            (_, Err(NotSaid::Another)) => {}
+            (by, Err(NotSaid::NotSigned(error))) => {
+                return Err((400, asked_wrong(say("the-ucan-is-not-signed-by", &[("agent", by), ("error", &error)]))));
+            }
+        }
+    }
+    Ok(None)
 }
 
-fn decoded(ucan: &str) -> Result<Vec<u8>, Refused> {
-    STANDARD.decode(ucan).map_err(|e| (400, say("the-ucan-is-not-base64", &[("error", &e.to_string())])))
+fn asked<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Refusable<T> {
+    serde_json::from_slice(body).map_err(|e| (400, asked_wrong(say("what-was-signed-does-not-read", &[("error", &e.to_string())]))))
+}
+
+fn decoded(ucan: &str) -> Refusable<Vec<u8>> {
+    STANDARD.decode(ucan).map_err(|e| (400, asked_wrong(say("the-ucan-is-not-base64", &[("error", &e.to_string())]))))
 }
 
 #[cfg(test)]
@@ -557,6 +574,20 @@ mod tests {
         let another = line(&story.robert, &did(&story.alice), &robert);
         assert!(done(fine.firsts(&did(&story.machine), &robert, &[another], 1)).is_err(), "for Alice, by Robert alone");
         assert_eq!(done(fine.shown()).body["agents"], json!([]));
+    }
+
+    #[test]
+    fn a_line_somebody_else_signed_says_so() {
+        let story = story();
+        story.robert_signs();
+        let (robert, bob, alice) = (did(&story.robert), did(&story.bob), did(&story.alice));
+        let as_robert = signed(&story.alice, |nonce| Line { aud: &bob, cmd: "/read", sub: &robert, iss: &robert }.to_sign(nonce));
+        let (status, why) = done(story.fine().firsts(&did(&story.machine), &robert, &[as_robert], 2)).err().unwrap();
+        assert_eq!((status, why.to_string().contains("does not verify")), (400, true), "{why}");
+        let as_bob = signed(&story.alice, |nonce| Line { aud: &alice, cmd: "/read", sub: &robert, iss: &bob }.to_sign(nonce));
+        let asks = json!({ "agent": robert, "person": ALICE, "lines": [{ "aud": alice, "ucan": as_bob }] }).to_string();
+        let refused = done(story.fine().says(asks.as_bytes(), 2));
+        assert_eq!((refused.status, refused.body.to_string().contains("does not verify")), (400, true), "{}", refused.body);
     }
 
     #[test]

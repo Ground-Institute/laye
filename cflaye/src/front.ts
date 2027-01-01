@@ -63,18 +63,30 @@ export function administers(url: URL, method: string, ownName: string | undefine
 // "Bare error violated error axiom"
 // 「[Opus 5.6] The laye behind did not answer, or what stands before it answered for it, with a page or nothing」
 // 「[Opus 5.6] at all: who was asked is said, and all that came back. What that laye says itself passes as it is.」
-export function saysWhy(name: string, ask: Asks): Asks {
+// "connectivity is state btw."
+// 「[Opus 5.6] heard is told why it did not answer, or null where it did, and says the id of the Error that is.」
+export type Heard = (why: string | null) => Promise<string | undefined>;
+const nobody: Heard = async () => undefined;
+
+export function saysWhy(name: string, ask: Asks, heard: Heard = nobody): Asks {
+  const silent = async (why: string, init: ResponseInit) => {
+    const error_id = await heard(why);
+    return Response.json({ error: `${name} was asked, and ${why}`, ...(error_id ? { error_id } : {}) }, init);
+  };
   return async (request) => {
     let answered: Response;
     try {
       answered = await ask(request);
     } catch (unreached: unknown) {
-      return Response.json({ error: `${name} was asked, and did not answer: ${String(unreached)}` }, { status: 502 });
+      return silent(`did not answer: ${String(unreached)}`, { status: 502 });
     }
-    if (answered.status < 500 || (answered.headers.get("Content-Type") ?? "").includes("json")) return answered;
+    if (answered.status < 500 || (answered.headers.get("Content-Type") ?? "").includes("json")) {
+      await heard(null);
+      return answered;
+    }
     const { status, statusText } = answered;
     const came = await answered.text().catch((unread: unknown) => String(unread));
-    return Response.json({ error: `${name} was asked, and answered ${`${status} ${statusText}`.trim()}: ${came || "nothing more"}` }, { status, headers: carried(answered.headers) });
+    return silent(`answered ${`${status} ${statusText}`.trim()}: ${came || "nothing more"}`, { status, headers: carried(answered.headers) });
   };
 }
 
@@ -86,8 +98,8 @@ function carried(from: Headers): Headers {
 }
 
 // 「[Opus 5.6] The laye behind, asked by its own name: not reached, that is said, and is not C failing.」
-export function askedBehind(name: string, ask: Asks): Asks {
-  return saysWhy(name, (request) => ask(atItsName(request, name)));
+export function askedBehind(name: string, ask: Asks, heard: Heard = nobody): Asks {
+  return saysWhy(name, (request) => ask(atItsName(request, name)), heard);
 }
 
 // "ok, but i wanted laye to own A2A, in a proper way."
@@ -241,14 +253,6 @@ export function events(said: string): { events: (string | null)[]; rest: string 
     out.push(data);
   }
   return { events: out, rest };
-}
-
-// "how are we treating error's ? is any of it in line with the recent sacred-error work ?"
-// 「[Opus 5.5] What C's peer answered when it is C's own failure, from 500, as it came; else null.」
-// 「[Opus 5.5] Under 500 it was how C was asked, and the asker is answered the Error.」
-export async function ownFailure(answered: Response): Promise<string | null> {
-  if (answered.status < 500) return null;
-  return answered.clone().text().catch((unread: unknown) => String(unread));
 }
 
 // "you would think C being down, should bring the entire A2A down, how do you plan on making us more resilient still?"
@@ -470,4 +474,11 @@ function pairs(headers: Headers): [string, string][] {
   const all: [string, string][] = [];
   headers.forEach((value, name) => all.push([name, value]));
   return all;
+}
+
+// 「[Opus 5.6] A path as an Error may name it (laye-said route_of): what in it is a word of a route, and nothing」
+// 「[Opus 5.6] somebody put there. A path carries what opens something, as the word a press is told under.」
+export function routeOf(path: string): string {
+  const word = (part: string) => part.length <= 20 && [...part].every((c) => c === "-" || (c >= "a" && c <= "z"));
+  return path.split("/").map((part) => (word(part) ? part : "…")).join("/");
 }

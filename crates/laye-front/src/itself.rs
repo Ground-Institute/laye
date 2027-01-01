@@ -7,6 +7,7 @@
 // "I recommend the agent card over did.json."
 // "yes"
 
+use laye_said::Result;
 use serde_json::{Value, json};
 
 pub use laye_said::itself::{PATH, document};
@@ -23,9 +24,12 @@ const QNTX_NODE_URI: &str =
 /// The node laye stands in front of: its key, as laye was given it, and its
 /// name and origin as the node's own card says them. What the node did not
 /// say is said as why.
-pub fn in_front_of(node_did: &str, card: Result<Value, String>) -> Value {
+pub fn in_front_of(node_did: &str, card: Result<Value>) -> Value {
     let card = match card {
-        Err(why) => return json!({ "id": node_did, "unanswered": why }),
+        Err(why) => {
+            let said = laye_said::Words::of(503, why);
+            return json!({ "id": node_did, "unanswered": said.says, "error_id": said.id });
+        }
         Ok(card) => card,
     };
     let said = card
@@ -92,9 +96,10 @@ mod tests {
 
     #[test]
     fn a_node_that_did_not_answer_is_said_with_why() {
+        let why = laye_said::broke("connection refused");
         assert_eq!(
-            in_front_of(L, Err("connection refused".into())),
-            json!({"id": L, "unanswered": "connection refused"})
+            in_front_of(L, Err(why.clone())),
+            json!({"id": L, "unanswered": "connection refused", "error_id": why.id()})
         );
     }
 

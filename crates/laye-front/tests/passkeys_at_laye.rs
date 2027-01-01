@@ -16,9 +16,7 @@
 // etcd, the `etcd` on PATH or the one $ETCD names, and no QNTX answers.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -38,117 +36,8 @@ const RP: &str = "laye.example";
 const AT_RP: &str = "https://laye.example";
 const AT_L: &str = "https://l.example";
 
-struct Etcd {
-    child: Child,
-    at: String,
-    data: PathBuf,
-}
-
-impl Drop for Etcd {
-    fn drop(&mut self) {
-        if let Err(e) = self.child.kill() {
-            eprintln!("the etcd of this test was not stopped: {e}");
-        }
-        if let Err(e) = self.child.wait() {
-            eprintln!("the etcd of this test did not end: {e}");
-        }
-        if let Err(e) = std::fs::remove_dir_all(&self.data) {
-            eprintln!("{} was not removed: {e}", self.data.display());
-        }
-    }
-}
-
-async fn free_addr() -> SocketAddr {
-    let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    held.local_addr().unwrap()
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("laye-passkeys-{name}-{}", std::process::id()));
-    if let Err(e) = std::fs::remove_dir_all(&dir) {
-        assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{e}");
-    }
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// 「[Fable 5.2] What etcd wrote of why, its last lines: read when it ended or never answered.」
-fn last_said(log: &std::path::Path) -> String {
-    let said = std::fs::read_to_string(log).unwrap_or_default();
-    let lines: Vec<&str> = said.lines().collect();
-    lines[lines.len().saturating_sub(6)..].join("\n")
-}
-
-// 「[Fable 5.2] Each test asks for two free ports and hands them to an etcd, and the tests of」
-// 「[Fable 5.2] this file run at once. On 2026-11-29 one etcd of thirteen never answered in CI」
-// 「[Fable 5.2] and the test waited its twenty seconds out, with etcd's own words thrown away.」
-// 「[Fable 5.2] So what etcd says is kept, an etcd that ended is said with its reason and」
-// 「[Fable 5.2] started again on other ports, and one that never answers fails with its words.」
-async fn etcd(name: &str) -> Etcd {
-    let binary = std::env::var("ETCD").unwrap_or_else(|_| "etcd".into());
-    for start in 0..5 {
-        let client = free_addr().await;
-        let peer = free_addr().await;
-        let data = scratch(&format!("{name}-etcd-{start}"));
-        let log = data.with_extension("log");
-        let said = std::fs::File::create(&log)
-            .unwrap_or_else(|e| panic!("{} was not made: {e}", log.display()));
-        let child = Command::new(&binary)
-            .args(["--name", "t", "--data-dir"])
-            .arg(&data)
-            .args([
-                "--listen-client-urls",
-                &format!("http://{client}"),
-                "--advertise-client-urls",
-                &format!("http://{client}"),
-                "--listen-peer-urls",
-                &format!("http://{peer}"),
-                "--initial-advertise-peer-urls",
-                &format!("http://{peer}"),
-                "--initial-cluster",
-                &format!("t=http://{peer}"),
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(said))
-            .spawn()
-            .unwrap_or_else(|e| panic!("{binary} did not start; these tests run a real etcd: {e}"));
-        let mut etcd = Etcd {
-            child,
-            at: format!("http://{client}"),
-            data,
-        };
-        let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Ok(answer) = ask(
-                client,
-                "127.0.0.1",
-                "POST",
-                "/v3/kv/range",
-                "",
-                r#"{"key":"AA=="}"#,
-            )
-            .await
-                && answer.status == 200
-            {
-                return etcd;
-            }
-            if let Ok(Some(ended)) = etcd.child.try_wait() {
-                eprintln!(
-                    "etcd at {client} ended ({ended}) before it answered, and is started again:\n{}",
-                    last_said(&log)
-                );
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "etcd at {client} never answered:\n{}",
-                last_said(&log)
-            );
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-    panic!("etcd ended before it answered, five times: what it said each time is above");
-}
+mod an_etcd;
+use an_etcd::{Etcd, etcd, free_addr, scratch};
 
 struct Answer {
     status: u16,
@@ -1646,13 +1535,12 @@ async fn the_next_question_follows_on_the_activity_that_stays_after_an_answer() 
     off_the_phone(&kept).await;
 }
 
-// "The live activity starts on the phone. It says A wants to speak to B, and the message."
-// "If the live activity is not on the phone, it comes up again."
+// "laye should be your own, C."
+// "the LGI role was always supposed to be narrow, about names"
+// 「[Fable 5.2] What an agent wants to say to another is put on their person's phone by the laye that person」
+// 「[Fable 5.2] runs on (laye-rns speaks.rs, cflaye src/phone.rs). A laye in front of a node puts none there.」
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
-    use laye_front::rns::v1;
-    use prost::Message;
-
+async fn what_an_agent_wants_to_say_to_another_is_not_put_on_a_phone_by_a_laye_in_front_of_a_node() {
     let OnTheIsland { _etcd, kept, at, laptop, session, heard } = on_the_island("speaks").await;
     let alder = laye_me::fresh();
     let admitted = form(
@@ -1668,69 +1556,18 @@ async fn an_agent_that_wants_to_speak_to_another_comes_up_on_the_phone() {
         let named = signed_ask(at, "POST", "/i/name", key, &given).await;
         assert_eq!(named.status, 200, "{}", named.text);
     }
-
-    let mut tasks = Vec::new();
-    for (nth, says) in ["The tide is in.", "And going out."].into_iter().enumerate() {
-        let send = json!({
-            "message": { "messageId": format!("say-{nth}"), "role": "ROLE_USER", "parts": [{ "text": says }] },
-            "configuration": { "returnImmediately": true },
-        });
-        let sent =
-            signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
-        assert_eq!(sent.status, 200, "{}", sent.text);
-        assert_eq!(
-            sent.body["task"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
-            "{}",
-            sent.text
-        );
-        tasks.push(sent.body["task"]["id"].as_str().unwrap().to_string());
-
-        let (method, body) = called(&heard, nth).await;
-        assert_eq!(method, "Start");
-        let start = v1::A2a2hServiceStartRequest::decode(body).unwrap();
-        assert_eq!((start.activity.as_str(), start.to.as_str()), ("Alder", "Cumulus"));
-        assert_eq!(start.title, "Alder wants to speak to Cumulus");
-        assert_eq!(start.body, says);
-        let shows = format!("{:?}", start.a2ui);
-        assert!(shows.contains("The tide is in.") && shows.contains(says), "{shows}");
-        assert!(shows.contains("send now") && !shows.contains("delay"), "{shows}");
-    }
-
-    // "a press should not take it off my phone"
-    let (method, body) = called(&heard, 2).await;
-    let fed = v1::A2a2hServiceFeedRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), fed.activity.as_str()), ("Feed", "Alder"));
-    let shows = format!("{:?}", fed.a2ui);
-    assert!(shows.contains("released to Cumulus") && shows.contains("And going out."), "{shows}");
-    assert!(!shows.contains("send now"), "nothing is left to decide: {shows}");
-    for task in tasks {
-        let one = signed_get(at, &format!("/a2a/Cumulus/tasks/{task}"), &alder).await;
-        assert_ne!(
-            one.body["status"]["state"], "TASK_STATE_INPUT_REQUIRED",
-            "pressed on the island, it no longer waits: {}",
-            one.text
-        );
-    }
-
-    // 「[Fable 5.2] Cumulus takes it from its row: that is the end of it on the phone.」
-    let on_the_row = kept.under(laye_front::collected::NEWS).await.unwrap();
-    let [(news, _)] = on_the_row.as_slice() else {
-        panic!("what was let go is one item on the row of Cumulus: {}", on_the_row.len());
-    };
-    let id = news.to_string();
-    let id = id.strip_prefix(laye_front::collected::NEWS).unwrap();
-    let whole = signed_get(at, &format!("/am/statusline/{id}"), &session).await;
-    assert_eq!(whole.status, 200, "{}", whole.text);
-    let (method, body) = called(&heard, 3).await;
-    let end = v1::A2a2hServiceEndRequest::decode(body).unwrap();
-    assert_eq!((method.as_str(), end.activity.as_str()), ("End", "Alder"));
-    for _ in 0..100 {
-        if kept.under(laye_front::speaks::SPEAKS).await.unwrap().is_empty() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("nothing of Alder is on the phone, and it is still kept as on it");
+    let send = json!({
+        "message": { "messageId": "say-0", "role": "ROLE_USER", "parts": [{ "text": "The tide is in." }] },
+        "configuration": { "returnImmediately": true },
+    });
+    let sent = signed_ask(at, "POST", "/a2a/Cumulus/message:send", &alder, &send.to_string()).await;
+    assert_eq!(sent.status, 200, "{}", sent.text);
+    assert_eq!(sent.body["task"]["status"]["state"], "TASK_STATE_INPUT_REQUIRED", "{}", sent.text);
+    // 「[Fable 5.2] It waits here, as it did. The service hears nothing of it, and nothing is kept as on a phone.」
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let calls: Vec<String> = heard.lock().unwrap().iter().map(|(method, _)| method.clone()).collect();
+    assert!(calls.is_empty(), "the service was called: {calls:?}");
+    assert!(kept.under("/island/speaks/").await.unwrap().is_empty(), "something of Alder is kept as on a phone");
 }
 
 async fn signed_get(front: SocketAddr, path: &str, by: &Keypair) -> Answer {

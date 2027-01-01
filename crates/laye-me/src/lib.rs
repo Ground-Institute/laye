@@ -21,15 +21,17 @@ pub enum MeError {
     Decode(#[from] DecodingError),
     #[error("keypair protobuf encode: {0}")]
     Encode(String),
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum VerifyError {
+    #[error("not hex: {0}")]
+    NotHex(String),
     #[error("signer_pubkey not a valid Ed25519 key: {0}")]
     BadSignerKey(String),
     #[error("signature does not match canonical bytes")]
     BadSignature,
 }
+
+// "they should be typed"
+/// 「[Opus 5.6] Nothing here fails with a text. Who calls it makes the Error, which knows where it was asked.」
+pub type Result<T> = core::result::Result<T, MeError>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BindingClaim {
@@ -63,14 +65,14 @@ impl BindingClaim {
 }
 
 impl SignedBinding {
-    pub fn verify(&self) -> Result<(), VerifyError> {
+    pub fn verify(&self) -> Result<()> {
         let ed = libp2p_identity::ed25519::PublicKey::try_from_bytes(&self.signer_pubkey)
-            .map_err(|e| VerifyError::BadSignerKey(format!("{e}")))?;
+            .map_err(|e| MeError::BadSignerKey(format!("{e}")))?;
         let public: PublicKey = ed.into();
         if public.verify(&self.claim.canonical_bytes(), &self.signature) {
             Ok(())
         } else {
-            Err(VerifyError::BadSignature)
+            Err(MeError::BadSignature)
         }
     }
 }
@@ -85,17 +87,14 @@ fn hex_lower(bytes: &[u8]) -> String {
     s
 }
 
-fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
+fn hex_decode(s: &str) -> Result<Vec<u8>> {
     if !s.len().is_multiple_of(2) {
-        return Err(format!("hex length not even: {}", s.len()));
+        return Err(MeError::NotHex(format!("its length, {}, is not even", s.len())));
     }
     let mut out = Vec::with_capacity(s.len() / 2);
     for chunk in s.as_bytes().chunks(2) {
         let [hi_byte, lo_byte] = chunk[..] else {
-            return Err(format!(
-                "hex chunk of {} bytes after even-length check",
-                chunk.len()
-            ));
+            return Err(MeError::NotHex(format!("a chunk of {} bytes", chunk.len())));
         };
         let hi = hex_nibble(hi_byte)?;
         let lo = hex_nibble(lo_byte)?;
@@ -104,12 +103,12 @@ fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn hex_nibble(c: u8) -> Result<u8, String> {
+fn hex_nibble(c: u8) -> Result<u8> {
     match c {
         b'0'..=b'9' => Ok(c - b'0'),
         b'a'..=b'f' => Ok(10 + c - b'a'),
         b'A'..=b'F' => Ok(10 + c - b'A'),
-        _ => Err(format!("non-hex byte: 0x{c:02x}")),
+        _ => Err(MeError::NotHex(format!("the byte 0x{c:02x}"))),
     }
 }
 
@@ -154,18 +153,18 @@ pub fn fresh() -> Keypair {
     Keypair::generate_ed25519()
 }
 
-pub fn load(bytes: &[u8]) -> Result<Keypair, MeError> {
+pub fn load(bytes: &[u8]) -> Result<Keypair> {
     Keypair::from_protobuf_encoding(bytes).map_err(MeError::Decode)
 }
 
-pub fn to_bytes(keypair: &Keypair) -> Result<Vec<u8>, MeError> {
+pub fn to_bytes(keypair: &Keypair) -> Result<Vec<u8>> {
     keypair
         .to_protobuf_encoding()
         .map_err(|e| MeError::Encode(format!("{e}")))
 }
 
 #[cfg(feature = "rand")]
-pub fn load_or_fresh(bytes: Option<&[u8]>) -> Result<Keypair, MeError> {
+pub fn load_or_fresh(bytes: Option<&[u8]>) -> Result<Keypair> {
     match bytes {
         Some(b) => load(b),
         None => Ok(fresh()),
@@ -340,14 +339,14 @@ mod tests {
     fn verify_fails_on_tampered_signature() {
         let mut sb = sample_signed_binding();
         sb.signature[0] ^= 0xff;
-        assert!(matches!(sb.verify(), Err(VerifyError::BadSignature)));
+        assert!(matches!(sb.verify(), Err(MeError::BadSignature)));
     }
 
     #[test]
     fn verify_fails_on_tampered_claim() {
         let mut sb = sample_signed_binding();
         sb.claim.canonical_id = "https://mastodon.example/@spike".to_string();
-        assert!(matches!(sb.verify(), Err(VerifyError::BadSignature)));
+        assert!(matches!(sb.verify(), Err(MeError::BadSignature)));
     }
 
     #[test]
@@ -359,6 +358,6 @@ mod tests {
             .try_into_ed25519()
             .expect("ed25519")
             .to_bytes();
-        assert!(matches!(sb.verify(), Err(VerifyError::BadSignature)));
+        assert!(matches!(sb.verify(), Err(MeError::BadSignature)));
     }
 }
