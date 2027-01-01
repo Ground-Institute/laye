@@ -24,6 +24,8 @@ use serde_json::{Value, json};
 
 mod asked;
 pub use asked::{ASKED_PATH, Became, answered};
+pub mod speaks;
+pub use speaks::DISMISS;
 
 #[allow(clippy::all, clippy::pedantic)]
 pub mod v1 {
@@ -736,6 +738,19 @@ pub fn word(agent: &str) -> String {
         .chars()
         .take(WORD_AT_MOST)
         .collect()
+}
+
+/// 「[Fable 5.2] What was answered, as its first sentence.」
+pub fn first_sentence(answered: &str) -> String {
+    let first = answered.trim().lines().next().unwrap_or_default();
+    [". ", "! ", "? "]
+        .iter()
+        .filter_map(|end| first.split_once(end).map(|(sentence, _)| (sentence, end)))
+        .min_by_key(|(sentence, _)| sentence.len())
+        .map_or_else(
+            || first.to_string(),
+            |(sentence, end)| format!("{sentence}{}", end.trim()),
+        )
 }
 
 /// 「[Opus 5.5] What was said, as one line: its words, cut at `at_most` characters.」

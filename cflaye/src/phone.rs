@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use laye_rns::speaks::{Pressed, SPEAKS, Speaks};
 use laye_rns::{HELD, ON_THE_PHONE, Phone, Service, Then, under};
 use laye_said::Store;
 use laye_said::collected::Collections;
@@ -50,6 +51,8 @@ pub struct Asks {
     origin: Rc<str>,
     phone: Rc<str>,
     person: Rc<str>,
+    /// 「[Fable 5.2] This laye's own address, where the service tells it of a press. Empty where it has no name of its own.」
+    at: Rc<str>,
 }
 
 impl Service for Asks {
@@ -130,6 +133,7 @@ impl Asks {
             origin: said(RNS)?.into(),
             phone: said(RNS_PHONE)?.into(),
             person: said(crate::OPERATOR).unwrap_or_default().into(),
+            at: said(crate::OWN_NAME).map(|name| format!("https://{name}")).unwrap_or_default().into(),
         })
     }
 
@@ -225,6 +229,64 @@ impl Asks {
             }
         }
         Ok(())
+    }
+
+    // "laye should be your own, C."
+    // "it is this thing i need to go through about how most of what I have built is with this awful polling cancer built into everything."
+    /// 「[Fable 5.2] What this laye's agents want to say to each other is brought to their person's phone by this laye:」
+    /// 「[Fable 5.2] as what waits changed, and as its time came. One look at a time; what changed meanwhile is looked at」
+    /// 「[Fable 5.2] after it. Then this laye sleeps, until something changes, its time comes, or the service tells of a press.」
+    pub async fn speaks(&self) {
+        {
+            let now = js_sys::Date::now();
+            let mut stands = self.stands.borrow_mut();
+            if let Some(Stand::Busy { since, again }) = stands.get_mut(SPEAKS)
+                && now - *since < A_STEP_AT_MOST
+            {
+                *again = true;
+                return;
+            }
+            stands.insert(SPEAKS.into(), Stand::Busy { since: now, again: false });
+        }
+        loop {
+            match self.looks().await {
+                Ok(Some(at)) => {
+                    if let Err(why) = InStorage(self.state.storage()).wakes_by(at.saturating_mul(1000)).await {
+                        self.reported(&crate::said::made(500, "this laye was not asked to wake for what its agents want to say", why));
+                    }
+                }
+                Ok(None) => {}
+                Err(why) => {
+                    self.reported(&crate::said::made(503, "what agents want to say to each other was not brought to the phone", why));
+                }
+            }
+            let mut stands = self.stands.borrow_mut();
+            if !matches!(stands.get(SPEAKS), Some(Stand::Busy { again: true, .. })) {
+                stands.remove(SPEAKS);
+                return;
+            }
+            stands.insert(SPEAKS.into(), Stand::Busy { since: js_sys::Date::now(), again: false });
+        }
+    }
+
+    async fn looks(&self) -> Result<Option<u64>, String> {
+        if self.at.is_empty() {
+            return Err(format!("this laye has no name of its own ({}) for the service to tell it of a press at", crate::OWN_NAME));
+        }
+        let kept = self.kept();
+        Speaks { kept: &kept, laye: &self.did, service: self, at: &self.at }.looks().await
+    }
+
+    /// 「[Fable 5.2] Beside whoever changed what waits: nobody waits for the service.」
+    pub fn speaks_beside(&self) {
+        let this = self.clone();
+        self.state.wait_until(async move { this.speaks().await });
+    }
+
+    /// 「[Fable 5.2] The service told of a press, by the word this laye gave it (laye-rns speaks.rs).」
+    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Error)> {
+        let kept = self.kept();
+        Speaks { kept: &kept, laye: &self.did, service: self, at: &self.at }.pressed(word, agent).await
     }
 
     pub fn phone<'a>(&'a self, kept: &'a Kept<InStorage>) -> Phone<'a, Kept<InStorage>, Self> {

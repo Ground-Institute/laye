@@ -4,45 +4,53 @@
 // "It cannot be delayed here. It releases itself in 8 hours anyway."
 // "The live activity notifies a second time."
 // "It releases by itself. Everything A said reaches agent B."
+// "laye should be your own, C."
+// "we will never everpay a cent to cloudfront as along as we can do something on our side"
+// "the LGI role was always supposed to be narrow, about names"
+// "it is this thing i need to go through about how most of what I have built is with this awful polling cancer built into everything."
+// "as if it's the pattern to copy."
 
 //! 「[Opus 5.6] An agent that wants to speak to another of the same person, on their phone through Remote」
 //! 「[Opus 5.6] Notification Service's A2A2HService. When it stands there, what is pressed on it does, and when it」
 //! 「[Opus 5.6] goes, is decided here.」
+//!
+//! 「[Fable 5.2] By the laye that keeps what the agent said, and by no other. It looks as what waits changed, as its」
+//! 「[Fable 5.2] time came, and as the service tells it of a press: nothing is asked over and over.」
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
-use std::time::Duration;
 
+use laye_said::collected::{
+    Act, By, Collected, Collections, News, STANDS_ANSWERED, Said, Turning, secs, stamp,
+};
 use laye_said::governance::say;
+use laye_said::{Op, Stays, Store};
 use sacred_error::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::asks_the_phone::Rns;
-use crate::collected::{
-    Act, By, Collected, Collections, News, STANDS_ANSWERED, Said, Turning, secs, stamp,
+use crate::{
+    CATALOG, Service, call_of, first_sentence, gone, json_of_struct, line, made, reason, structed,
+    v1, word,
 };
-use crate::etcd::{Etcd, Op, Stays};
-use crate::kept_at_c::{self, THE_ISLAND};
-use crate::rns::{gone, reason, reported, structed, v1, word};
-use crate::{Inner, island, made, now};
 
 const A2A2H_SERVICE: &str = "/rns.v1.A2A2HService/";
 
 /// 「[Opus 5.6] `/island/speaks/<laye>/<agent>`: what of the agent stands on the phone.」
 pub const SPEAKS: &str = "/island/speaks/";
 
+/// 「[Fable 5.2] Where the service tells a laye of a press, at the laye's own name: `<TOLD><word>`, the word the」
+/// 「[Fable 5.2] laye gave the service with the start and nobody else.」
+pub const TOLD: &str = "/laye/device/pressed/";
+
+/// 「[Fable 5.2] Where the press was made, as what waits says who let it go.」
+const THE_ISLAND: &str = "the island";
+
+/// 「[Fable 5.2] The option that takes what was answered off the phone.」
+pub const DISMISS: &str = "dismiss";
+
 const BEFORE_IT_GOES: u64 = 15 * 60;
 
 const ON_THE_PHONE_AT_MOST: u64 = 5 * 60 * 60;
-
-const LISTENS_EVERY: Duration = Duration::from_secs(2);
-const LISTENS_LATER_EVERY: Duration = Duration::from_secs(10);
-const JUST_ALERTED: u64 = 10 * 60;
-const LOOKS_AT_LEAST_EVERY: Duration = Duration::from_secs(60);
-
-/// 「[Opus 5.6] Before the id of a collection C keeps: this laye may keep one of the same two agents.」
-const AT_C: &str = "c/";
 
 const SEND_NOW: &str = "send now";
 const DELAY: &str = "delay";
@@ -74,9 +82,8 @@ struct OnThePhone {
     /// 「[Opus 5.6] The number of the last press done.」
     pressed: i64,
     refused: String,
-    /// 「[Fable 5.2] The refusal to read its presses reported last: each pass reads them before it feeds or ends,」
-    /// 「[Fable 5.2] and one kept place for both would say both at every pass.」
-    refused_presses: String,
+    /// 「[Fable 5.2] The word the service tells this laye of a press by: given to the service with each start of it.」
+    told: String,
     /// 「[Fable 5.2] The agent what stands was said to, by its did:key.」
     to_did: String,
 }
@@ -339,19 +346,20 @@ fn next(row: &OnThePhone, waits: &[Waits], now: u64) -> Does {
         .map_or(Does::End, |w| Does::Alert((*w).clone()))
 }
 
-fn rests(rows: &[OnThePhone], waits: &[Waits], now: u64) -> Duration {
-    let mut rests = LOOKS_AT_LEAST_EVERY;
-    for w in waits.iter().filter(|w| w.goes > now + BEFORE_IT_GOES) {
-        rests = rests.min(Duration::from_secs(w.goes - BEFORE_IT_GOES - now));
-    }
-    for row in rows.iter().filter(|row| row.stands(now)) {
-        rests = rests.min(if now < row.alerted + JUST_ALERTED {
-            LISTENS_EVERY
-        } else {
-            LISTENS_LATER_EVERY
-        });
-    }
-    rests
+/// 「[Fable 5.2] When what stands changes by the clock alone: 15 minutes before something goes by itself or comes」
+/// 「[Fable 5.2] back from being put off, and as what was answered goes. None where nothing of it does.」
+fn wakes(waits: &[Waits], now: u64) -> Option<u64> {
+    let before = waits
+        .iter()
+        .filter(|w| w.went.is_none())
+        .flat_map(|w| [w.goes, w.held_until])
+        .filter(|at| *at > now + BEFORE_IT_GOES)
+        .map(|at| at - BEFORE_IT_GOES);
+    let answered = waits.iter().filter_map(|w| match &w.went {
+        Some(Went::Ended { at, .. }) => Some(secs(at) + STANDS_ANSWERED),
+        _ => None,
+    });
+    before.chain(answered).filter(|at| *at > now).min()
 }
 
 /// 「[Fable 5.2] The time of day of a stamp, as the island's own lines say it.」
@@ -385,7 +393,7 @@ fn went_says(w: &Waits, went: &Went) -> (String, String, bool, u64) {
             answered,
         } => {
             let goes = secs(ended) + STANDS_ANSWERED;
-            let sentence = island::first_sentence(answered);
+            let sentence = first_sentence(answered);
             let mut says = format!(
                 "{to} answered {} UTC · goes by itself {} UTC",
                 at(ended),
@@ -395,7 +403,7 @@ fn went_says(w: &Waits, went: &Went) -> (String, String, bool, u64) {
                 sentence
             } else {
                 if !sentence.is_empty() {
-                    says = format!("{says}\n{}", island::line(&sentence, 90));
+                    says = format!("{says}\n{}", line(&sentence, 90));
                 }
                 format!("{to}: its turn failed")
             };
@@ -408,14 +416,14 @@ fn shown(agent: &str, w: &Waits, now: u64) -> Value {
     if let Some(went) = &w.went {
         let (title, says, dismissed, due) = went_says(w, went);
         let options: Vec<Value> = dismissed
-            .then(|| json!({ "label": island::DISMISS, "means": "yes" }))
+            .then(|| json!({ "label": DISMISS, "means": "yes" }))
             .into_iter()
             .collect();
         return json!({
             "version": "1.0",
             "createSurface": {
                 "surfaceId": format!("a2a2h/{agent}"),
-                "catalogId": crate::rns::CATALOG,
+                "catalogId": CATALOG,
                 "components": [
                     { "id": "root", "component": "Pill", "child": "waits", "title": { "@path": "/title" } },
                     {
@@ -453,7 +461,7 @@ fn shown(agent: &str, w: &Waits, now: u64) -> Value {
         "version": "1.0",
         "createSurface": {
             "surfaceId": format!("a2a2h/{agent}"),
-            "catalogId": crate::rns::CATALOG,
+            "catalogId": CATALOG,
             "components": [
                 { "id": "root", "component": "Pill", "child": "waits", "title": { "@path": "/title" } },
                 {
@@ -500,7 +508,7 @@ fn press_of(action: &Value, option: &str) -> Option<Press> {
 
 /// 「[Opus 5.6] A message that came after what was pressed on is not part of the press.」
 fn acts(press: &Press, waits: &[Waits], now: u64) -> Vec<Act> {
-    if press.option == island::DISMISS {
+    if press.option == DISMISS {
         let turned = |w: &&Waits| {
             w.collection == press.collection
                 && matches!(w.went, Some(Went::Runs { .. } | Went::Ended { .. }))
@@ -552,128 +560,20 @@ fn acts(press: &Press, waits: &[Waits], now: u64) -> Vec<Act> {
 /// 「[Opus 5.6] By agent, whose it is. None is an agent no person here said yes to.」
 type Persons = HashMap<String, Option<String>>;
 
-/// 「[Opus 5.6] Everything that waits on an agent's word to another is looked at in one go: as it comes, as it is」
-/// 「[Opus 5.6] about to go, and for a press while it stands on the phone.」
-pub(crate) async fn keeps_the_phone(inner: Arc<Inner>) {
-    let (Some(rns), Some(keys)) = (&inner.rns, &inner.passkeys) else {
-        return;
-    };
-    let etcd = &keys.etcd;
-    let held = Collections {
-        kept: etcd,
-        laye: &inner.did,
-    };
-    let mut changed = inner.collected_changed.subscribe();
-    let mut persons = Persons::new();
-    if inner.c.is_some() {
-        inner.kept_at_c.is_heard().await;
-    }
-    loop {
-        changed.mark_unchanged();
-        let rests = match looks(&inner, rns, etcd, &held, &mut persons).await {
-            Ok(rests) => rests,
-            Err(why) => {
-                reported(&made(
-                    503,
-                    "what agents want to say to each other was not brought to the phone".into(),
-                    why,
-                ));
-                LOOKS_AT_LEAST_EVERY
-            }
-        };
-        if tokio::time::timeout(rests, changed.changed()).await.is_ok() {
-            persons.clear();
-        }
-    }
+/// 「[Fable 5.2] What the agents of one laye want to say, on its person's phone: kept in `kept`, said through」
+/// 「[Fable 5.2] `service`, by the laye that keeps what they said.」
+pub struct Speaks<'a, S, R> {
+    pub kept: &'a S,
+    pub laye: &'a str,
+    pub service: &'a R,
+    /// 「[Fable 5.2] This laye's own address, `https://<its name>`: where the service tells it of a press.」
+    pub at: &'a str,
 }
 
-async fn looks(
-    inner: &Inner,
-    rns: &Rns,
-    etcd: &Etcd,
-    held: &Collections<'_, Etcd>,
-    persons: &mut Persons,
-) -> Result<Duration, String> {
-    let under = format!("{SPEAKS}{}/", inner.did);
-    let mut rows: BTreeMap<String, OnThePhone> = BTreeMap::new();
-    for (key, kv) in etcd.under(&under).await? {
-        let row: OnThePhone =
-            serde_json::from_slice(&kv.value).map_err(|e| format!("{key}: {e}"))?;
-        rows.insert(row.agent.clone(), row);
-    }
-    let mut speaking: BTreeMap<String, Vec<Waits>> = BTreeMap::new();
-    let mut all = held.all().await?;
-    all.extend(inner.kept_at_c.all().into_iter().map(|c| Collected {
-        id: format!("{AT_C}{}", c.id),
-        ..c
-    }));
-    for c in all {
-        let stands: Vec<Waits> = Waits::of(&c)
-            .into_iter()
-            .chain(Waits::turning(&c))
-            .collect();
-        if !stands.is_empty() && of_one_person(held, &Between::of(&c), persons).await {
-            speaking.entry(c.from.clone()).or_default().extend(stands);
-        }
-    }
-    // 「[Fable 5.2] Asked of etcd only while something stands on the phone: nothing else is fed.」
-    if rows.values().any(|row| row.stands(now())) {
-        for news in held.on_the_row(now()).await? {
-            let Some(first) = news.said.first() else {
-                continue;
-            };
-            let between = Between {
-                from: &first.from,
-                from_did: &first.from_did,
-                to: &news.to,
-                did: &news.did,
-            };
-            if let Some(w) = Waits::on_the_row(&news, now())
-                && of_one_person(held, &between, persons).await
-            {
-                speaking.entry(first.from.clone()).or_default().push(w);
-            }
-        }
-    }
-    let agents: BTreeSet<String> = rows.keys().chain(speaking.keys()).cloned().collect();
-    let mut after = Vec::new();
-    for agent in agents {
-        let mut row = rows.remove(&agent).unwrap_or_else(|| OnThePhone {
-            agent: agent.clone(),
-            pressed: i64::try_from(now())
-                .unwrap_or(i64::MAX)
-                .saturating_mul(1000),
-            ..OnThePhone::default()
-        });
-        let was = row.clone();
-        let waits = speaking.get(&agent).map_or(&[][..], Vec::as_slice);
-        let key = format!("{under}{agent}");
-        if row.stands(now()) && pressed(inner, rns, etcd, held, &mut row, waits).await {
-            keep(etcd, &key, &row).await?;
-            return Ok(Duration::ZERO);
-        }
-        row.remembers(waits, now());
-        let does = next(&row, waits, now());
-        brought(inner, rns, &mut row, does).await;
-        if next(&row, waits, now()) == Does::Forget {
-            etcd.txn(&[], vec![Op::Delete(key)]).await?;
-            continue;
-        }
-        if row != was {
-            keep(etcd, &key, &row).await?;
-        }
-        after.push(row);
-    }
-    let waits: Vec<Waits> = speaking.into_values().flatten().collect();
-    Ok(rests(&after, &waits, now()))
-}
-
-async fn keep(etcd: &Etcd, key: &str, row: &OnThePhone) -> Result<(), String> {
-    let value = serde_json::to_vec(row).map_err(|e| e.to_string())?;
-    let stays = Stays::For(7 * laye_said::A_DAY);
-    etcd.txn(&[], vec![Op::Put(key.into(), value, stays)])
-        .await?;
-    Ok(())
+/// 「[Fable 5.2] What the service told of was read and done: whether what waits changed by it, and what of it failed.」
+pub struct Pressed {
+    pub changed: bool,
+    pub failed: Option<Error>,
 }
 
 /// 「[Fable 5.2] Who said it and who it is for, as a collection or what was let go from it names them.」
@@ -695,251 +595,369 @@ impl<'a> Between<'a> {
     }
 }
 
-async fn of_one_person(
-    held: &Collections<'_, Etcd>,
-    c: &Between<'_>,
-    persons: &mut Persons,
-) -> bool {
-    let mut first = false;
-    for did in [c.from_did, c.did] {
-        if !persons.contains_key(did) {
-            first = true;
-            let person = held.person_of_agent(did).await;
-            if let Err(why) = &person {
-                eprintln!("laye-front: whose {did} is, for what it says to be on a phone: {why}");
-            }
-            persons.insert(did.to_string(), person.ok());
+impl<S: Store, R: Service> Speaks<'_, S, R> {
+    fn held(&self) -> Collections<'_, S> {
+        Collections {
+            kept: self.kept,
+            laye: self.laye,
         }
     }
-    let whose = |did: &str| persons.get(did).and_then(Option::as_ref);
-    let named = !c.from.is_empty() && !c.from.starts_with("did:");
-    let one = named && whose(c.from_did).is_some() && whose(c.from_did) == whose(c.did);
-    if first && !one {
-        eprintln!(
-            "laye-front: what {:?} ({}) says to {} is not put on a phone by itself: {:?} and {:?}",
-            c.from,
-            c.from_did,
-            c.to,
-            whose(c.from_did),
-            whose(c.did)
-        );
-    }
-    one
-}
 
-async fn brought(inner: &Inner, rns: &Rns, row: &mut OnThePhone, does: Does) {
-    let agent = row.agent.clone();
-    let did = match &does {
-        Does::Rest | Does::Forget => return,
-        Does::Alert(w) => rns.speaks(inner, &agent, w).await.map(|start| {
-            row.alerted_of(w, start, now());
-            format!("alerted that it wants to speak to {}", w.to)
-        }),
-        Does::Feed(w) => rns.fed(inner, &agent, w).await.map(|()| {
-            row.shows = shown(&agent, w, now()).to_string();
-            row.to_did.clone_from(&w.to_did);
-            if w.went.is_some() {
-                format!("was fed what became of what it said to {}", w.to)
-            } else {
-                format!("was fed what it wants to say to {}", w.to)
-            }
-        }),
-        Does::End => rns.off(inner, &agent).await.map(|()| {
-            row.start.clear();
-            "has nothing left to say, and is off the phone".into()
-        }),
-    };
-    match did {
-        Ok(what) => {
-            eprintln!("laye-front: {agent} on the phone: {what}");
-            row.refused.clear();
-        }
-        Err(refused) => {
-            if gone(&refused) {
-                row.start.clear();
-                return;
-            }
-            // 「[Opus 5.6] Apple took it, and the phone did not say it has it: alerting again would be a second alert.」
-            if let (Does::Alert(w), "REASON_PHONE_SILENT") = (&does, reason(&refused)) {
-                row.alerted_of(w, "not said by the phone".into(), now());
-            }
-            // "we make sure its not hidden"
-            // 「[Fable 5.2] With what was refused: a feed and then an end refused for one reason are two things to say.」
-            let act = match &does {
-                Does::Alert(_) => "Alert",
-                Does::Feed(_) => "Feed",
-                _ => "End",
-            };
-            let why = format!("{act} {}", reason(&refused));
-            if why != row.refused {
-                reported(&refused);
-                row.refused = why;
-            }
-        }
+    fn under(&self) -> String {
+        format!("{SPEAKS}{}/", self.laye)
     }
-}
 
-/// 「[Opus 5.6] Whether anything was pressed, and done.」
-async fn pressed(
-    inner: &Inner,
-    rns: &Rns,
-    etcd: &Etcd,
-    held: &Collections<'_, Etcd>,
-    row: &mut OnThePhone,
-    waits: &[Waits],
-) -> bool {
-    let presses = match rns.presses(inner, &row.agent, row.pressed).await {
-        Ok(presses) => {
-            row.refused_presses.clear();
-            presses
+    async fn rows(&self) -> Result<BTreeMap<String, OnThePhone>, String> {
+        let mut rows = BTreeMap::new();
+        for (key, kv) in self.kept.under(&self.under()).await? {
+            let row: OnThePhone =
+                serde_json::from_slice(&kv.value).map_err(|e| format!("{key}: {e}"))?;
+            rows.insert(row.agent.clone(), row);
         }
-        Err(refused) => {
-            if gone(&refused) {
-                row.start.clear();
-            } else if reason(&refused) != row.refused_presses {
-                reported(&refused);
-                row.refused_presses = reason(&refused).into();
-            }
-            return false;
-        }
-    };
-    let any = !presses.is_empty();
-    let route = inner.roots.all().into_iter().next().unwrap_or_default();
-    for one in presses {
-        row.pressed = one.number;
-        // 「[Opus 5.6] The island draws what was pressed until it is fed: it is fed again where it still waits.」
-        row.shows.clear();
-        let action = one
-            .action
-            .as_ref()
-            .map(crate::rns::json_of_struct)
-            .unwrap_or_default();
-        let Some(press) = press_of(&action, &one.option) else {
-            reported(&made(
-                502,
-                format!(
-                    "a press on what {} wants to say was not understood",
-                    row.agent
-                ),
-                action.to_string(),
-            ));
-            continue;
-        };
-        let does = acts(&press, waits, now());
-        if does.is_empty() {
-            eprintln!(
-                "laye-front: {} was pressed on what {} wanted to say, and it waits no more",
-                press.option, row.agent
-            );
-        }
-        for act in does {
-            let done = if let Some(collection) = press.collection.strip_prefix(AT_C) {
-                kept_at_c::act(inner, &press.to, collection, &act).await
-            } else {
-                let by = By::pressed(&route, true, THE_ISLAND);
-                held.act(&press.to, Some(&press.collection), &act, by, now())
-                    .await
-                    .map(|_| ())
-            };
-            match done {
-                Ok(()) => eprintln!(
-                    "laye-front: {} was pressed on what {} wants to say, and is done",
-                    press.option, row.agent
-                ),
-                Err(failure) => reported(&failure.pass(format!(
-                    "{:?}, pressed on the island, was not done to what {} wants to say",
-                    press.option, row.agent
-                ))),
-            }
-        }
+        Ok(rows)
     }
-    if any {
-        crate::carry(inner, etcd).await;
-        crate::changed_now(inner);
-    }
-    any
-}
 
-impl Rns {
-    async fn speaks(&self, inner: &Inner, agent: &str, w: &Waits) -> Result<String, Error> {
-        let asked = speaking(&self.phone, agent, w, now());
-        let said: v1::A2a2hServiceStartResponse = self
-            .call_of(
-                inner,
-                A2A2H_SERVICE,
-                "Start",
-                &asked,
-                &format!(
-                    "that {agent} wants to speak to {} was not put on the phone",
-                    w.to
-                ),
-            )
+    /// 「[Fable 5.2] What waits, by the agent that said it. What was let go is read too only while something stands」
+    /// 「[Fable 5.2] on the phone: nothing else is fed.」
+    async fn waits(&self, stands: bool, now: u64) -> Result<BTreeMap<String, Vec<Waits>>, String> {
+        let held = self.held();
+        let mut persons = Persons::new();
+        let mut speaking: BTreeMap<String, Vec<Waits>> = BTreeMap::new();
+        for c in held.all().await? {
+            let of_it: Vec<Waits> = Waits::of(&c)
+                .into_iter()
+                .chain(Waits::turning(&c))
+                .collect();
+            if !of_it.is_empty() && self.of_one_person(&held, &Between::of(&c), &mut persons).await {
+                speaking.entry(c.from.clone()).or_default().extend(of_it);
+            }
+        }
+        if stands {
+            for news in held.on_the_row(now).await? {
+                let Some(first) = news.said.first() else {
+                    continue;
+                };
+                let between = Between {
+                    from: &first.from,
+                    from_did: &first.from_did,
+                    to: &news.to,
+                    did: &news.did,
+                };
+                if let Some(w) = Waits::on_the_row(&news, now)
+                    && self.of_one_person(&held, &between, &mut persons).await
+                {
+                    speaking.entry(first.from.clone()).or_default().push(w);
+                }
+            }
+        }
+        Ok(speaking)
+    }
+
+    /// 「[Fable 5.2] Everything that waits on an agent's word to another is looked at once: as what waits changed, and」
+    /// 「[Fable 5.2] as its time came. Said back is when it is to be looked at again by the clock alone, if ever.」
+    pub async fn looks(&self) -> Result<Option<u64>, String> {
+        let now = self.service.now();
+        let mut rows = self.rows().await?;
+        let speaking = self
+            .waits(rows.values().any(|row| row.stands(now)), now)
             .await?;
-        Ok(said.start)
+        let agents: BTreeSet<String> = rows.keys().chain(speaking.keys()).cloned().collect();
+        for agent in agents {
+            let mut row = rows.remove(&agent).unwrap_or_else(|| OnThePhone {
+                agent: agent.clone(),
+                pressed: i64::try_from(now).unwrap_or(i64::MAX).saturating_mul(1000),
+                told: laye_said::jwt::fresh_jti(),
+                ..OnThePhone::default()
+            });
+            let was = row.clone();
+            let waits = speaking.get(&agent).map_or(&[][..], Vec::as_slice);
+            let key = format!("{}{agent}", self.under());
+            row.remembers(waits, now);
+            let does = next(&row, waits, now);
+            self.brought(&mut row, does, now).await;
+            if next(&row, waits, now) == Does::Forget {
+                self.kept.txn(&[], vec![Op::Delete(key)]).await?;
+                continue;
+            }
+            if row != was {
+                self.keep(&key, &row).await?;
+            }
+        }
+        let waits: Vec<Waits> = speaking.into_values().flatten().collect();
+        Ok(wakes(&waits, now))
     }
 
-    async fn fed(&self, inner: &Inner, agent: &str, w: &Waits) -> Result<(), Error> {
-        let asked = v1::A2a2hServiceFeedRequest {
-            activity: agent.into(),
-            a2ui: vec![structed(&shown(agent, w, now()))],
-            title: String::new(),
-            body: String::new(),
+    // "we will never everpay a cent to cloudfront as along as we can do something on our side"
+    /// 「[Fable 5.2] The service told of a press on what `agent` wants to say, by the word this laye gave it with the」
+    /// 「[Fable 5.2] start. Every press since the last one done is read once, and done. What is told is only that」
+    /// 「[Fable 5.2] there is a press: what was pressed is the service's to say, to this laye's own signature.」
+    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Error)> {
+        let now = self.service.now();
+        let key = format!("{}{agent}", self.under());
+        let title = format!("a press on what {agent} wants to say was not done");
+        let not = |why: String| (500, made(500, title.clone(), why));
+        let mut row: OnThePhone = match self.kept.get(&key).await.map_err(not)? {
+            Some(kv) => serde_json::from_slice(&kv.value).map_err(|e| not(format!("{key}: {e}")))?,
+            None => {
+                return Err((
+                    404,
+                    made(
+                        404,
+                        title.clone(),
+                        format!("nothing of {agent} is on a phone by this laye"),
+                    ),
+                ));
+            }
         };
-        let _: v1::A2a2hServiceFeedResponse = self
-            .call_of(
-                inner,
-                A2A2H_SERVICE,
-                "Feed",
-                &asked,
-                &format!(
-                    "what {agent} wants to say to {} was not brought up to date",
-                    w.to
+        if row.told.is_empty() || row.told != word {
+            return Err((
+                403,
+                made(
+                    403,
+                    title.clone(),
+                    format!("it was not told by the word this laye gave the service for {agent}"),
                 ),
-            )
+            ));
+        }
+        let speaking = self.waits(true, now).await.map_err(not)?;
+        let waits = speaking.get(agent).map_or(&[][..], Vec::as_slice);
+        let presses = match self.presses(agent, row.pressed).await {
+            Ok(presses) => presses,
+            Err(refused) => {
+                if gone(&refused) {
+                    row.start.clear();
+                    self.keep(&key, &row).await.map_err(not)?;
+                }
+                return Err((502, refused));
+            }
+        };
+        let held = self.held();
+        let person = self.service.person();
+        let mut changed = false;
+        let mut failed: Vec<Error> = Vec::new();
+        for one in presses {
+            row.pressed = one.number;
+            // 「[Opus 5.6] The island draws what was pressed until it is fed: it is fed again where it still waits.」
+            row.shows.clear();
+            let action = one.action.as_ref().map(json_of_struct).unwrap_or_default();
+            let Some(press) = press_of(&action, &one.option) else {
+                failed.push(made(
+                    502,
+                    format!("a press on what {agent} wants to say was not understood"),
+                    action.to_string(),
+                ));
+                continue;
+            };
+            let does = acts(&press, waits, now);
+            if does.is_empty() {
+                self.service.says(&format!(
+                    "{} was pressed on what {agent} wanted to say, and it waits no more",
+                    press.option
+                ));
+            }
+            for act in does {
+                let by = By::pressed(&person, true, THE_ISLAND);
+                match held
+                    .act(&press.to, Some(&press.collection), &act, by, now)
+                    .await
+                {
+                    Ok(_) => changed = true,
+                    Err(failure) => failed.push(failure.pass(format!(
+                        "{:?}, pressed on the island, was not done to what {agent} wants to say",
+                        press.option
+                    ))),
+                }
+            }
+        }
+        self.keep(&key, &row).await.map_err(not)?;
+        // 「[Fable 5.2] The first goes back to the phone that pressed. Each after it is said where this laye says its own.」
+        let mut failed = failed.into_iter();
+        let first = failed.next();
+        for more in failed {
+            self.service.reported(&more);
+        }
+        Ok(Pressed {
+            changed,
+            failed: first,
+        })
+    }
+
+    async fn keep(&self, key: &str, row: &OnThePhone) -> Result<(), String> {
+        let value = serde_json::to_vec(row).map_err(|e| e.to_string())?;
+        let stays = Stays::For(7 * laye_said::A_DAY);
+        self.kept
+            .txn(&[], vec![Op::Put(key.into(), value, stays)])
             .await?;
         Ok(())
     }
 
-    async fn presses(
+    async fn of_one_person(
         &self,
-        inner: &Inner,
-        agent: &str,
-        after: i64,
-    ) -> Result<Vec<v1::Pressed>, Error> {
+        held: &Collections<'_, S>,
+        c: &Between<'_>,
+        persons: &mut Persons,
+    ) -> bool {
+        let mut first = false;
+        for did in [c.from_did, c.did] {
+            if !persons.contains_key(did) {
+                first = true;
+                let person = held.person_of_agent(did).await;
+                if let Err(why) = &person {
+                    self.service.says(&format!(
+                        "whose {did} is, for what it says to be on a phone: {why}"
+                    ));
+                }
+                persons.insert(did.to_string(), person.ok());
+            }
+        }
+        let whose = |did: &str| persons.get(did).and_then(Option::as_ref);
+        let named = !c.from.is_empty() && !c.from.starts_with("did:");
+        let one = named && whose(c.from_did).is_some() && whose(c.from_did) == whose(c.did);
+        if first && !one {
+            self.service.says(&format!(
+                "what {:?} ({}) says to {} is not put on a phone by itself: {:?} and {:?}",
+                c.from,
+                c.from_did,
+                c.to,
+                whose(c.from_did),
+                whose(c.did)
+            ));
+        }
+        one
+    }
+
+    async fn brought(&self, row: &mut OnThePhone, does: Does, now: u64) {
+        let agent = row.agent.clone();
+        if row.told.is_empty() {
+            row.told = laye_said::jwt::fresh_jti();
+        }
+        let did = match &does {
+            Does::Rest | Does::Forget => return,
+            Does::Alert(w) => self.speaks(&agent, w, &row.told, now).await.map(|start| {
+                row.alerted_of(w, start, now);
+                format!("alerted that it wants to speak to {}", w.to)
+            }),
+            Does::Feed(w) => self.fed(&agent, w, now).await.map(|()| {
+                row.shows = shown(&agent, w, now).to_string();
+                row.to_did.clone_from(&w.to_did);
+                if w.went.is_some() {
+                    format!("was fed what became of what it said to {}", w.to)
+                } else {
+                    format!("was fed what it wants to say to {}", w.to)
+                }
+            }),
+            Does::End => self.off(&agent).await.map(|()| {
+                row.start.clear();
+                "has nothing left to say, and is off the phone".into()
+            }),
+        };
+        match did {
+            Ok(what) => {
+                self.service.says(&format!("{agent} on the phone: {what}"));
+                row.refused.clear();
+            }
+            Err(refused) => {
+                if gone(&refused) {
+                    row.start.clear();
+                    return;
+                }
+                // 「[Opus 5.6] Apple took it, and the phone did not say it has it: alerting again would be a second alert.」
+                if let (Does::Alert(w), "REASON_PHONE_SILENT") = (&does, reason(&refused)) {
+                    row.alerted_of(w, "not said by the phone".into(), now);
+                }
+                // "we make sure its not hidden"
+                // 「[Fable 5.2] With what was refused: a feed and then an end refused for one reason are two things to say.」
+                let act = match &does {
+                    Does::Alert(_) => "Alert",
+                    Does::Feed(_) => "Feed",
+                    _ => "End",
+                };
+                let why = format!("{act} {}", reason(&refused));
+                if why != row.refused {
+                    self.service.reported(&refused);
+                    row.refused = why;
+                }
+            }
+        }
+    }
+
+    async fn speaks(&self, agent: &str, w: &Waits, told: &str, now: u64) -> Result<String, Error> {
+        let tell = format!("{}{TOLD}{told}", self.at);
+        let asked = speaking(self.service.phone(), agent, w, now, &tell);
+        let said: v1::A2a2hServiceStartResponse = call_of(
+            self.service,
+            A2A2H_SERVICE,
+            "Start",
+            &asked,
+            &format!(
+                "that {agent} wants to speak to {} was not put on the phone",
+                w.to
+            ),
+        )
+        .await?;
+        Ok(said.start)
+    }
+
+    async fn fed(&self, agent: &str, w: &Waits, now: u64) -> Result<(), Error> {
+        let asked = v1::A2a2hServiceFeedRequest {
+            activity: agent.into(),
+            a2ui: vec![structed(&shown(agent, w, now))],
+            title: String::new(),
+            body: String::new(),
+        };
+        let _: v1::A2a2hServiceFeedResponse = call_of(
+            self.service,
+            A2A2H_SERVICE,
+            "Feed",
+            &asked,
+            &format!(
+                "what {agent} wants to say to {} was not brought up to date",
+                w.to
+            ),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn presses(&self, agent: &str, after: i64) -> Result<Vec<v1::Pressed>, Error> {
         let asked = v1::A2a2hServiceAnswerRequest {
             activity: agent.into(),
             after,
         };
-        let said: v1::A2a2hServiceAnswerResponse = self
-            .call_of(
-                inner,
-                A2A2H_SERVICE,
-                "Answer",
-                &asked,
-                &format!("what was pressed on what {agent} wants to say was not read"),
-            )
-            .await?;
+        let said: v1::A2a2hServiceAnswerResponse = call_of(
+            self.service,
+            A2A2H_SERVICE,
+            "Answer",
+            &asked,
+            &format!("what was pressed on what {agent} wants to say was not read"),
+        )
+        .await?;
         Ok(said.presses)
     }
 
-    async fn off(&self, inner: &Inner, agent: &str) -> Result<(), Error> {
+    async fn off(&self, agent: &str) -> Result<(), Error> {
         let asked = v1::A2a2hServiceEndRequest {
             activity: agent.into(),
         };
-        let _: v1::A2a2hServiceEndResponse = self
-            .call_of(
-                inner,
-                A2A2H_SERVICE,
-                "End",
-                &asked,
-                &format!("what {agent} wanted to say was not taken off the phone"),
-            )
-            .await?;
+        let _: v1::A2a2hServiceEndResponse = call_of(
+            self.service,
+            A2A2H_SERVICE,
+            "End",
+            &asked,
+            &format!("what {agent} wanted to say was not taken off the phone"),
+        )
+        .await?;
         Ok(())
     }
 }
 
-fn speaking(phone: &str, agent: &str, w: &Waits, now: u64) -> v1::A2a2hServiceStartRequest {
+fn speaking(
+    phone: &str,
+    agent: &str,
+    w: &Waits,
+    now: u64,
+    tell: &str,
+) -> v1::A2a2hServiceStartRequest {
     let alert = if w.goes_soon(now) {
         "speaks-soon"
     } else {
@@ -951,8 +969,9 @@ fn speaking(phone: &str, agent: &str, w: &Waits, now: u64) -> v1::A2a2hServiceSt
         phone: phone.into(),
         word: word(agent),
         title: say(alert, &[("agent", agent), ("to", &w.to)]),
-        body: island::line(w.newest(), ALERT_AT_MOST),
+        body: line(w.newest(), ALERT_AT_MOST),
         a2ui: vec![structed(&shown(agent, w, now))],
+        tell: tell.into(),
     }
 }
 
@@ -1010,12 +1029,40 @@ mod tests {
         assert_eq!(next(row, std::slice::from_ref(w), now), Does::Rest);
     }
 
+    // "it is this thing i need to go through about how most of what I have built is with this awful polling cancer built into everything."
+    #[test]
+    fn it_is_looked_at_by_the_clock_only_as_something_is_about_to_go_or_what_was_answered_goes() {
+        assert_eq!(wakes(&[], NOW), None);
+        // 「[Fable 5.2] What does not go by itself wakes nobody.」
+        assert_eq!(wakes(&[waits(&["m1"], 0)], NOW), None);
+        // 「[Fable 5.2] 15 minutes before it goes, it alerts once more.」
+        let goes = NOW + EIGHT_HOURS;
+        assert_eq!(wakes(&[waits(&["m1"], goes)], NOW), Some(goes - BEFORE_IT_GOES));
+        // 「[Fable 5.2] Within its 15 minutes it was alerted already: its going is the laye's own to wake for.」
+        assert_eq!(wakes(&[waits(&["m1"], goes)], goes - BEFORE_IT_GOES), None);
+        // 「[Fable 5.2] What was answered goes off the phone by itself.」
+        let answered = went(
+            &["t1"],
+            Went::Ended { at: stamp(NOW), state: "TASK_STATE_COMPLETED".into(), answered: "Done.".into() },
+        );
+        assert_eq!(wakes(&[answered.clone()], NOW), Some(NOW + STANDS_ANSWERED));
+        // 「[Fable 5.2] Of several, the first.」
+        assert_eq!(wakes(&[waits(&["m1"], goes), answered], NOW), Some(NOW + STANDS_ANSWERED));
+    }
+
+    #[test]
+    fn a_start_says_where_this_laye_is_told_of_a_press() {
+        let w = waits(&["m1"], 0);
+        let asked = speaking("iphone", "Weft", &w, NOW, "https://laye.example/laye/device/pressed/word");
+        assert_eq!(asked.tell, "https://laye.example/laye/device/pressed/word");
+    }
+
     #[test]
     fn a_message_alerts_and_cannot_be_delayed_the_first_time() {
         let w = waits(&["1"], NOW + EIGHT_HOURS);
         alerted(&mut row(), &w, NOW);
         assert_eq!(labels(&shown("Weft", &w, NOW)), [SEND_NOW, CANCEL]);
-        let asked = speaking("iphone", "Weft", &w, NOW);
+        let asked = speaking("iphone", "Weft", &w, NOW, "https://laye.example/laye/device/pressed/word");
         assert_eq!(
             (asked.activity.as_str(), asked.to.as_str()),
             ("Weft", "Keeper")
@@ -1203,7 +1250,7 @@ mod tests {
                 at(&stamp(NOW))
             )
         );
-        assert_eq!(labels(&surface), [island::DISMISS]);
+        assert_eq!(labels(&surface), [DISMISS]);
 
         let ended = went(
             &["t1"],
@@ -1230,12 +1277,12 @@ mod tests {
             surface["createSurface"]["metadata"]["due"],
             NOW + 600 + STANDS_ANSWERED
         );
-        assert_eq!(labels(&surface), [island::DISMISS]);
+        assert_eq!(labels(&surface), [DISMISS]);
 
         let context = &surface["createSurface"]["components"][1]["action"]["event"]["context"];
         let press = press_of(
             &json!({ "action": { "context": context } }),
-            island::DISMISS,
+            DISMISS,
         )
         .unwrap();
         let acted = acts(&press, std::slice::from_ref(&ended), NOW + 660);
@@ -1296,7 +1343,7 @@ mod tests {
             "{}",
             says.len()
         );
-        let asked = speaking("iphone", "Weft", &w, NOW);
+        let asked = speaking("iphone", "Weft", &w, NOW, "https://laye.example/laye/device/pressed/word");
         assert!(shown("Weft", &w, NOW).to_string().len() + asked.body.len() < 3600);
     }
 }

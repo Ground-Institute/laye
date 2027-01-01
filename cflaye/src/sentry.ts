@@ -282,6 +282,10 @@ async function answer(request: Request, env: Env): Promise<Response> {
   // 「[Fable 5.2] At laye's own name C stands in front: what it does not answer itself」
   // 「[Fable 5.2] goes on, as it came, to the laye that name's record points at.」
   const peer = env.PEER.get(env.PEER.idFromName(env.NAME));
+  // "we will never everpay a cent to cloudfront as along as we can do something on our side"
+  // 「[Fable 5.2] A press the service tells of is this laye's own to read and do: no laye behind it is asked」
+  // 「[Fable 5.2] (src/lib.rs told_of_a_press).」
+  if (request.method === "POST" && url.pathname.startsWith("/laye/device/pressed/")) return peer.fetch(request);
   // 「[Opus 5.6] At C's own name too: there it is asked by the CFLaye in front of it (src/front.ts inTurn).」
   const elsewhere = signsInElsewhere(url, request.method, env.OWN_NAME, env.ALSO_NAMED);
   if (elsewhere) return Response.redirect(elsewhere, 302);
