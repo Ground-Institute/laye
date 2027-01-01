@@ -643,7 +643,7 @@ impl Peer {
         };
         let pressed = match asks.pressed(word, &told.activity).await {
             Ok(pressed) => pressed,
-            Err((status, refused)) => return failure(status, refused),
+            Err((status, refused)) => return failure(status, *refused),
         };
         if pressed.changed {
             let kept = kept::Kept(kept::InStorage(self.state.storage()));

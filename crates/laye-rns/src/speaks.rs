@@ -691,32 +691,32 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
     /// 「[Fable 5.2] The service told of a press on what `agent` wants to say, by the word this laye gave it with the」
     /// 「[Fable 5.2] start. Every press since the last one done is read once, and done. What is told is only that」
     /// 「[Fable 5.2] there is a press: what was pressed is the service's to say, to this laye's own signature.」
-    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Error)> {
+    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Box<Error>)> {
         let now = self.service.now();
         let key = format!("{}{agent}", self.under());
         let title = format!("a press on what {agent} wants to say was not done");
-        let not = |why: String| (500, made(500, title.clone(), why));
+        let not = |why: String| (500, Box::new(made(500, title.clone(), why)));
         let mut row: OnThePhone = match self.kept.get(&key).await.map_err(not)? {
             Some(kv) => serde_json::from_slice(&kv.value).map_err(|e| not(format!("{key}: {e}")))?,
             None => {
                 return Err((
                     404,
-                    made(
+                    Box::new(made(
                         404,
                         title.clone(),
                         format!("nothing of {agent} is on a phone by this laye"),
-                    ),
+                    )),
                 ));
             }
         };
         if row.told.is_empty() || row.told != word {
             return Err((
                 403,
-                made(
+                Box::new(made(
                     403,
                     title.clone(),
                     format!("it was not told by the word this laye gave the service for {agent}"),
-                ),
+                )),
             ));
         }
         let speaking = self.waits(true, now).await.map_err(not)?;
@@ -728,7 +728,7 @@ impl<S: Store, R: Service> Speaks<'_, S, R> {
                     row.start.clear();
                     self.keep(&key, &row).await.map_err(not)?;
                 }
-                return Err((502, refused));
+                return Err((502, Box::new(refused)));
             }
         };
         let held = self.held();

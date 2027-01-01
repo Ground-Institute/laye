@@ -284,7 +284,7 @@ impl Asks {
     }
 
     /// 「[Fable 5.2] The service told of a press, by the word this laye gave it (laye-rns speaks.rs).」
-    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Error)> {
+    pub async fn pressed(&self, word: &str, agent: &str) -> Result<Pressed, (u16, Box<Error>)> {
         let kept = self.kept();
         Speaks { kept: &kept, laye: &self.did, service: self, at: &self.at }.pressed(word, agent).await
     }
